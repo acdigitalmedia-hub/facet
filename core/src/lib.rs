@@ -9,3 +9,4 @@ pub mod path;
 pub mod race;
 pub mod rng;
 pub mod save;
+pub mod trophy;

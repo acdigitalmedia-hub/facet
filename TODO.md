@@ -182,6 +182,21 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [ ] Next: late-game tools (6th quality, in-place special upgrades), then tune flying waves
       (Elder Dragon first) with the bench + playtest
 
+## 20. Maze readouts, medals, achievements (2026-11-30)
+- [x] HUD: path length and how many times the shortest route it is; hovering a free cell
+      while placing shows Path +N (or that it would block)
+- [x] Towers (tooltip + panel): road cells in range and ~seconds per enemy of the next wave
+      (flight line when the next wave flies)
+- [x] Side panel: damage by tower this wave / last wave (click a row to select the tower)
+- [x] Medals per map × difficulty × length from the records (no mutators): bronze win,
+      silver ≥ half lives, gold no lives lost; on map cards, the New Run record line and the
+      Trophies page. Old records count
+- [x] 24 achievements (`core/src/trophy.rs`), checked on placements, keeps, forges, wave ends;
+      unlock toast; Trophies page (title menu). Record-provable ones unlock at startup.
+      Never in debug runs or editor playtests. Run counters in `Game::stats` (saved with runs)
+- [ ] Playtest: are the achievements fun targets? anything feel too easy or impossible
+      (Hoard 750 gold, Labyrinth 4×)?
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

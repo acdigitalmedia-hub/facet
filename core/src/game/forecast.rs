@@ -76,6 +76,7 @@ impl Game {
             spawn_t: self.spawn_t,
             next_id: self.next_id,
             no_room: self.no_room,
+            stats: self.stats,
         }
     }
 

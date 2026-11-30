@@ -17,6 +17,7 @@ pub enum Page {
     Pause,
     Settings,
     Help,
+    Trophies,
 }
 
 /// Something the menus ask the game to do.
@@ -346,6 +347,91 @@ pub fn help(ctx: &egui::Context, area: Rect, clicked: &mut bool) -> bool {
     close
 }
 
+/// The Trophies page: medals per map, difficulty and length, then the achievements.
+/// Returns true when closed.
+pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, bal: &facet_core::data::Balance, maps: &[facet_core::data::MapDef], clicked: &mut bool) -> bool {
+    use facet_core::trophy::{self, Medal};
+    nav::group(ctx, Group::Modal);
+    dim_behind(ctx, area, "trophies_dim");
+    let mut close = false;
+    let builtin: Vec<&str> = maps.iter().filter(|m| !m.custom).map(|m| m.name.as_str()).collect();
+    egui::Area::new("trophies".into()).order(egui::Order::Foreground).pivot(Align2::CENTER_CENTER).fixed_pos(area.center()).show(ctx, |ui| {
+        frame().show(ui, |ui| {
+            ui.set_width(720.0);
+            ui.label(RichText::new("Trophies").family(heading()).size(30.0).color(GOLD));
+            egui::ScrollArea::vertical().max_height((area.height() - 220.0).max(200.0)).show(ui, |ui| {
+                nav::scroll(ui);
+                ui.add_space(6.0);
+                let count = |m: Medal| builtin.iter().flat_map(|n| (0..bal.difficulties.len()).flat_map(move |d| bal.waves.lengths.iter().map(move |&l| (n, d, l)))).filter(|&(n, d, l)| trophy::medal(save, bal, n, d, l) == Some(m)).count();
+                ui.label(RichText::new(format!("Medals  ·  {} gold, {} silver, {} bronze", count(Medal::Gold), count(Medal::Silver), count(Medal::Bronze))).family(heading()).size(18.0).color(lerp32(GOLD, TEXT, 0.3)));
+                small(ui, "Win a run without mutators. Bronze: a win. Silver: half your lives or more left. Gold: no lives lost. Each difficulty and run length has its own medal.", DIM);
+                ui.add_space(4.0);
+                let lens = bal.waves.lengths.clone();
+                let slot = 24.0;
+                let cell_w = slot * lens.len() as f32 + 16.0;
+                egui::Grid::new("medals").num_columns(1 + bal.difficulties.len()).spacing(V2::new(18.0, 4.0)).show(ui, |ui| {
+                    ui.label("");
+                    for (d, diff) in bal.difficulties.iter().enumerate() {
+                        ui.vertical(|ui| {
+                            ui.set_width(cell_w);
+                            ui.label(RichText::new(&diff.name).size(14.5).family(bold()).color(diff_color(d)));
+                            let txt: Vec<String> = lens.iter().map(|l| l.to_string()).collect();
+                            ui.label(RichText::new(format!("{} waves", txt.join(" · "))).size(11.5).color(DIM));
+                        });
+                    }
+                    ui.end_row();
+                    for name in &builtin {
+                        let any = trophy::best_medal(save, bal, name);
+                        ui.label(RichText::new(*name).size(15.0).color(if any.is_some() { TEXT } else { DIM }));
+                        for d in 0..bal.difficulties.len() {
+                            let (r, _) = ui.allocate_exact_size(V2::new(cell_w, slot), Sense::hover());
+                            for (k, &l) in lens.iter().enumerate() {
+                                let c = Pos2::new(r.min.x + slot * (k as f32 + 0.5), r.center().y);
+                                let m = trophy::medal(save, bal, name, d, l);
+                                crate::ui::medal_icon(ui.painter(), c, 9.0, m);
+                                let id = ui.id().with(("medal", *name, d, l));
+                                let resp = ui.interact(Rect::from_center_size(c, V2::splat(slot)), id, Sense::hover());
+                                resp.on_hover_text(format!("{} · {} · {l} waves: {}", name, bal.difficulties[d].name, m.map_or("not won yet", |m| m.name())));
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+
+                ui.add_space(12.0);
+                let have = trophy::ALL.iter().filter(|a| save.trophies.unlocked.contains_key(a.id)).count();
+                ui.label(RichText::new(format!("Achievements  ·  {have} of {}", trophy::ALL.len())).family(heading()).size(18.0).color(lerp32(GOLD, TEXT, 0.3)));
+                ui.add_space(4.0);
+                for a in trophy::ALL {
+                    let when = save.trophies.unlocked.get(a.id);
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(V2::new(30.0, 38.0), Sense::hover());
+                        crate::ui::medal_icon(ui.painter(), r.center(), 11.0, when.map(|_| Medal::Gold));
+                        ui.vertical(|ui| {
+                            ui.set_width(520.0);
+                            ui.label(RichText::new(a.name).family(bold()).size(15.5).color(if when.is_some() { GOLD } else { TEXT }));
+                            ui.label(RichText::new(a.desc).size(13.5).color(if when.is_some() { TEXT } else { DIM }));
+                        });
+                        let right = match (when, trophy::progress(a.id, save, bal, &builtin)) {
+                            (Some(d), _) => RichText::new(d.as_str()).size(12.5).color(DIM),
+                            (None, Some((h, n))) => RichText::new(format!("{h} / {n}")).size(13.5).color(INFO),
+                            (None, None) => RichText::new("").size(12.0),
+                        };
+                        ui.label(right);
+                    });
+                }
+            });
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| {
+                if big_button(ui, "Back", 200.0, clicked) {
+                    close = true;
+                }
+            });
+        });
+    });
+    close
+}
+
 /// The rock-removal confirmation. Returns Some(true) to remove, Some(false) to cancel.
 pub fn confirm_rock(ctx: &egui::Context, view: Rect, cost: u32, can: bool, clicked: &mut bool) -> Option<bool> {
     nav::group(ctx, Group::Modal);
@@ -481,7 +567,8 @@ pub fn tips(ctx: &egui::Context, view: Rect, g: &Game, s: &mut Settings, dismiss
 // Board tooltip
 
 /// A small info box next to the cursor for the tower or rock under it.
-pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2) {
+/// `preview`: the path length with a gem on this empty cell (None inside: it would block).
+pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2, preview: Option<Option<usize>>) {
     let i = g.idx(cell);
     let mut lines: Vec<(String, Color32, bool)> = Vec::new();
     match &g.grid[i] {
@@ -499,6 +586,7 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2)
             if !fx.is_empty() {
                 lines.push((fx, INFO, false));
             }
+            lines.push((crate::ui::reach_text(g, i, &s), DIM, false));
             if t.fresh {
                 lines.push(("New this round".into(), GOLD, false));
             } else if t.kills > 0 {
@@ -506,6 +594,15 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2)
             }
             if let Kind::Special(_) = t.kind {
                 lines.push((format!("Special · Level {}", t.rank + 1), RECIPE, false));
+            }
+        }
+        Occ::Empty => {
+            let now = g.route.len();
+            match preview {
+                Some(Some(n)) if n > now => lines.push((format!("Path +{}  ({now} → {n})", n - now), crate::ui::GOOD, true)),
+                Some(Some(_)) => lines.push((format!("Path unchanged ({now})"), DIM, true)),
+                Some(None) => lines.push(("Can't go here: it would block the path".into(), crate::ui::BAD, true)),
+                None => return,
             }
         }
         _ => return,

@@ -69,26 +69,11 @@ fn tier_rim(t: usize) -> Color32 {
     ][t.min(4)]
 }
 
-/// Records are kept per map and difficulty (same keys as the 2D game, so records carry over).
-pub fn record_key(map: &str, diff: &str) -> String {
-    format!("{map} / {diff}")
-}
-
 /// Records with other run lengths and mutators are kept separately:
 /// "Map / Difficulty · 40 waves + Haste + Horde" (the default length adds nothing, so older
 /// records still match).
 pub fn record_key_with(map: &str, diff: &str, length: Option<u32>, mutators: &[Mutator]) -> String {
-    let mut k = record_key(map, diff);
-    if let Some(l) = length {
-        k.push_str(&format!(" · {l} waves"));
-    }
-    for m in Mutator::ALL {
-        if mutators.contains(&m) {
-            k.push_str(" + ");
-            k.push_str(m.name());
-        }
-    }
-    k
+    facet_core::save::record_key(map, diff, length, mutators)
 }
 
 /// The run length for record keys: None for the default length.
@@ -138,6 +123,16 @@ pub struct UiState {
     pub typing: bool,
     /// Upcoming waves played against your board (background thread).
     pub forecast: crate::forecast::Forecaster,
+    /// The wave being fought and the lives lost before it (for "clear it without a loss").
+    pub wave_lives: Option<(u32, i32)>,
+    /// Achievements just unlocked, with when they were first shown.
+    pub toasts: Vec<(&'static facet_core::trophy::Achievement, Option<f32>)>,
+    /// The race result has been checked for achievements.
+    pub race_checked: bool,
+    /// Damage dealt by each tower cell when the current (or last) wave started.
+    pub wave_dmg: Vec<(usize, f32)>,
+    /// The bare map's route length, by map name (see `Game::bare_route_len`).
+    pub bare_len: Option<(String, usize)>,
     fonts_set: bool,
     title_routes: Vec<Vec<Cell>>,
 }
@@ -169,6 +164,11 @@ impl Default for UiState {
             confirm_rock: None,
             typing: false,
             forecast: Default::default(),
+            wave_lives: None,
+            toasts: Vec::new(),
+            race_checked: false,
+            wave_dmg: Vec::new(),
+            bare_len: None,
             fonts_set: false,
             title_routes: Vec::new(),
         }
@@ -185,7 +185,8 @@ impl UiState {
         let keep_speed = self.speed;
         let fonts = self.fonts_set;
         let routes = std::mem::take(&mut self.title_routes);
-        *self = UiState { speed: keep_speed, fonts_set: fonts, title_routes: routes, ..default() };
+        let toasts = std::mem::take(&mut self.toasts);
+        *self = UiState { speed: keep_speed, fonts_set: fonts, title_routes: routes, toasts, ..default() };
     }
 
     /// Reacts to simulation events with banners, shake and red flashes.
@@ -385,6 +386,17 @@ pub(crate) fn effects_text(s: &Stats) -> String {
     v.join("  ·  ")
 }
 
+/// 1234 → "1234", 45600 → "45.6k", 2300000 → "2.3M".
+fn short_num(x: f32) -> String {
+    if x >= 1e6 {
+        format!("{:.1}M", x / 1e6)
+    } else if x >= 1e4 {
+        format!("{:.1}k", x / 1e3)
+    } else {
+        format!("{x:.0}")
+    }
+}
+
 fn wave_label(g: &Game) -> String {
     if g.endless || g.wave >= g.wave_count() {
         format!("Wave {}", g.wave + 1)
@@ -564,9 +576,18 @@ pub fn interface(
                 sim.forget_saved_run();
                 sim.resume_prompt = false;
             }
+            // Debug: FACET3D_TROPHIES=1 opens the Trophies page.
+            if std::env::var_os("FACET3D_TROPHIES").is_some() && st.page.is_none() && !st.start_run && t < 3.0 {
+                st.page = Some(Page::Trophies);
+            }
             match st.page {
                 Some(Page::Settings) => {
                     if settings_page(ctx, screen, &mut sim, &mut clicked) {
+                        st.page = None;
+                    }
+                }
+                Some(Page::Trophies) => {
+                    if menus::trophies(ctx, screen, &sim.save, &sim.bal, &sim.maps, &mut clicked) {
                         st.page = None;
                     }
                 }
@@ -598,6 +619,7 @@ pub fn interface(
             if st.book {
                 book(ctx, &sim.game, view, t, &mut st.book, &mut clicked);
             }
+            toasts(ctx, &mut st, view, t);
             let (bars, floats) = (sim.save.settings.health_bars, sim.save.settings.floating_text);
             if let (Ok((cam, ct)), Some(g)) = (cams.single(), sim.shown()) {
                 overlay(ctx, g, &st, view, t, cam, ct, &|x, z| sim.scene.ground(x, z), bars, floats, sim.watch.is_none());
@@ -622,7 +644,12 @@ pub fn interface(
                         ctx.pointer_hover_pos()
                     };
                     if let (Some(at), Some(g)) = (at, sim.shown()) {
-                        menus::board_tooltip(ctx, g, c, at);
+                        // The path with a gem on this cell (your own board, while placing).
+                        let preview = match &st.preview {
+                            Some((pc, rev, r)) if *pc == c && *rev == g.rev && g.phase == Phase::Build && sim.watch.is_none() => Some(r.as_ref().map(|r| r.len())),
+                            _ => None,
+                        };
+                        menus::board_tooltip(ctx, g, c, at, preview);
                     }
                 }
                 // (While watching a rival play on, the results wait behind the "back" button.)
@@ -670,6 +697,8 @@ pub fn interface(
                         st.page = Some(Page::Pause);
                     }
                 }
+                // Only opened from the title screen.
+                Some(Page::Trophies) => st.page = Some(Page::Pause),
                 None => {}
             }
             if let Some(r) = req {
@@ -824,6 +853,8 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
     }
     items.push(("New Run", Some("Choose a map, difficulty and length".into()), GOLD, 1));
     items.push(("Daily Challenge", Some(daily_sub), INFO, 2));
+    let have = facet_core::trophy::ALL.iter().filter(|a| sim.save.trophies.unlocked.contains_key(a.id)).count();
+    items.push(("Trophies", Some(format!("Medals and achievements · {have} of {} unlocked", facet_core::trophy::ALL.len())), GOLD, 7));
     items.push(("Map Editor", None, TEXT, 3));
     items.push(("Settings", None, TEXT, 4));
     items.push(("How to Play", None, TEXT, 5));
@@ -850,6 +881,7 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
                 3 => out.editor = true,
                 4 => st.page = Some(Page::Settings),
                 5 => st.page = Some(Page::Help),
+                7 => st.page = Some(Page::Trophies),
                 _ => out.quit = true,
             }
             *clicked = true;
@@ -952,6 +984,13 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         let border = if sel { GOLD } else if resp.hovered() { alpha(GOLD, 0.6) } else { alpha(GOLD, 0.2) };
         p.rect_stroke(r, CornerRadius::same(4), Stroke::new(if sel { 2.5 } else { 1.2 }, border), StrokeKind::Inside);
         p.text(Pos2::new(r.center().x, r.max.y - 18.0), Align2::CENTER_CENTER, &sim.maps[k].name, FontId::new(16.0, heading()), if sel { GOLD } else { TEXT });
+        {
+            let set = &sim.save.settings;
+            let len = sim.run_length();
+            if let Some(md) = facet_core::trophy::medal(&sim.save, &sim.bal, &sim.maps[k].name, set.run_diff.min(sim.bal.difficulties.len() - 1), len) {
+                medal_icon(p, Pos2::new(r.max.x - 16.0, r.min.y + 16.0), 9.0, Some(md));
+            }
+        }
         if resp.clicked() && !sel {
             out.select_map = Some(k);
             *clicked = true;
@@ -1048,7 +1087,15 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         }
         b
     };
-    p.text(Pos2::new(cx, y), Align2::CENTER_TOP, best, FontId::proportional(14.0), if rec.wins > 0 { GOLD } else { DIM });
+    let medal = if s.run_mutators.is_empty() { facet_core::trophy::medal(&sim.save, &sim.bal, &m.name, s.run_diff, length) } else { None };
+    let best = match medal {
+        Some(md) => format!("{} medal  ·  {best}", md.name()),
+        None => best,
+    };
+    let tr = p.text(Pos2::new(cx, y), Align2::CENTER_TOP, best, FontId::proportional(14.0), if rec.wins > 0 { GOLD } else { DIM });
+    if medal.is_some() {
+        medal_icon(p, Pos2::new(tr.min.x - 14.0, tr.center().y), 8.0, medal);
+    }
     y += pick(30.0, 24.0);
     let bh = pick(46.0, 40.0);
     let back = Rect::from_min_size(Pos2::new(cx - 230.0, y), V2::new(140.0, bh));
@@ -1226,6 +1273,39 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                     }
                 }
             }
+
+            // Damage by tower in the wave being fought (or the last one, between waves).
+            if !st.wave_dmg.is_empty() && !matches!(g.phase, Phase::GameOver | Phase::Victory) {
+                let mut rows: Vec<(usize, f32)> = st
+                    .wave_dmg
+                    .iter()
+                    .filter_map(|&(i, base)| g.tower(i).map(|t| (i, (t.damage_dealt - base).max(0.0))))
+                    .filter(|(_, d)| *d > 0.0)
+                    .collect();
+                if !rows.is_empty() {
+                    rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    let total: f32 = rows.iter().map(|r| r.1).sum();
+                    section(ui, if g.phase == Phase::Wave { "This Wave" } else { "Last Wave" });
+                    for &(i, d) in rows.iter().take(6) {
+                        let Some(tw) = g.tower(i) else { continue };
+                        let col = lerp32(c32(g.color(tw.kind)), Color32::WHITE, 0.25);
+                        let (r, resp) = ui.allocate_exact_size(V2::new(ui.available_width(), 20.0), Sense::click());
+                        let p = ui.painter();
+                        let frac = d / total.max(1.0);
+                        let bar = Rect::from_min_size(r.min + V2::new(0.0, 15.0), V2::new(r.width() * frac, 3.0));
+                        p.rect_filled(bar, CornerRadius::same(1), alpha(col, 0.8));
+                        p.text(r.min + V2::new(0.0, 7.0), Align2::LEFT_CENTER, g.tower_name(tw), FontId::proportional(13.0), if resp.hovered() { GOLD } else { col });
+                        p.text(Pos2::new(r.max.x, r.min.y + 7.0), Align2::RIGHT_CENTER, format!("{}  {:.0}%", short_num(d), frac * 100.0), FontId::proportional(12.5), DIM);
+                        if resp.clicked() {
+                            g.selected = Some(i);
+                            *clicked = true;
+                        }
+                    }
+                    if rows.len() > 6 {
+                        small(ui, format!("+{} more towers", rows.len() - 6), DIM);
+                    }
+                }
+            }
             });
         });
     });
@@ -1257,6 +1337,82 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             let (r, _) = ui.allocate_exact_size(V2::new(inner, 20.0), Sense::hover());
             glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, line, FontId::proportional(13.5), DIM);
         });
+}
+
+/// How much of the enemies' way a tower at cell `i` covers, as a line of text: road cells in
+/// range and roughly how long one enemy of the next wave spends there (the flight line
+/// instead when the next wave flies).
+pub(crate) fn reach_text(g: &Game, i: usize, s: &facet_core::game::Stats) -> String {
+    let c = g.center(i);
+    let wi = g.wave_info(g.wave);
+    let speed = wi.speed.max(0.1);
+    if wi.air && !s.ground_only {
+        let pts = g.flight_line();
+        let n = pts.iter().filter(|p| p.distance(c) <= s.range).count();
+        // Flight-line points are a quarter cell apart.
+        return if n == 0 { "Out of reach of the flight line".into() } else { format!("Flight line in range: ~{:.1}s per flyer", n as f32 * 0.25 / speed) };
+    }
+    let cells = g.route.iter().filter(|&&q| g.center(g.idx(q)).distance(c) <= s.range).count();
+    if cells == 0 {
+        return "No road in range".into();
+    }
+    format!("Road in range: {cells} cells · ~{:.1}s per enemy", cells as f32 / speed)
+}
+
+pub(crate) fn medal_color(m: facet_core::trophy::Medal) -> Color32 {
+    use facet_core::trophy::Medal;
+    match m {
+        Medal::Bronze => Color32::from_rgb(205, 127, 62),
+        Medal::Silver => Color32::from_rgb(205, 212, 224),
+        Medal::Gold => Color32::from_rgb(255, 204, 64),
+    }
+}
+
+/// A medal: a coin with a rim, or an empty ring when not earned.
+pub(crate) fn medal_icon(p: &egui::Painter, c: Pos2, r: f32, m: Option<facet_core::trophy::Medal>) {
+    match m {
+        Some(m) => {
+            let col = medal_color(m);
+            p.circle_filled(c, r, lerp32(col, Color32::BLACK, 0.35));
+            p.circle_filled(c, r * 0.78, col);
+            p.circle_stroke(c, r * 0.5, Stroke::new((r * 0.12).max(1.0), lerp32(col, Color32::WHITE, 0.45)));
+        }
+        None => {
+            p.circle_stroke(c, r * 0.85, Stroke::new(1.2, alpha(DIM, 0.45)));
+        }
+    }
+}
+
+/// Achievement unlock cards, top centre, one after another.
+pub(crate) fn toasts(ctx: &egui::Context, st: &mut UiState, area: Rect, t: f32) {
+    const SHOW: f32 = 4.5;
+    st.toasts.retain(|(_, at)| at.is_none_or(|a| t - a < SHOW));
+    let Some((_, at)) = st.toasts.first_mut() else { return };
+    let start = *at.get_or_insert(t);
+    let age = t - start;
+    let fade = (age / 0.3).min(1.0).min((SHOW - age) / 0.4).clamp(0.0, 1.0);
+    let more = st.toasts.len() - 1;
+    let a = st.toasts[0].0;
+    egui::Area::new("toast".into()).order(egui::Order::Tooltip).interactable(false).pivot(Align2::CENTER_TOP).fixed_pos(Pos2::new(area.center().x, area.min.y + 70.0 - (1.0 - fade) * 20.0)).show(ctx, |ui| {
+        ui.set_opacity(fade);
+        egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(14, 12, 10, 240))
+            .inner_margin(Margin::symmetric(16, 9))
+            .stroke(Stroke::new(1.8, GOLD))
+            .corner_radius(CornerRadius::same(5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(V2::new(34.0, 34.0), Sense::hover());
+                    medal_icon(ui.painter(), r.center(), 15.0, Some(facet_core::trophy::Medal::Gold));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Achievement unlocked").size(12.5).color(DIM));
+                        ui.label(RichText::new(a.name).family(heading()).size(20.0).color(GOLD));
+                        let more = if more > 0 { format!("  (+{more} more)") } else { String::new() };
+                        ui.label(RichText::new(format!("{}{more}", a.desc)).size(13.5).color(TEXT));
+                    });
+                });
+            });
+    });
 }
 
 /// The forecast's verdict in a few words, and its colour.
@@ -1313,6 +1469,14 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 ui.label(RichText::new(format!("{} lives", g.lives)).family(bold()).size(18.0).color(lives_col));
                 ui.label(RichText::new(format!("{} gold", g.gold)).family(bold()).size(18.0).color(GOLD));
             });
+            let bare = match &st.bare_len {
+                Some((name, n)) if *name == g.map.name => *n,
+                _ => {
+                    let n = g.bare_route_len();
+                    st.bare_len = Some((g.map.name.clone(), n));
+                    n
+                }
+            };
             let mut mode = format!("{} · {}", g.bal.difficulties[g.diff].name, g.map.name);
             if g.endless {
                 mode.push_str(" · Endless");
@@ -1322,6 +1486,13 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
             }
             ui.horizontal(|ui| {
                 ui.label(RichText::new(mode).size(13.0).color(diff_color(g.diff)));
+                let ratio = g.route.len() as f32 / bare.max(1) as f32;
+                ui.label(RichText::new(format!("·  Path {} ({:.1}×)", g.route.len(), ratio)).size(13.0).color(TEXT)).on_hover_text(format!(
+                    "The enemies' path is {} cells long: {:.1}× the shortest it could be on this map ({} cells). Every gem and rock can make it longer.",
+                    g.route.len(),
+                    ratio,
+                    bare
+                ));
                 if !g.mutators.is_empty() {
                     let names: Vec<&str> = g.mutators.iter().map(|m| m.name()).collect();
                     ui.label(RichText::new(names.join(" · ")).size(12.5).color(INFO))
@@ -1733,6 +1904,7 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
             let bonus = g.aura_bonus(sel);
             let dmg = if bonus > 0.0 { format!("Dmg {:.0} (+{:.0}%)", s.damage, bonus * 100.0) } else { format!("Dmg {:.0}", s.damage) };
             small(ui, format!("{dmg}    Range {:.1}    {:.1}s", s.range, s.cooldown), TEXT);
+            small(ui, reach_text(g, sel, &s), DIM);
         });
     });
     if let Kind::Gem(_) = tw.kind {

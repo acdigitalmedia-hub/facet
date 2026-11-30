@@ -84,12 +84,32 @@ pub struct Save {
     pub records: HashMap<String, Record>,
     #[serde(default)]
     pub settings: Settings,
+    /// Achievements (medals come from the records).
+    #[serde(default)]
+    pub trophies: crate::trophy::Trophies,
 }
 
 impl Default for Save {
     fn default() -> Save {
-        Save { music: true, sfx: true, records: HashMap::new(), settings: Settings::default() }
+        Save { music: true, sfx: true, records: HashMap::new(), settings: Settings::default(), trophies: Default::default() }
     }
+}
+
+/// The records key: "Map / Difficulty", plus " · 40 waves" for a run length other than the
+/// default (`length` None) and " + Mutator" for each mutator, in a fixed order, so older
+/// records still match.
+pub fn record_key(map: &str, diff: &str, length: Option<u32>, mutators: &[crate::game::Mutator]) -> String {
+    let mut k = format!("{map} / {diff}");
+    if let Some(l) = length {
+        k.push_str(&format!(" · {l} waves"));
+    }
+    for m in crate::game::Mutator::ALL {
+        if mutators.contains(&m) {
+            k.push_str(" + ");
+            k.push_str(m.name());
+        }
+    }
+    k
 }
 
 /// The per-user folder for saves and custom maps: `~/.local/share/facet` on Linux,

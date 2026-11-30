@@ -404,6 +404,21 @@ pub struct Game {
     /// Build phase only: no empty cell can take a gem (see [`Game::skip_round`]).
     #[serde(default)]
     pub no_room: bool,
+    /// Counts for achievements (saved with the run).
+    #[serde(default)]
+    pub stats: RunStats,
+}
+
+/// What the player did this run, for achievements.
+#[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RunStats {
+    pub rocks_removed: u32,
+    pub forged: u32,
+    /// Combines of four matching gems (two qualities at once).
+    pub four_kinds: u32,
+    /// Lives lost so far.
+    pub lives_lost: i32,
 }
 
 fn default_sim_state() -> u64 {
@@ -470,6 +485,7 @@ impl Game {
             spawn_t: 0.0,
             next_id: 1,
             no_room: false,
+            stats: RunStats::default(),
             bal,
         };
         g.route = g.route_with(None).expect("waypoints must be connected on an empty map");
@@ -656,6 +672,14 @@ impl Game {
         full_route(w, self.h(), &self.map.waypoints, &blocked)
     }
 
+    /// The enemies' route on the bare map (only fixed walls), in cells: the shortest the
+    /// path can be. How much longer your maze makes it is the maze's worth.
+    pub fn bare_route_len(&self) -> usize {
+        let w = self.w();
+        let blocked = |x: i32, y: i32| matches!(self.grid[(y * w + x) as usize], Occ::Wall);
+        full_route(w, self.h(), &self.map.waypoints, &blocked).map_or(0, |r| r.len())
+    }
+
     fn board_changed(&mut self) {
         self.route = self.route_with(None).expect("route must stay open");
         self.rev += 1;
@@ -821,6 +845,9 @@ impl Game {
             t.rank += steps;
             t.fresh = false;
         }
+        if steps >= 2 {
+            self.stats.four_kinds += 1;
+        }
         self.finish_choose(sel);
         let col = self.color(self.tower(sel).unwrap().kind);
         self.ring(sel, if steps > 0 { 2.0 } else { 1.2 }, col, 0.6);
@@ -977,6 +1004,7 @@ impl Game {
             self.placed.retain(|&p| p != i);
         }
         self.grid[sel] = Occ::Tower(Tower::new(Kind::Special(r), 0, false));
+        self.stats.forged += 1;
         self.placed.retain(|&p| p != sel);
         let col = rgb(self.bal.specials[r].color);
         self.ring(sel, 3.0, col, 0.9);
@@ -1054,6 +1082,7 @@ impl Game {
             return;
         }
         self.gold -= self.bal.rock_removal_cost;
+        self.stats.rocks_removed += 1;
         self.grid[i] = Occ::Empty;
         self.selected = None;
         self.board_changed();
@@ -1366,6 +1395,7 @@ impl Game {
         }
         if leaked > 0 {
             self.lives -= leaked;
+            self.stats.lives_lost += leaked;
             self.events.push(Event::Leak { lives: leaked });
             self.flash(format!("-{leaked} {}!", if leaked > 1 { "lives" } else { "life" }));
         }

@@ -37,7 +37,7 @@ use facet_core::data::{Balance, MapDef};
 use facet_core::game::{Event, Game, Mutator, Occ, Phase, STEP};
 use facet_core::race::{self, Field, Rival};
 use facet_core::save::Save;
-use facet_core::{bot, rng};
+use facet_core::{bot, rng, trophy};
 
 use audio::Audio;
 use ui::{UiState, PANEL_W};
@@ -363,6 +363,12 @@ fn civil_date(days: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Today's date, YYYY-MM-DD (UTC).
+pub fn today() -> String {
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+    civil_date(days as i64)
+}
+
 /// Finds the `assets` folder: `FACET_ASSETS` if set, beside the executable (Windows zip),
 /// in `../share/facet` (AppImage / Linux install), or in the project when run from the build
 /// directory.
@@ -533,6 +539,13 @@ fn main() {
         resume_prompt: false,
         quit: false,
     };
+    // Achievements the records already prove (wins from before achievements existed).
+    {
+        let names: Vec<&str> = sim.maps.iter().filter(|m| !m.custom).map(|m| m.name.as_str()).collect();
+        if !trophy::check_records(&mut sim.save, &sim.bal, &names, &today()).is_empty() && !sim.debug {
+            sim.save.store();
+        }
+    }
     // A run left unfinished last time: offer to continue it.
     if run::enabled(sim.debug)
         && let Some(s) = run::load()
@@ -1026,7 +1039,40 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         sim.game.events.clear();
     }
     let key = sim.run_key();
-    let Sim { game: g, save, .. } = &mut *sim;
+    // What happened this frame that achievements care about.
+    let mut trigger = false;
+    let mut clean_wave = None;
+    for e in &sim.game.events {
+        match e {
+            Event::WaveStart { .. } => st.wave_lives = Some((sim.game.wave, sim.game.stats.lives_lost)),
+            Event::WaveClear | Event::Victory => {
+                trigger = true;
+                if let Some((w, lost)) = st.wave_lives.take()
+                    && lost == sim.game.stats.lives_lost
+                {
+                    clean_wave = Some(w);
+                }
+            }
+            Event::Place { .. } | Event::Keep { .. } | Event::Combine { .. } | Event::Forge { .. } | Event::Upgrade { .. } | Event::Defeat => trigger = true,
+            _ => {}
+        }
+    }
+    // Damage per tower this wave: remember where each tower stood when the wave began.
+    if sim.game.events.iter().any(|e| matches!(e, Event::WaveStart { .. })) {
+        st.wave_dmg = sim.game.grid.iter().enumerate().filter_map(|(i, o)| if let Occ::Tower(t) = o { Some((i, t.damage_dealt)) } else { None }).collect();
+    }
+    // A finished race: did the player beat a field with the Expert in it?
+    let mut beat_expert = false;
+    let over = matches!(sim.game.phase, Phase::GameOver | Phase::Victory) || st.run_won;
+    if !st.race_checked && over && !sim.rivals.is_empty() && sim.rivals.iter().all(|r| r.finished()) && matches!(sim.game.phase, Phase::GameOver | Phase::Victory) {
+        st.race_checked = true;
+        trigger = true;
+        let standings = race::standings("You", &sim.game, &sim.rivals);
+        beat_expert = standings.first().is_some_and(|s| s.player) && sim.rivals.iter().any(|r| r.skill == bot::Skill::Expert);
+    }
+    let builtin = sim.test_map.is_none() && sim.maps.iter().any(|m| !m.custom && m.name == sim.game.map.name);
+    let daily = sim.daily.is_some();
+    let Sim { game: g, save, maps, .. } = &mut *sim;
     if !debug {
         if g.phase == Phase::Victory && !st.run_won {
             st.run_won = true;
@@ -1035,6 +1081,15 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         if g.phase == Phase::GameOver && !st.run_ended {
             st.run_ended = true;
             st.new_best = save.record_end(&key, g.wave, st.run_won);
+        }
+        if trigger {
+            let names: Vec<&str> = maps.iter().filter(|m| !m.custom).map(|m| m.name.as_str()).collect();
+            let facts = trophy::Facts { game: g, won: st.run_won, daily, builtin_map: builtin, clean_wave, beat_expert };
+            let new = trophy::check(save, &facts, &names, &today());
+            if !new.is_empty() {
+                save.store();
+                st.toasts.extend(new.into_iter().map(|a| (a, None)));
+            }
         }
     }
     // Saved runs: save at the start of every round; drop the save once the run is over.
