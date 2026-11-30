@@ -193,7 +193,7 @@ pub fn light_shift(
     let g = &sim.game;
     let target = match sim.screen {
         Screen::Playing | Screen::Title => {
-            let total = g.bal.wave_count().max(1) as f32;
+            let total = g.wave_count().max(1) as f32;
             let done = g.wave as f32 + if g.phase == Phase::Wave { 0.5 } else { 0.0 };
             (done / total).clamp(0.0, 1.0)
         }

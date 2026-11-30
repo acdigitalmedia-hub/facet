@@ -68,8 +68,6 @@ pub struct Sim {
     think: f32,
     ended: f32,
     pub time: f32,
-    /// Mutators chosen on the title screen.
-    pub mutators: Vec<Mutator>,
     /// Set while playing the daily challenge.
     pub daily: Option<Daily>,
     /// Map editor state (kept while playtesting).
@@ -143,12 +141,26 @@ impl Sim {
         self.demo();
     }
 
-    pub fn start(&mut self, map: usize, diff: usize) {
+    /// The run length chosen on the New Run page (falls back to the default if the balance
+    /// no longer offers it).
+    pub fn run_length(&self) -> u32 {
+        let l = self.save.settings.run_length;
+        if self.bal.waves.lengths.contains(&l) { l } else { self.bal.wave_count() }
+    }
+
+    /// A new run on the selected map with the New Run page's choices.
+    pub fn start_new(&mut self) {
+        let s = &self.save.settings;
+        let (diff, muts) = (s.run_diff.min(self.bal.difficulties.len() - 1), s.run_mutators.clone());
+        self.start(self.map, diff, self.run_length(), muts);
+    }
+
+    pub fn start(&mut self, map: usize, diff: usize, length: u32, mutators: Vec<Mutator>) {
         self.discard_saved_run();
         Self::seed();
         self.test_map = None;
         self.map = map;
-        self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, self.mutators.clone(), None);
+        self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, length, mutators, None);
         self.daily = None;
         self.screen = Screen::Playing;
         self.acc = 0.0;
@@ -162,7 +174,8 @@ impl Sim {
         self.test_map = None;
         let d = Daily::today(&self.maps, self.bal.difficulties.len());
         self.map = d.map;
-        self.game = Game::with_options(self.bal.clone(), self.maps[d.map].clone(), d.diff, d.mutators.clone(), Some(d.seed));
+        let length = self.bal.wave_count();
+        self.game = Game::with_options(self.bal.clone(), self.maps[d.map].clone(), d.diff, length, d.mutators.clone(), Some(d.seed));
         self.daily = Some(d);
         self.screen = Screen::Playing;
         self.acc = 0.0;
@@ -176,9 +189,8 @@ impl Sim {
         } else if self.daily.is_some() {
             self.start_daily();
         } else {
-            let saved = std::mem::replace(&mut self.mutators, self.game.mutators.clone());
-            self.start(self.map, self.game.diff);
-            self.mutators = saved;
+            let g = &self.game;
+            self.start(self.map, g.diff, g.length, g.mutators.clone());
         }
     }
 
@@ -240,7 +252,10 @@ impl Sim {
     pub fn run_key(&self) -> String {
         match &self.daily {
             Some(d) => d.key(),
-            None => ui::record_key_with(&self.game.map.name, &self.game.bal.difficulties[self.game.diff].name, &self.game.mutators),
+            None => {
+                let g = &self.game;
+                ui::record_key_with(&g.map.name, &g.bal.difficulties[g.diff].name, ui::length_tag(&g.bal, g.length), &g.mutators)
+            }
         }
     }
 }
@@ -429,7 +444,6 @@ fn main() {
         ended: 0.0,
         time: 0.0,
         debug: std::env::vars().any(|(k, _)| k.starts_with("FACET3D_")),
-        mutators: Vec::new(),
         daily: None,
         editor: None,
         test_map: None,
@@ -465,7 +479,8 @@ fn main() {
     }
     // Debug: FACET3D_PLAY=difficulty skips the title; FACET3D_WAVE=n fast-forwards there with the bot.
     if let Some(d) = std::env::var("FACET3D_PLAY").ok().and_then(|v| v.parse().ok()) {
-        sim.start(map, d);
+        let length = std::env::var("FACET3D_LEN").ok().and_then(|v| v.parse().ok()).unwrap_or(sim.bal.wave_count());
+        sim.start(map, d, length, Vec::new());
         if let Some(n) = std::env::var("FACET3D_WAVE").ok().and_then(|v| v.parse::<u32>().ok()) {
             let g = &mut sim.game;
             let mut into = 0;
@@ -539,6 +554,7 @@ fn main() {
                 Ok("help") => Some(menus::Page::Help),
                 _ => None,
             };
+            st.new_run = std::env::var("FACET3D_PAGE").as_deref() == Ok("newrun");
             if std::env::var("FACET3D_TOP").is_ok() {
                 st.cam_request = Some(true);
             }
@@ -615,7 +631,11 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     let esc = input.just_pressed(KeyCode::Escape);
     if sim.screen != Screen::Playing {
         if esc {
-            st.page = None;
+            if st.page.is_some() {
+                st.page = None;
+            } else {
+                st.new_run = false;
+            }
         }
         return;
     }

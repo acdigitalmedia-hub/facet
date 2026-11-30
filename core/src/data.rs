@@ -264,7 +264,12 @@ pub struct WaveKind {
 pub struct Difficulty {
     pub name: String,
     pub desc: String,
+    /// HP multiplier per wave, early in a run.
     pub hp_growth: f32,
+    /// HP multiplier per wave once the curve has eased (see `WaveDefs::ease_from`). Defaults to
+    /// `hp_growth` (no easing).
+    #[serde(default)]
+    pub hp_growth_late: Option<f32>,
     pub lives: i32,
     pub boss_lives: i32,
     pub gold_mult: f32,
@@ -286,8 +291,24 @@ pub struct WaveDefs {
     pub kinds: Vec<WaveKind>,
     /// Which kind (by name) each wave uses. Its length is the number of waves.
     pub sequence: Vec<String>,
-    /// Endless mode: waves after the main sequence cycle through this list.
+    /// Waves after `sequence` in longer runs (wave 21 onward), in order.
+    #[serde(default)]
+    pub long_sequence: Vec<String>,
+    /// Endless mode: waves after the run's last wave cycle through this list.
     pub endless_sequence: Vec<String>,
+    /// Run lengths offered on the title screen. The first is the default.
+    #[serde(default)]
+    pub lengths: Vec<u32>,
+    /// 0-based wave where HP growth starts easing from `hp_growth` toward `hp_growth_late`...
+    #[serde(default)]
+    pub ease_from: u32,
+    /// ...reaching it this many waves later.
+    #[serde(default = "one_wave")]
+    pub ease_waves: u32,
+}
+
+fn one_wave() -> u32 {
+    1
 }
 
 #[derive(Deserialize, Clone)]
@@ -312,6 +333,8 @@ pub struct Balance {
     pub recipes: Vec<Vec<Ing>>,
     #[serde(skip)]
     pub wave_kinds: Vec<usize>,
+    #[serde(skip)]
+    pub long_kinds: Vec<usize>,
     #[serde(skip)]
     pub endless_kinds: Vec<usize>,
 }
@@ -362,6 +385,7 @@ impl Balance {
         let kinds = &b.waves.kinds;
         let kind_idx = |name: &str| kinds.iter().position(|k| k.name == name).ok_or(format!("unknown wave kind '{name}'"));
         b.wave_kinds = b.waves.sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
+        b.long_kinds = b.waves.long_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.endless_kinds = b.waves.endless_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         let splits: Vec<Option<usize>> =
             kinds.iter().map(|k| k.split_into.as_deref().map(kind_idx).transpose()).collect::<Result<_, _>>()?;
@@ -371,6 +395,13 @@ impl Balance {
         if b.difficulties.is_empty() || b.wave_kinds.is_empty() || b.endless_kinds.is_empty() {
             return Err("need at least one difficulty, wave and endless wave".into());
         }
+        let most = (b.wave_kinds.len() + b.long_kinds.len()) as u32;
+        if b.waves.lengths.is_empty() {
+            b.waves.lengths = vec![b.wave_kinds.len() as u32];
+        }
+        if let Some(l) = b.waves.lengths.iter().find(|&&l| l < b.wave_kinds.len() as u32 || l > most) {
+            return Err(format!("run length {l} needs {} to {most} waves", b.wave_kinds.len()));
+        }
         Ok(b)
     }
 
@@ -378,19 +409,41 @@ impl Balance {
         self.tier_damage_mult.len() - 1
     }
 
-    /// Number of waves in the main (non-endless) game.
+    /// The default run length (the first of `lengths`: the classic 20 waves).
     pub fn wave_count(&self) -> u32 {
-        self.wave_kinds.len() as u32
+        self.waves.lengths[0]
     }
 
-    /// Wave kind for 0-based wave `w`, continuing into the endless sequence.
-    pub fn kind_for_wave(&self, w: u32) -> usize {
-        let w = w as usize;
-        if w < self.wave_kinds.len() {
+    /// Wave kind for 0-based wave `w` in a run of `length` waves: the main sequence, then the
+    /// long one, then (past the run's end) the endless cycle.
+    pub fn kind_for_wave(&self, w: u32, length: u32) -> usize {
+        let (w, length) = (w as usize, length as usize);
+        let main = self.wave_kinds.len();
+        if w < main {
             self.wave_kinds[w]
+        } else if w < length && w - main < self.long_kinds.len() {
+            self.long_kinds[w - main]
         } else {
-            self.endless_kinds[(w - self.wave_kinds.len()) % self.endless_kinds.len()]
+            self.endless_kinds[(w - length.max(main)) % self.endless_kinds.len()]
         }
+    }
+
+    /// HP multiplier for 0-based wave `w` (before the enemy kind's own multiplier): grows by
+    /// `hp_growth` each wave, easing to `hp_growth_late` after `ease_from`.
+    pub fn hp_scale(&self, diff: usize, w: u32) -> f32 {
+        let d = &self.difficulties[diff];
+        let late = d.hp_growth_late.unwrap_or(d.hp_growth);
+        let from = self.waves.ease_from;
+        if late == d.hp_growth || w <= from {
+            return d.hp_growth.powi(w as i32);
+        }
+        let mut s = d.hp_growth.powi(from as i32);
+        let span = self.waves.ease_waves.max(1) as f32;
+        for k in from + 1..=w {
+            let t = ((k - from) as f32 / span).min(1.0);
+            s *= d.hp_growth + (late - d.hp_growth) * t;
+        }
+        s
     }
 }
 

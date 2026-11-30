@@ -60,6 +60,8 @@ struct Nav {
     press: bool,
     /// Left/right on a focused slider.
     adjust: f32,
+    /// Focus this widget as soon as it's drawn (see [`focus`]).
+    want: Option<Id>,
     scroll: f32,
 }
 
@@ -169,6 +171,11 @@ fn register(r: &Response, kind: Kind) -> (bool, bool, f32) {
             return (false, false, 0.0, false, n.on);
         }
         n.items.push(Item { id: r.id, rect: r.rect, group: n.group, kind });
+        if n.want == Some(r.id) {
+            n.want = None;
+            n.focus = Some(r.id);
+            n.moved = true;
+        }
         let f = n.on && n.focus == Some(r.id);
         let hit = f && std::mem::take(&mut n.press);
         let adj = if f { std::mem::take(&mut n.adjust) } else { 0.0 };
@@ -216,6 +223,24 @@ pub fn slider(r: &Response, v: &mut f32) {
     if adj != 0.0 {
         *v = ((*v + adj * 0.1) * 10.0).round().clamp(0.0, 10.0) / 10.0;
     }
+}
+
+/// A left/right choice (map, difficulty, ...): returns -1 or 1 when the controller pushes
+/// left or right while it's focused.
+pub fn stepper(r: &Response) -> i32 {
+    let (_, _, adj) = register(r, Kind::Slider);
+    adj as i32
+}
+
+/// Is this widget the one with controller focus?
+pub fn focused(r: &Response) -> bool {
+    with(&r.ctx, |n| n.on && n.focus == Some(r.id))
+}
+
+/// Moves the controller focus to the widget with this id when it's next drawn (e.g. the main
+/// button of a page that just opened).
+pub fn focus(ctx: &egui::Context, id: Id) {
+    with(ctx, |n| n.want = Some(id));
 }
 
 /// Inside a scroll area: applies the controller's scrolling.

@@ -332,6 +332,9 @@ pub struct Game {
     pub diff: usize,
     /// Playing past the main waves.
     pub endless: bool,
+    /// Waves in this run before victory (endless can continue after).
+    #[serde(default = "classic_length")]
+    pub length: u32,
     pub phase: Phase,
     pub grid: Vec<Occ>,
     pub route: Vec<Cell>,
@@ -362,12 +365,24 @@ pub struct Game {
     /// Gem rolls come from this stream (part of a saved run, so quitting and resuming can't
     /// re-roll anything). Seeded runs (daily challenge) give every player the same gems.
     roll_state: Option<u64>,
+    /// Combat randomness (crits, spawn jitter), separate from the gem rolls so that a run with
+    /// the same seed and the same moves plays out the same way.
+    #[serde(default = "default_sim_state")]
+    sim_state: u64,
     spawn_left: u32,
     spawn_t: f32,
     next_id: u64,
     /// Build phase only: no empty cell can take a gem (see [`Game::skip_round`]).
     #[serde(default)]
     pub no_room: bool,
+}
+
+fn default_sim_state() -> u64 {
+    0x2545_F491_4F6C_DD1D
+}
+
+fn classic_length() -> u32 {
+    20
 }
 
 fn placeholder_balance() -> Balance {
@@ -380,12 +395,14 @@ pub fn rgb(c: [u8; 3]) -> Color {
 
 impl Game {
     pub fn new(bal: Balance, map: MapDef, diff: usize) -> Game {
-        Game::with_options(bal, map, diff, Vec::new(), None)
+        let length = bal.wave_count();
+        Game::with_options(bal, map, diff, length, Vec::new(), None)
     }
 
-    /// A game with mutators and (for seeded runs) a fixed gem-roll seed.
-    pub fn with_options(bal: Balance, map: MapDef, diff: usize, mutators: Vec<Mutator>, seed: Option<u64>) -> Game {
+    /// A game of `length` waves with mutators and (for seeded runs) a fixed gem-roll seed.
+    pub fn with_options(bal: Balance, map: MapDef, diff: usize, length: u32, mutators: Vec<Mutator>, seed: Option<u64>) -> Game {
         let diff = diff.min(bal.difficulties.len() - 1);
+        let length = if bal.waves.lengths.contains(&length) { length } else { bal.wave_count() };
         let n = (map.w * map.h) as usize;
         let mut grid = vec![Occ::Empty; n];
         for y in 0..map.h {
@@ -406,6 +423,7 @@ impl Game {
             lives: if mutators.contains(&Mutator::Fragile) { (bal.difficulties[diff].lives / 2).max(1) } else { bal.difficulties[diff].lives },
             diff,
             endless: false,
+            length,
             gold: bal.start_gold,
             luck: 0,
             wave: 0,
@@ -418,6 +436,7 @@ impl Game {
             patches: Vec::new(),
             mutators,
             roll_state: Some(seed.unwrap_or_else(|| rand::gen_range(1u32, u32::MAX) as u64 * 0x1_0000_0001).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            sim_state: 0,
             spawn_left: 0,
             spawn_t: 0.0,
             next_id: 1,
@@ -425,7 +444,18 @@ impl Game {
             bal,
         };
         g.route = g.route_with(None).expect("waypoints must be connected on an empty map");
+        g.sim_state = g.roll_state.unwrap_or(1).rotate_left(29) ^ 0xD1B5_4A32_D192_ED03 | 1;
         g
+    }
+
+    /// Waves in this run (before endless).
+    pub fn wave_count(&self) -> u32 {
+        self.length
+    }
+
+    /// Enemy kind of 0-based wave `w` in this run.
+    pub fn kind_for_wave(&self, w: u32) -> usize {
+        self.bal.kind_for_wave(w, self.length)
     }
 
     pub fn has(&self, m: Mutator) -> bool {
@@ -443,6 +473,16 @@ impl Game {
             }
             None => rand::gen_range(0, n.max(1)),
         }
+    }
+
+    /// Combat randomness in [lo, hi).
+    fn sim_range(&mut self, lo: f32, hi: f32) -> f32 {
+        let x = &mut self.sim_state;
+        *x ^= *x >> 12;
+        *x ^= *x << 25;
+        *x ^= *x >> 27;
+        let u = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32;
+        lo + (hi - lo) * u
     }
 
     // ---- Grid helpers ----
@@ -501,7 +541,7 @@ impl Game {
                 }
             }
         }
-        if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() {
+        if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() || !bal.waves.lengths.contains(&self.length) {
             return Err("the saved run doesn't fit this version".into());
         }
         if self.grid.len() != (self.map.w * self.map.h) as usize {
@@ -989,7 +1029,7 @@ impl Game {
     // ---- Waves ----
 
     pub fn wave_info(&self, w: u32) -> WaveInfo {
-        self.kind_info(self.bal.kind_for_wave(w), w)
+        self.kind_info(self.kind_for_wave(w), w)
     }
 
     /// Stats for an enemy of `kind` appearing in wave `w`.
@@ -1007,7 +1047,7 @@ impl Game {
         if k.air && !k.boss && self.has(Mutator::DoubleFlyers) {
             count *= 2;
         }
-        let hp = wd.base_hp * d.hp_growth.powi(w as i32) * k.hp_mult * if horde { 0.75 } else { 1.0 };
+        let hp = wd.base_hp * self.bal.hp_scale(self.diff, w) * k.hp_mult * if horde { 0.75 } else { 1.0 };
         WaveInfo {
             name: k.name.clone(),
             count,
@@ -1031,13 +1071,14 @@ impl Game {
     }
 
     fn spawn(&mut self) {
-        let kind = self.bal.kind_for_wave(self.wave);
+        let kind = self.kind_for_wave(self.wave);
         let start = self.map.waypoints[0];
         self.spawn_creep(kind, vec2(start.0 as f32 + 0.5, start.1 as f32 + 0.5), 1, 0.0);
     }
 
     fn spawn_creep(&mut self, kind: usize, pos: Vec2, next: usize, traveled: f32) {
         let info = self.kind_info(kind, self.wave);
+        let age = self.sim_range(0.0, 10.0);
         let k = &self.bal.waves.kinds[kind];
         let lives = if k.boss { self.bal.difficulties[self.diff].boss_lives } else { k.lives };
         self.creeps.push(Creep {
@@ -1050,7 +1091,7 @@ impl Game {
             lives,
             pos,
             dir: vec2(1.0, 0.0),
-            age: rand::gen_range(0.0, 10.0),
+            age,
             next,
             hp: info.hp,
             max_hp: info.hp,
@@ -1327,7 +1368,7 @@ impl Game {
         });
         for (kind, count, pos, next, traveled) in splits {
             for k in 0..count {
-                let jitter = vec2(rand::gen_range(-0.3, 0.3), rand::gen_range(-0.3, 0.3));
+                let jitter = vec2(self.sim_range(-0.3, 0.3), self.sim_range(-0.3, 0.3));
                 // Slight stagger so they don't all share one spot on the path.
                 self.spawn_creep(kind, pos + jitter, next, traveled - k as f32 * 0.05);
             }
@@ -1365,7 +1406,7 @@ impl Game {
             self.patches.clear();
             self.gold += self.bal.waves.wave_bonus;
             self.wave += 1;
-            if self.wave == self.bal.wave_count() && !self.endless {
+            if self.wave == self.length && !self.endless {
                 self.phase = Phase::Victory;
                 self.events.push(Event::Victory);
             } else {
@@ -1423,7 +1464,7 @@ impl Game {
         let mut d = dmg * if air { s.air_mult } else { 1.0 };
         self.events.push(Event::Impact { pos, src });
 
-        if s.crit > 0.0 && rand::gen_range(0.0, 1.0) < s.crit {
+        if s.crit > 0.0 && self.sim_range(0.0, 1.0) < s.crit {
             d *= CRIT_MULT;
             self.events.push(Event::Crit { pos, color });
             self.fx.push(Fx { kind: FxKind::Text(pos, "CRIT".into()), color, t: 0.0, life: 0.5 });
@@ -1577,7 +1618,7 @@ mod tests {
         let _turn = SEEDED.lock().unwrap_or_else(|e| e.into_inner());
         let (bal, _) = Balance::load();
         let map = MapDef::load_all().0.swap_remove(0);
-        let mut g = Game::with_options(bal.clone(), map, 0, Vec::new(), Some(42));
+        let mut g = Game::with_options(bal.clone(), map, 0, 20, Vec::new(), Some(42));
         // Play with the bot until a few waves in and mid-wave.
         while !(g.wave >= 3 && g.phase == Phase::Wave && g.creeps.len() > 2) {
             if g.phase == Phase::Wave {
@@ -1610,7 +1651,8 @@ mod tests {
         let diff = std::env::var("DIFF").ok().and_then(|d| d.parse().ok()).unwrap_or(0);
         let map_idx = std::env::var("MAP").ok().and_then(|d| d.parse().ok()).unwrap_or(0);
         let map = MapDef::load_all().0.swap_remove(map_idx);
-        let mut g = Game::new(bal, map, diff);
+        let length = std::env::var("LEN").ok().and_then(|d| d.parse().ok()).unwrap_or(bal.wave_count());
+        let mut g = Game::with_options(bal, map, diff, length, Vec::new(), None);
         let mut forged = 0;
         let trace = std::env::var("TRACE").is_ok();
         let endless = std::env::var("ENDLESS").is_ok();
@@ -1637,13 +1679,38 @@ mod tests {
     }
 
     #[test]
+    fn run_lengths() {
+        let (bal, _) = Balance::load();
+        // The first 20 waves keep the classic curve on every difficulty; later waves grow slower.
+        for d in 0..bal.difficulties.len() {
+            let g = bal.difficulties[d].hp_growth;
+            for w in 0..=20 {
+                let want = g.powi(w as i32);
+                assert!((bal.hp_scale(d, w) - want).abs() <= want * 1e-4, "diff {d} wave {w}");
+            }
+            let late = bal.hp_scale(d, 40) / bal.hp_scale(d, 39);
+            assert!(late < g, "diff {d}: late growth {late} should be below {g}");
+        }
+        // Each length ends on a boss; the classic sequence is shared by all of them.
+        for &len in &bal.waves.lengths {
+            assert!(bal.waves.kinds[bal.kind_for_wave(len - 1, len)].boss, "{len}-wave run should end on a boss");
+            for w in 0..20 {
+                assert_eq!(bal.kind_for_wave(w, len), bal.kind_for_wave(w, 20));
+            }
+        }
+        // Endless picks up after the run's own last wave.
+        assert_eq!(bal.kind_for_wave(40, 40), bal.endless_kinds[0]);
+        assert_eq!(bal.kind_for_wave(20, 20), bal.endless_kinds[0]);
+    }
+
+    #[test]
     fn seeded_rolls_match() {
         // Two players on the same daily seed get the same gems, whatever else the global RNG does.
         let (bal, _) = Balance::load();
         let map = MapDef::load_all().0.swap_remove(0);
         let gems = |noise: u64| {
             rand::srand(noise);
-            let mut g = Game::with_options(bal.clone(), map.clone(), 1, vec![Mutator::Haste], Some(20_000));
+            let mut g = Game::with_options(bal.clone(), map.clone(), 1, 20, vec![Mutator::Haste], Some(20_000));
             let mut out = Vec::new();
             for x in 5..10 {
                 g.place((x, 8));

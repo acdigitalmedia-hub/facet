@@ -12,7 +12,7 @@ pub struct Record {
     pub wins: u32,
     /// Most waves cleared in a single run (including endless waves).
     pub best_cleared: u32,
-    /// Most lives left when winning the main 20 waves.
+    /// Most lives left when winning the run (all of its main waves).
     pub best_win_lives: Option<i32>,
 }
 
@@ -46,6 +46,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// Mouse: the first click marks a cell, a second click on it places the gem (no misclicks).
     pub confirm_place: bool,
+    /// The last New Run choices: difficulty, run length (0 = default) and mutators.
+    pub run_diff: usize,
+    pub run_length: u32,
+    pub run_mutators: Vec<crate::game::Mutator>,
 }
 
 impl Default for Settings {
@@ -62,6 +66,9 @@ impl Default for Settings {
             ui_scale: 1.0,
             check_updates: true,
             confirm_place: false,
+            run_diff: 0,
+            run_length: 0,
+            run_mutators: Vec::new(),
         }
     }
 }

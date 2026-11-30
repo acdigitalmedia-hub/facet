@@ -3,6 +3,7 @@
     {
       "name": "Normal",
       "hp_growth": 1.47,
+      "hp_growth_late": 1.13,
       "lives": 20,
       "boss_lives": 5,
       "gold_mult": 1.0,
@@ -11,6 +12,7 @@
     {
       "name": "Hard",
       "hp_growth": 1.52,
+      "hp_growth_late": 1.15,
       "lives": 15,
       "boss_lives": 10,
       "gold_mult": 1.0,
@@ -19,6 +21,7 @@
     {
       "name": "Nightmare",
       "hp_growth": 1.57,
+      "hp_growth_late": 1.17,
       "lives": 10,
       "boss_lives": 999,
       "gold_mult": 0.9,
@@ -907,6 +910,31 @@
       "Flyers",
       "Imps",
       "Hydra"
+    ],
+    "lengths": [20, 30, 40],
+    "ease_from": 20,
+    "ease_waves": 3,
+    "long_sequence": [
+      "Guardians",
+      "Imps",
+      "Flyers",
+      "Menders",
+      "Juggernaut",
+      "Shades",
+      "Broodmothers",
+      "Flyers",
+      "Warded",
+      "Hydra",
+      "Armored",
+      "Swarm",
+      "Flyers",
+      "Shades",
+      "Wraith",
+      "Guardians",
+      "Broodmothers",
+      "Flyers",
+      "Imps",
+      "Leviathan"
     ],
     "endless_sequence": [
       "Brutes",

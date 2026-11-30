@@ -331,7 +331,11 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
     let playing = sim.screen == Screen::Playing;
     if pressed(B::East) {
         if !playing {
-            st.page = None;
+            if st.page.is_some() {
+                st.page = None;
+            } else {
+                st.new_run = false;
+            }
         } else if st.confirm_rock.is_some() {
             st.confirm_rock = None;
         } else if st.book {
@@ -350,7 +354,10 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
     if playing && pressed(B::Select) && st.page.is_none() {
         st.book = !st.book;
     }
-    if !playing && st.page.is_none() {
+    if !playing && st.page.is_none() && st.new_run {
+        if pressed(B::Start) {
+            st.start_run = true;
+        }
         let n = sim.maps.len();
         if pressed(B::RightTrigger) {
             sim.select_map((sim.map + 1) % n);

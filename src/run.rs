@@ -97,6 +97,6 @@ pub fn summary(s: &RunSave, diff_names: &[String]) -> Summary {
         Some(d) => format!("Daily challenge ({})", d.date),
         None => format!("{} · {diff}", g.map.name),
     };
-    let wave = if g.endless { format!("Endless wave {}", g.wave + 1) } else { format!("Wave {}", g.wave + 1) };
+    let wave = if g.endless { format!("Endless wave {}", g.wave + 1) } else { format!("Wave {}/{}", g.wave + 1, g.wave_count()) };
     Summary { title, detail: format!("{wave} · {} lives · {} gold", g.lives, g.gold) }
 }

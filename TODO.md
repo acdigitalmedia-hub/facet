@@ -95,6 +95,25 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] Tab / Shift+Tab cycle towers (new gems while choosing), shared with LB/RB
 - [x] Playtest
 
+## 14. Longer runs + New Run page (2026-11-29)
+- [x] Run length: 20 (classic) / 30 / 40 waves; waves 21–40 from `long_sequence` (bosses at
+      25 Juggernaut, 30 Hydra, 35 Wraith, 40 Leviathan); records kept per length (20 = old keys)
+- [x] HP curve eases after wave 20 (`hp_growth_late`, `ease_from`, `ease_waves`): the first
+      20 waves are unchanged, endless no longer hits a wall
+- [x] Title split into a main menu and a New Run page (map, difficulty, length, mutators,
+      record, Start); controller: up/down rows, left/right change, Start starts; choices saved
+- [ ] Playtest a 40-wave run (balance tuned with the bot only)
+- [ ] Later: late-game depth (6th quality / special tier, in-place upgrades, new bosses, mixed waves)
+
+## 15. Bot skill levels + bench (2026-11-29)
+- [x] Bots: Amateur / Proficient (the old bot) / Expert (`core/src/bot.rs`, `bot::act_as`)
+- [x] Each game has its own combat random stream: a seeded run with the same moves replays
+      exactly (also needed for leaderboards)
+- [x] Bench: `cargo run --release --bin bench -- --skill all --len 40 --diff 0 --seeds 6`
+      (all maps, parallel; table of wins / median wave / lives per skill)
+- [ ] Race against bots (proposal: same map + same gem seed, waves in lockstep, scoreboard,
+      peek at a bot's board)
+
 ## 10. Online leaderboards (planned, not started)
 - [ ] Deterministic runs: all randomness (crits etc.) from the run's own seeded stream, plus a
       move log (placements, keeps, combines, forges, purchases, rock removals)

@@ -239,8 +239,12 @@ const HELP: &[(&str, &str)] = &[
         "The strongest towers are made from another special plus more ingredients, e.g. Frostfire + Ember Crown + Brilliant Ruby makes Inferno. Check the Recipe Book.",
     ),
     (
+        "Run length",
+        "On the New Run page choose 20 waves (the classic game), 30 or 40. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
+    ),
+    (
         "Daily challenge and mutators",
-        "Mutators on the title screen add optional rules to a run (their records are kept separately). The Daily Challenge picks the map, difficulty and mutators for the day, and everyone gets the same gem rolls.",
+        "Mutators on the New Run page add optional rules to a run (their records are kept separately). The Daily Challenge picks the map, difficulty and mutators for the day, and everyone gets the same gem rolls.",
     ),
     (
         "Targeting",
@@ -408,7 +412,7 @@ const TIPS: &[Tip] = &[
     Tip {
         id: "invisible",
         text: "Invisible Shades are next! Only towers near an Amethyst (or Obsidian Eye) can see them, so make sure one covers the path.",
-        when: |g| g.phase != Phase::Wave && g.bal.waves.kinds[g.bal.kind_for_wave(g.wave)].invisible,
+        when: |g| g.phase != Phase::Wave && g.bal.waves.kinds[g.kind_for_wave(g.wave)].invisible,
     },
     Tip {
         id: "boss",
@@ -555,7 +559,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, new_best: bool, t: f32
                     ui.label(RichText::new(format!("{}  ·  {}", g.map.name, diff.name)).size(16.0).color(diff_color(g.diff)));
                 });
                 ui.add_space(8.0);
-                let reached = if won { format!("Cleared all {} waves", g.bal.wave_count()) } else { format!("Reached wave {}", g.wave + 1) };
+                let reached = if won { format!("Cleared all {} waves", g.wave_count()) } else { format!("Reached wave {}", g.wave + 1) };
                 egui::Grid::new("summary_stats").num_columns(2).spacing(V2::new(24.0, 4.0)).show(ui, |ui| {
                     let row = |ui: &mut egui::Ui, k: &str, v: String| {
                         ui.label(RichText::new(k).size(15.0).color(DIM));

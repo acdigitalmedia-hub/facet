@@ -1,19 +1,71 @@
-//! A simple greedy player, used by the balance tests and the attract-mode demo.
-//! Each gem goes where it lengthens the route most (while staying near the path); it forges
-//! any recipe it can, otherwise keeps its strongest gem. Gold goes to quality, then specials.
+//! Computer players, used by the balance tools, the title-screen demo and (later) as opponents.
+//!
+//! Three skill levels, modelled on how people actually play gem maze defense:
+//!
+//! - **Amateur** builds a maze that only roughly follows the path, keeps whichever gem hits
+//!   hardest, sometimes misses a combine or a ready recipe, only thinks about invisible enemies
+//!   once they're the next wave, and saves gold instead of spending it.
+//! - **Proficient** lengthens the path as much as it can with every gem, always combines and
+//!   forges, gets a detector in time, and spends gold on quality, then specials.
+//! - **Expert** plays like the strategy guides say: make the path pass the middle again and
+//!   again, put the towers where the path doubles back (each tower sees the road several times),
+//!   keep gems for what the next waves need (flyers, invisible, bosses), plan toward recipes,
+//!   value slows and auras where they help most, target bosses with everything, and spend gold
+//!   on the towers that matter.
+//!
+//! Every decision is a pure function of the game state (plus a seed for the amateur's
+//! mistakes), so a bot can be stepped from anywhere and replays the same way.
 
-use crate::game::{Game, Phase};
+use crate::data::Ing;
+use crate::game::{Game, Kind, Occ, Phase, Stats, Target, Tower};
 use crate::path::Cell;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Skill {
+    Amateur,
+    Proficient,
+    Expert,
+}
+
+impl Skill {
+    pub const ALL: [Skill; 3] = [Skill::Amateur, Skill::Proficient, Skill::Expert];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Skill::Amateur => "Amateur",
+            Skill::Proficient => "Proficient",
+            Skill::Expert => "Expert",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Skill> {
+        Skill::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(s) || k.name()[..1].eq_ignore_ascii_case(s))
+    }
+}
+
+/// The original bot (proficient), for callers that don't pick a skill.
+pub fn act(g: &mut Game) -> bool {
+    act_as(g, Skill::Proficient, 0)
+}
 
 /// Makes one decision if the game is waiting on the player (Build or Choose phase).
 /// Returns true if it did something; in Wave phase the caller should keep stepping.
-pub fn act(g: &mut Game) -> bool {
+/// `seed` varies the amateur's mistakes between players.
+pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
     match g.phase {
         Phase::Build => {
             if g.placed.is_empty() {
-                spend(g);
+                spend(g, skill, seed);
+                if skill == Skill::Expert {
+                    set_targets(g);
+                }
             }
-            match best_spot(g) {
+            let spot = match skill {
+                Skill::Amateur => amateur_spot(g, seed),
+                Skill::Proficient => longest_spot(g),
+                Skill::Expert => expert_spot(g),
+            };
+            match spot {
                 Some(c) => g.place(c),
                 None if g.no_room => g.skip_round(),
                 None => return false,
@@ -21,59 +73,478 @@ pub fn act(g: &mut Game) -> bool {
             true
         }
         Phase::Choose => {
-            if let Some((r, ings)) = g.available_recipes().into_iter().next() {
-                // Put the special where the freshest ingredient was.
-                let sel = ings.iter().copied().find(|&i| g.tower(i).is_some_and(|t| t.fresh)).unwrap_or(ings[0]);
-                g.forge(r, sel);
-                return true;
+            match skill {
+                Skill::Amateur => amateur_choose(g, seed),
+                Skill::Proficient => proficient_choose(g),
+                Skill::Expert => expert_choose(g),
             }
-            // Like a careful player: make sure something can see invisible enemies before they come.
-            let has_detector = g.grid.iter().any(|o| matches!(o, crate::game::Occ::Tower(t) if !t.fresh && g.stats(t).detect));
-            let need_detector = !has_detector && g.wave >= 5;
-            let pick = g.placed.iter().copied().max_by(|&a, &b| {
-                let s = |i| {
-                    let st = g.stats(g.tower(i).unwrap());
-                    st.damage + 1e6 * g.combine_steps(i) as f32 + if need_detector && st.detect { 1e9 } else { 0.0 }
-                };
-                s(a).total_cmp(&s(b))
-            });
-            g.selected = pick;
-            let combine = pick.is_some_and(|p| g.combine_steps(p) > 0);
-            g.keep(combine);
             true
         }
         _ => false,
     }
 }
 
-fn spend(g: &mut Game) {
-    loop {
-        if g.luck_cost().is_some_and(|c| g.gold >= c) {
-            g.buy_luck();
-            continue;
-        }
-        let up = (0..g.grid.len()).find(|&i| g.special_upgrade_cost(i).is_some_and(|c| g.gold >= c));
-        match up {
-            Some(i) if g.luck_cost().is_none() => g.upgrade_special(i),
-            _ => break,
-        }
-    }
+// ---------------------------------------------------------------------------------------------
+// Shared helpers
+
+/// A cheap deterministic "random" number in [0, 1) for a decision point.
+fn noise(g: &Game, seed: u64, salt: u64) -> f32 {
+    let mut x = seed ^ (g.wave as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (g.placed.len() as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ g.rev.rotate_left(17) ^ salt.wrapping_mul(0x1656_67B1_9E37_79F9);
+    x ^= x >> 31;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 29;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 32;
+    (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
-fn best_spot(g: &Game) -> Option<Cell> {
-    let mut best: Option<(usize, Cell)> = None;
+/// Empty cells where a gem may go, with the route that would result.
+fn candidates(g: &Game) -> Vec<(Cell, Vec<Cell>)> {
+    let mut out = Vec::new();
     for i in 0..g.grid.len() {
         let c = g.cell_of(i);
         if g.can_place(c).is_err() {
             continue;
         }
         if let Some(r) = g.route_with(Some(i)) {
-            // Like a person would: only build where the path still passes nearby.
-            let near = r.iter().any(|p| (p.0 - c.0).abs() <= 2 && (p.1 - c.1).abs() <= 2);
-            if near && best.is_none_or(|(l, _)| r.len() > l) {
-                best = Some((r.len(), c));
+            out.push((c, r));
+        }
+    }
+    out
+}
+
+fn near_path(route: &[Cell], c: Cell, d: i32) -> bool {
+    route.iter().any(|p| (p.0 - c.0).abs() <= d && (p.1 - c.1).abs() <= d)
+}
+
+/// How many steps of the ground route lie within `range` of a cell: a tower there gets this
+/// many chances to shoot each enemy, so a spot where the path doubles back counts each pass.
+fn coverage(route: &[Cell], c: Cell, range: f32) -> f32 {
+    let r2 = range * range;
+    route
+        .iter()
+        .filter(|p| {
+            let (dx, dy) = ((p.0 - c.0) as f32, (p.1 - c.1) as f32);
+            dx * dx + dy * dy <= r2
+        })
+        .count() as f32
+}
+
+/// The same for flyers, which go straight from checkpoint to checkpoint.
+fn air_coverage(g: &Game, c: Cell, range: f32) -> f32 {
+    let w = &g.map.waypoints;
+    let p = (c.0 as f32, c.1 as f32);
+    let mut n = 0.0;
+    for seg in w.windows(2) {
+        let (a, b) = ((seg[0].0 as f32, seg[0].1 as f32), (seg[1].0 as f32, seg[1].1 as f32));
+        let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        let steps = (len * 2.0).ceil().max(1.0) as usize;
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            let q = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            if (q.0 - p.0).powi(2) + (q.1 - p.1).powi(2) <= range * range {
+                n += 0.5;
             }
         }
     }
+    n
+}
+
+/// Damage per second against one target, counting crits, splash and chains roughly.
+fn raw_dps(s: &Stats) -> f32 {
+    let hit = s.damage * (1.0 + s.crit);
+    let spread = 1.0 + s.splash * 0.6 + s.chain as f32 * 0.35;
+    hit / s.cooldown.max(0.1) * spread + s.poison * 0.6 / s.cooldown.max(0.1) + s.burn * 0.5
+}
+
+/// The most likely quality for a new gem at the current quality level.
+fn typical_tier(g: &Game) -> usize {
+    let odds = &g.bal.luck_odds[g.luck.min(g.bal.luck_odds.len() - 1)];
+    odds.iter().enumerate().max_by_key(|(_, o)| **o).map_or(0, |(t, _)| t)
+}
+
+fn has_detector(g: &Game) -> bool {
+    g.grid.iter().any(|o| matches!(o, Occ::Tower(t) if !t.fresh && g.stats(t).detect))
+}
+
+fn towers(g: &Game) -> impl Iterator<Item = (usize, &Tower)> {
+    g.grid.iter().enumerate().filter_map(|(i, o)| if let Occ::Tower(t) = o { Some((i, t)) } else { None })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gold
+
+fn spend(g: &mut Game, skill: Skill, seed: u64) {
+    match skill {
+        Skill::Amateur => {
+            // Saves up, buys quality late and never upgrades specials.
+            if let Some(c) = g.luck_cost()
+                && g.gold >= c * 2
+                && noise(g, seed, 7) < 0.6
+            {
+                g.buy_luck();
+            }
+        }
+        Skill::Proficient => loop {
+            if g.luck_cost().is_some_and(|c| g.gold >= c) {
+                g.buy_luck();
+                continue;
+            }
+            let up = (0..g.grid.len()).find(|&i| g.special_upgrade_cost(i).is_some_and(|c| g.gold >= c));
+            match up {
+                Some(i) if g.luck_cost().is_none() => g.upgrade_special(i),
+                _ => break,
+            }
+        },
+        Skill::Expert => loop {
+            // Quality first while it's cheap compared to what a special upgrade would add;
+            // late on, the best-placed special is worth more than another quality level.
+            let route = g.route.clone();
+            let best_up = (0..g.grid.len())
+                .filter_map(|i| g.special_upgrade_cost(i).map(|c| (i, c)))
+                .max_by(|a, b| tower_value(g, a.0, &route, &Ctx::new(g)).total_cmp(&tower_value(g, b.0, &route, &Ctx::new(g))));
+            let luck = g.luck_cost();
+            let prefer_up = best_up.is_some_and(|(_, c)| luck.is_none_or(|l| g.wave >= 18 && c <= l * 2));
+            if !prefer_up && luck.is_some_and(|c| g.gold >= c) {
+                g.buy_luck();
+                continue;
+            }
+            match best_up {
+                Some((i, c)) if g.gold >= c && (prefer_up || luck.is_none()) => g.upgrade_special(i),
+                _ => break,
+            }
+        },
+    }
+}
+
+/// Expert: everything on Strongest for boss waves (focus the big one), else First.
+fn set_targets(g: &mut Game) {
+    let boss = g.wave_info(g.wave).boss;
+    let cells: Vec<usize> = towers(g).filter(|(_, t)| !t.fresh).map(|(i, _)| i).collect();
+    for i in cells {
+        let slow = g.tower(i).is_some_and(|t| g.stats(t).slow > 0.0);
+        g.set_target(i, if boss && !slow { Target::Strongest } else { Target::First });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Placement
+
+/// Proficient: the spot that lengthens the route most, near the current path.
+fn longest_spot(g: &Game) -> Option<Cell> {
+    let mut best: Option<(usize, Cell)> = None;
+    for (c, r) in candidates(g) {
+        if near_path(&r, c, 2) && best.as_ref().is_none_or(|(l, _)| r.len() > *l) {
+            best = Some((r.len(), c));
+        }
+    }
     best.map(|b| b.1)
+}
+
+/// Amateur: somewhere along the path that makes it a bit longer, without much planning.
+fn amateur_spot(g: &Game, seed: u64) -> Option<Cell> {
+    let base = g.route.len();
+    let mut opts: Vec<(f32, Cell)> = candidates(g)
+        .into_iter()
+        .filter(|(c, r)| near_path(&g.route, *c, 1) || near_path(r, *c, 1))
+        .enumerate()
+        .map(|(k, (c, r))| {
+            let gain = (r.len() - base) as f32;
+            (gain + noise(g, seed, 100 + k as u64) * 12.0, c)
+        })
+        .collect();
+    if opts.is_empty() {
+        return longest_spot(g);
+    }
+    opts.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Some(opts[0].1)
+}
+
+/// Expert: every gem is a maze wall, and one of each round's five becomes a tower where it
+/// stands, so a spot is worth the path it adds plus how much road a tower there would see.
+/// The first gems of a round go where a tower would do most; once a strong gem is down, the
+/// rest go where they lengthen the maze most. A short look-ahead avoids walling off the
+/// next good spot.
+fn expert_spot(g: &Game) -> Option<Cell> {
+    let base = g.route.len() as f32;
+    let cands = candidates(g);
+    if cands.is_empty() {
+        return None;
+    }
+    // Is there already a gem this round worth keeping? Then build maze with the rest.
+    let ctx = Ctx::new(g);
+    let have_keeper = g.placed.iter().any(|&i| {
+        g.tower(i).is_some_and(|t| t.rank > typical_tier(g) || g.combine_steps(i) > 0 || (ctx.need_detect && g.stats(t).detect))
+    });
+    let tower_w = if have_keeper { 0.15 } else { 0.6 };
+    let mut scored: Vec<(f32, Cell, &Vec<Cell>)> = cands
+        .iter()
+        .filter(|(c, r)| near_path(r, *c, 2))
+        .map(|(c, r)| {
+            let gain = r.len() as f32 - base;
+            (gain + tower_w * coverage(r, *c, 4.0), *c, r)
+        })
+        .collect();
+    if scored.is_empty() {
+        return longest_spot(g);
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Look one gem ahead for the best few.
+    let mut best = (f32::MIN, scored[0].1);
+    for &(s, c, r) in scored.iter().take(8) {
+        let follow = follow_up(g, c, r.len());
+        let total = s + 0.5 * follow;
+        if total > best.0 {
+            best = (total, c);
+        }
+    }
+    Some(best.1)
+}
+
+/// The best extra path length one more gem could add after placing at `c`.
+fn follow_up(g: &Game, c: Cell, len: usize) -> f32 {
+    let ci = g.idx(c);
+    let mut best = 0.0f32;
+    let w = g.w();
+    // Only cells near the new path matter; sample them.
+    for i in 0..g.grid.len() {
+        if i == ci || !matches!(g.grid[i], Occ::Empty) || g.is_waypoint(g.cell_of(i)) {
+            continue;
+        }
+        let cell = g.cell_of(i);
+        if (cell.0 - c.0).abs() > 4 || (cell.1 - c.1).abs() > 4 {
+            continue;
+        }
+        let blocked = |x: i32, y: i32| {
+            let k = (y * w + x) as usize;
+            k == ci || k == i || !matches!(g.grid[k], Occ::Empty)
+        };
+        if let Some(r) = crate::path::full_route(w, g.h(), &g.map.waypoints, &blocked) {
+            best = best.max(r.len() as f32 - len as f32);
+        }
+    }
+    best
+}
+
+// ---------------------------------------------------------------------------------------------
+// Keeping, combining, forging
+
+fn proficient_choose(g: &mut Game) {
+    if let Some((r, ings)) = g.available_recipes().into_iter().next() {
+        // Put the special where the freshest ingredient was.
+        let sel = ings.iter().copied().find(|&i| g.tower(i).is_some_and(|t| t.fresh)).unwrap_or(ings[0]);
+        g.forge(r, sel);
+        return;
+    }
+    // Make sure something can see invisible enemies before they come.
+    let need_detector = !has_detector(g) && g.wave >= 5;
+    let pick = g.placed.iter().copied().max_by(|&a, &b| {
+        let s = |i| {
+            let st = g.stats(g.tower(i).unwrap());
+            st.damage + 1e6 * g.combine_steps(i) as f32 + if need_detector && st.detect { 1e9 } else { 0.0 }
+        };
+        s(a).total_cmp(&s(b))
+    });
+    g.selected = pick;
+    let combine = pick.is_some_and(|p| g.combine_steps(p) > 0);
+    g.keep(combine);
+}
+
+fn amateur_choose(g: &mut Game, seed: u64) {
+    // Notices a ready recipe about half the time.
+    if noise(g, seed, 1) < 0.5
+        && let Some((r, ings)) = g.available_recipes().into_iter().next()
+    {
+        let sel = ings.iter().copied().find(|&i| g.tower(i).is_some_and(|t| t.fresh)).unwrap_or(ings[0]);
+        g.forge(r, sel);
+        return;
+    }
+    // Only thinks about invisible enemies when they're next.
+    let next_invisible = g.bal.waves.kinds[g.kind_for_wave(g.wave)].invisible;
+    let need_detector = !has_detector(g) && next_invisible;
+    let spots_combine = noise(g, seed, 2) < 0.65;
+    let pick = g.placed.iter().copied().max_by(|&a, &b| {
+        let s = |i| {
+            let st = g.stats(g.tower(i).unwrap());
+            let c = if spots_combine { 1e6 * g.combine_steps(i) as f32 } else { 0.0 };
+            st.damage + c + if need_detector && st.detect { 1e9 } else { 0.0 }
+        };
+        s(a).total_cmp(&s(b))
+    });
+    g.selected = pick;
+    let combine = spots_combine && pick.is_some_and(|p| g.combine_steps(p) > 0);
+    g.keep(combine);
+}
+
+/// What the next few waves ask for.
+struct Ctx {
+    need_detect: bool,
+    air_soon: bool,
+    /// Anti-air damage already on the board, against what the flyers will bring.
+    air_short: f32,
+    /// A slow already covers this much road.
+    slow_cover: Vec<f32>,
+    late: bool,
+}
+
+impl Ctx {
+    fn new(g: &Game) -> Ctx {
+        let ahead: Vec<_> = (g.wave..g.wave + 4).map(|w| g.wave_info(w)).collect();
+        let invisible_soon = (g.wave..g.wave + 3).any(|w| g.bal.waves.kinds[g.kind_for_wave(w)].invisible);
+        let air = ahead.iter().find(|w| w.air);
+        let air_dps: f32 = towers(g)
+            .filter(|(_, t)| !t.fresh)
+            .map(|(i, t)| {
+                let s = g.stats(t);
+                if s.ground_only { 0.0 } else { raw_dps(&s) * s.air_mult.max(1.0) * air_coverage(g, g.cell_of(i), s.range) }
+            })
+            .sum();
+        // Rough need: total flyer HP over the time they spend crossing.
+        let air_need = air.map_or(0.0, |w| w.hp * w.count as f32 * 0.04);
+        let mut slow_cover = vec![0.0; g.grid.len()];
+        for (i, t) in towers(g).filter(|(_, t)| !t.fresh) {
+            let s = g.stats(t);
+            if s.slow > 0.0 {
+                let c = g.cell_of(i);
+                for (k, v) in slow_cover.iter_mut().enumerate() {
+                    let o = g.cell_of(k);
+                    if ((o.0 - c.0).pow(2) + (o.1 - c.1).pow(2)) as f32 <= s.range * s.range {
+                        *v += s.slow;
+                    }
+                }
+            }
+        }
+        Ctx {
+            need_detect: invisible_soon && !has_detector(g),
+            air_soon: air.is_some(),
+            air_short: if air_need > 0.0 { (1.0 - air_dps / air_need).clamp(0.0, 1.0) } else { 0.0 },
+            slow_cover,
+            late: g.wave >= 14,
+        }
+    }
+}
+
+/// How much a tower (existing or hypothetical) at cell `i` adds to the defense.
+fn value_of(g: &Game, t: &Tower, i: usize, route: &[Cell], ctx: &Ctx) -> f32 {
+    let s = g.stats(t);
+    let c = g.cell_of(i);
+    let ground = raw_dps(&s) * coverage(route, c, s.range).max(1.0);
+    let mut v = ground;
+    if !s.ground_only {
+        let air = raw_dps(&s) * s.air_mult.max(1.0) * air_coverage(g, c, s.range);
+        v += air * if ctx.air_soon { 0.5 + 2.0 * ctx.air_short } else { 0.25 };
+    }
+    // A slow helps every tower that covers the same road, unless one is already there.
+    if s.slow > 0.0 {
+        let already = ctx.slow_cover.get(i).copied().unwrap_or(0.0);
+        let nearby: f32 = towers(g).filter(|(j, o)| *j != i && !o.fresh).map(|(j, o)| {
+            let d = ((g.cell_of(j).0 - c.0).pow(2) + (g.cell_of(j).1 - c.1).pow(2)) as f32;
+            if d <= s.range * s.range { raw_dps(&g.stats(o)) } else { 0.0 }
+        }).sum();
+        v += nearby * s.slow * coverage(route, c, s.range).max(1.0) * if already > 0.2 { 0.15 } else { 0.6 };
+    }
+    if s.aura > 0.0 {
+        let boosted: f32 = towers(g)
+            .filter(|(j, o)| *j != i && !o.fresh && g.center(*j).distance(g.center(i)) <= 2.5)
+            .map(|(j, o)| raw_dps(&g.stats(o)) * coverage(route, g.cell_of(j), g.stats(o).range).max(1.0))
+            .sum();
+        v += boosted * s.aura;
+    }
+    if s.shred > 0.0 {
+        v *= 1.0 + s.shred * 0.04;
+    }
+    if s.bounty > 0.0 && !ctx.late {
+        v *= 1.25;
+    }
+    if s.detect && ctx.need_detect {
+        v += 1e9;
+    }
+    v
+}
+
+fn tower_value(g: &Game, i: usize, route: &[Cell], ctx: &Ctx) -> f32 {
+    g.tower(i).map_or(0.0, |t| value_of(g, t, i, route, ctx))
+}
+
+/// Bonus for keeping an ingredient that brings a recipe within one gem.
+fn recipe_progress(g: &Game, ing: Ing, i: usize, route: &[Cell], ctx: &Ctx) -> f32 {
+    let owned: Vec<Ing> = towers(g).filter(|(_, t)| !t.fresh).map(|(_, t)| g.ing_of(t)).collect();
+    let mut best = 0.0f32;
+    for (r, recipe) in g.bal.recipes.iter().enumerate() {
+        if !recipe.contains(&ing) {
+            continue;
+        }
+        let mut pool = owned.clone();
+        pool.push(ing);
+        let missing = recipe
+            .iter()
+            .filter(|need| match pool.iter().position(|o| o == *need) {
+                Some(k) => {
+                    pool.swap_remove(k);
+                    false
+                }
+                None => true,
+            })
+            .count();
+        if missing <= 1 {
+            let special = Tower::new(Kind::Special(r), 0, false);
+            let worth = value_of(g, &special, i, route, ctx);
+            best = best.max(worth * if missing == 0 { 0.9 } else { 0.3 });
+        }
+    }
+    best
+}
+
+fn expert_choose(g: &mut Game) {
+    let ctx = Ctx::new(g);
+    let route = g.route.clone();
+    // Forge the most valuable recipe available, if it beats what it uses up.
+    let mut best_forge: Option<(f32, usize, usize)> = None;
+    for (r, ings) in g.available_recipes() {
+        let sel = ings.iter().copied().max_by(|&a, &b| {
+            let s = |i| coverage(&route, g.cell_of(i), 4.5);
+            s(a).total_cmp(&s(b))
+        }).unwrap_or(ings[0]);
+        let special = Tower::new(Kind::Special(r), 0, false);
+        let gain = value_of(g, &special, sel, &route, &ctx);
+        let lost: f32 = ings.iter().filter(|&&i| g.tower(i).is_some_and(|t| !t.fresh)).map(|&i| tower_value(g, i, &route, &ctx)).sum();
+        let net = gain - lost;
+        if net > 0.0 && best_forge.is_none_or(|b| net > b.0) {
+            best_forge = Some((net, r, sel));
+        }
+    }
+
+    // The best keep (with combine when there is one).
+    let mut best_keep: Option<(f32, usize, bool)> = None;
+    for &i in &g.placed {
+        let Some(t) = g.tower(i) else { continue };
+        let steps = g.combine_steps(i);
+        let mut kept = t.clone();
+        kept.rank += steps;
+        kept.fresh = false;
+        let ing = g.ing_of(&kept);
+        let v = value_of(g, &kept, i, &route, &ctx) + recipe_progress(g, ing, i, &route, &ctx);
+        if best_keep.is_none_or(|b| v > b.0) {
+            best_keep = Some((v, i, steps > 0));
+        }
+    }
+
+    match (best_forge, best_keep) {
+        (Some((net, r, sel)), keep) if keep.is_none_or(|k| net >= k.0 * 0.8) => {
+            let fresh_used = g.tower(sel).is_some_and(|t| t.fresh) || g.available_recipes().iter().any(|(rr, ings)| *rr == r && ings.iter().any(|&i| g.tower(i).is_some_and(|t| t.fresh)));
+            g.forge(r, sel);
+            if !fresh_used && g.phase == Phase::Choose {
+                // Forged from kept towers only: still need to keep a gem this round.
+                expert_choose(g);
+            }
+        }
+        (_, Some((_, i, combine))) => {
+            g.selected = Some(i);
+            g.keep(combine);
+        }
+        _ => {
+            // Nothing placed (shouldn't happen): fall back.
+            proficient_choose(g);
+        }
+    }
 }

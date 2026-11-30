@@ -10,7 +10,7 @@ use bevy_egui::egui::{
 };
 use bevy_egui::EguiContexts;
 use facet_core::color::Color as CColor;
-use facet_core::data::{Ing, MapDef};
+use facet_core::data::{Balance, Ing, MapDef};
 use facet_core::game::{rgb, Event, FxKind, Game, Kind, Mutator, Phase, Stats, Target, Tower};
 use facet_core::path::{full_route, Cell};
 
@@ -73,9 +73,14 @@ pub fn record_key(map: &str, diff: &str) -> String {
     format!("{map} / {diff}")
 }
 
-/// Records with mutators are kept separately: "Map / Difficulty + Haste + Horde".
-pub fn record_key_with(map: &str, diff: &str, mutators: &[Mutator]) -> String {
+/// Records with other run lengths and mutators are kept separately:
+/// "Map / Difficulty · 40 waves + Haste + Horde" (the default length adds nothing, so older
+/// records still match).
+pub fn record_key_with(map: &str, diff: &str, length: Option<u32>, mutators: &[Mutator]) -> String {
     let mut k = record_key(map, diff);
+    if let Some(l) = length {
+        k.push_str(&format!(" · {l} waves"));
+    }
     for m in Mutator::ALL {
         if mutators.contains(&m) {
             k.push_str(" + ");
@@ -83,6 +88,11 @@ pub fn record_key_with(map: &str, diff: &str, mutators: &[Mutator]) -> String {
         }
     }
     k
+}
+
+/// The run length for record keys: None for the default length.
+pub fn length_tag(bal: &Balance, length: u32) -> Option<u32> {
+    (length != bal.wave_count()).then_some(length)
 }
 
 /// Interface state shared between input, simulation and drawing.
@@ -114,6 +124,10 @@ pub struct UiState {
     pub cam_request: Option<bool>,
     /// Open menu page, if any.
     pub page: Option<Page>,
+    /// Title screen: the New Run page is open (otherwise the main menu).
+    pub new_run: bool,
+    /// Start the run on the New Run page (controller Start button).
+    pub start_run: bool,
     /// A rock waiting for removal confirmation.
     pub confirm_rock: Option<usize>,
     /// A text field has keyboard focus (so shortcuts are ignored).
@@ -143,6 +157,8 @@ impl Default for UiState {
             run_ended: false,
             cam_request: None,
             page: None,
+            new_run: false,
+            start_run: false,
             confirm_rock: None,
             typing: false,
             fonts_set: false,
@@ -362,10 +378,10 @@ pub(crate) fn effects_text(s: &Stats) -> String {
 }
 
 fn wave_label(g: &Game) -> String {
-    if g.endless || g.wave >= g.bal.wave_count() {
+    if g.endless || g.wave >= g.wave_count() {
         format!("Wave {}", g.wave + 1)
     } else {
-        format!("Wave {}/{}", g.wave + 1, g.bal.wave_count())
+        format!("Wave {}/{}", g.wave + 1, g.wave_count())
     }
 }
 
@@ -410,7 +426,8 @@ fn minimap(p: &egui::Painter, m: &MapDef, route: &[Cell], r: Rect, time: f32, di
 /// What the interface asks main to do.
 #[derive(Default)]
 pub struct UiOut {
-    pub start: Option<(usize, usize)>,
+    /// Start a run with the New Run page's choices.
+    pub start: bool,
     pub daily: bool,
     pub editor: bool,
     pub select_map: Option<usize>,
@@ -505,10 +522,9 @@ pub fn interface(
             if let Some(m) = out.select_map {
                 sim.select_map(m);
             }
-            if let Some((m, d)) = out.start
-                && st.page.is_none()
-            {
-                sim.start(m, d);
+            if out.start && st.page.is_none() {
+                sim.save.store();
+                sim.start_new();
                 st.reset_run();
             } else if out.daily && st.page.is_none() {
                 sim.start_daily();
@@ -677,217 +693,40 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
     }
     nav::group(ctx, Group::Title);
     let cx = screen.center().x;
-    let fg = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "title_bg".into()));
-    // Darken the scene a little so text reads, more at the top and bottom.
-    fg.rect_filled(screen, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, 70));
+    let bg = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "title_bg".into()));
+    // Darken the scene a little so text reads.
+    bg.rect_filled(screen, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, if st.new_run { 110 } else { 70 }));
 
-    egui::Area::new("title".into()).fixed_pos(Pos2::new(screen.min.x, screen.min.y)).show(ctx, |ui| {
+    egui::Area::new("title".into()).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_width(screen.width());
         ui.set_height(screen.height());
         let p = ui.painter().clone();
         // Short screens (handhelds, large interface sizes) get a tighter layout.
         let compact = screen.height() < 760.0;
-        let pick = |normal: f32, small: f32| if compact { small } else { normal };
-        let ty = screen.min.y + screen.height() * pick(0.11, 0.075);
-        let big = pick(88.0, 62.0);
-        p.text(Pos2::new(cx + 3.0, ty + 4.0), Align2::CENTER_CENTER, "FACET", FontId::new(big, heading()), alpha(Color32::BLACK, 0.6));
-        p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, "FACET", FontId::new(big, heading()), GOLD);
-        p.text(Pos2::new(cx, ty + pick(62.0, 44.0)), Align2::CENTER_CENTER, "a gem maze defense", FontId::new(pick(20.0, 17.0), heading()), TEXT);
-
-        // Map cards.
-        // Show as many cards as fit (at least ~150 px each), scrolling to keep the selection visible.
-        let count = sim.maps.len();
-        let fit = (((screen.width() - 120.0) / 164.0).floor() as usize).max(3);
-        let shown = count.min(fit);
-        let first = sim.map.saturating_sub(shown / 2).min(count - shown);
-        let n = shown as f32;
-        let card_w = pick(196.0, 140.0).min((screen.width() - 120.0) / n - 14.0);
-        let card_h = card_w * 0.8 + 34.0;
-        let total = n * card_w + (n - 1.0) * 14.0;
-        let my = ty + pick(110.0, 76.0);
-        if first > 0 {
-            p.text(Pos2::new(cx - total / 2.0 - 22.0, my + card_h / 2.0), Align2::CENTER_CENTER, "‹", FontId::new(40.0, heading()), GOLD);
-        }
-        if first + shown < count {
-            p.text(Pos2::new(cx + total / 2.0 + 22.0, my + card_h / 2.0), Align2::CENTER_CENTER, "›", FontId::new(40.0, heading()), GOLD);
-        }
-        for k in first..first + shown {
-            let slot = (k - first) as f32;
-            let r = Rect::from_min_size(Pos2::new(cx - total / 2.0 + slot * (card_w + 14.0), my), V2::new(card_w, card_h));
-            let resp = ui.interact(r, ui.id().with(("map", k)), Sense::click());
-            let sel = k == sim.map;
-            p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(14, 12, 10, 225));
-            let mm = Rect::from_min_size(r.min + V2::new(8.0, 8.0), V2::new(r.width() - 16.0, r.height() - 44.0));
-            minimap(&p, &sim.maps[k], &st.title_routes[k], mm, t, !sel && !resp.hovered());
-            let border = if sel { GOLD } else if resp.hovered() { alpha(GOLD, 0.6) } else { alpha(GOLD, 0.2) };
-            p.rect_stroke(r, CornerRadius::same(4), Stroke::new(if sel { 2.5 } else { 1.2 }, border), StrokeKind::Inside);
-            p.text(Pos2::new(r.center().x, r.max.y - 18.0), Align2::CENTER_CENTER, &sim.maps[k].name, FontId::new(16.0, heading()), if sel { GOLD } else { TEXT });
-            if resp.nav_clicked() && !sel {
-                out.select_map = Some(k);
-                *clicked = true;
-            }
-        }
-        let m = &sim.maps[sim.map];
-        p.text(Pos2::new(cx, my + card_h + pick(22.0, 18.0)), Align2::CENTER_CENTER, &m.desc, FontId::proportional(16.0), TEXT);
-        if !compact {
-            let t = if pad::active() { "{p:LB} {p:RB} to change the map, then choose a difficulty" } else { "Click a map or use {k:←} {k:→} to choose" };
-            glyph::line(&p, Pos2::new(cx, my + card_h + 44.0), Align2::CENTER_CENTER, t, FontId::proportional(13.0), DIM);
+        if st.new_run {
+            new_run_page(ui, &p, sim, st, screen, compact, t, &mut out, clicked);
+        } else {
+            main_menu(ui, &p, sim, st, screen, compact, &mut out, clicked);
         }
 
-        // Difficulty cards.
-        let diffs = &sim.bal.difficulties;
-        let nd = diffs.len() as f32;
-        let dw = 300.0f32.min((screen.width() - 80.0) / nd - 18.0);
-        let dh = pick(150.0, 136.0);
-        let dtotal = nd * dw + (nd - 1.0) * 18.0;
-        // Mutators: optional rules for the next game (records are kept separately).
-        {
-            let chips: Vec<(Mutator, f32)> = Mutator::ALL
-                .iter()
-                .map(|&m| (m, ctx.fonts_mut(|f| f.layout_no_wrap(m.name().into(), FontId::proportional(14.0), TEXT).size().x) + 22.0))
-                .collect();
-            let label_w = 90.0;
-            let total: f32 = label_w + chips.iter().map(|c| c.1 + 8.0).sum::<f32>();
-            let mut x = cx - total / 2.0;
-            let y = my + card_h + pick(62.0, 34.0);
-            p.text(Pos2::new(x, y + 12.0), Align2::LEFT_CENTER, "Mutators", FontId::new(15.0, heading()), GOLD);
-            x += label_w;
-            for (m, w) in chips {
-                let on = sim.mutators.contains(&m);
-                let r = Rect::from_min_size(Pos2::new(x, y), V2::new(w, 24.0));
-                let b = egui::Button::new(RichText::new(m.name()).size(14.0).color(if on { Color32::BLACK } else { TEXT }))
-                    .fill(if on { GOLD } else { Color32::from_rgba_unmultiplied(20, 18, 16, 220) })
-                    .corner_radius(CornerRadius::same(12));
-                if ui.put(r, b).on_hover_text(m.desc()).nav_clicked() {
-                    if on {
-                        sim.mutators.retain(|x| *x != m);
-                    } else {
-                        sim.mutators.push(m);
-                    }
-                    *clicked = true;
-                }
-                x += w + 8.0;
-            }
-        }
-        let dy = my + card_h + pick(104.0, 68.0);
-        let wave_count = sim.bal.wave_count();
-        for (k, d) in diffs.iter().enumerate() {
-            let r = Rect::from_min_size(Pos2::new(cx - dtotal / 2.0 + k as f32 * (dw + 18.0), dy), V2::new(dw, dh));
-            let resp = ui.interact(r, ui.id().with(("diff", k)), Sense::click());
-            let tint = diff_color(k);
-            let hov = resp.hovered();
-            p.rect_filled(r, CornerRadius::same(4), if hov { Color32::from_rgba_unmultiplied(38, 34, 30, 240) } else { Color32::from_rgba_unmultiplied(16, 14, 12, 230) });
-            p.rect_stroke(r, CornerRadius::same(4), Stroke::new(if hov { 2.2 } else { 1.2 }, alpha(tint, if hov { 1.0 } else { 0.5 })), StrokeKind::Inside);
-            p.text(r.min + V2::new(14.0, 14.0), Align2::LEFT_TOP, &d.name, FontId::new(22.0, heading()), tint);
-            if !pad::active() {
-                glyph::line(&p, Pos2::new(r.max.x - 14.0, r.min.y + 26.0), Align2::RIGHT_CENTER, &format!("{{k:{}}}", k + 1), FontId::proportional(14.0), DIM);
-            }
-            let galley = ctx.fonts_mut(|f| f.layout(d.desc.clone(), FontId::proportional(14.0), TEXT, dw - 28.0));
-            let gh = galley.size().y;
-            p.galley(r.min + V2::new(14.0, 46.0), galley, TEXT);
-            let boss = if d.boss_lives >= d.lives { "defeat".to_string() } else { format!("−{} lives", d.boss_lives) };
-            p.text(r.min + V2::new(14.0, 52.0 + gh), Align2::LEFT_TOP, format!("{} lives  ·  boss escape: {boss}", d.lives), FontId::proportional(13.0), DIM);
-            let rec = sim.save.record(&record_key_with(&m.name, &d.name, &sim.mutators));
-            let best = if rec.runs == 0 {
-                "No runs yet".to_string()
-            } else {
-                let mut b = match rec.best_win_lives {
-                    Some(l) => format!("Won {}/{}  ·  best {l} lives left", rec.wins, rec.runs),
-                    None => format!("Best: cleared {} of {} waves", rec.best_cleared.min(wave_count), wave_count),
-                };
-                if rec.best_cleared > wave_count {
-                    b.push_str(&format!("  ·  endless {}", rec.best_cleared + 1));
-                }
-                b
-            };
-            // Compact cards put the record right under the lives line so long descriptions fit.
-            let best_at = if compact { Pos2::new(r.min.x + 14.0, r.min.y + 72.0 + gh) } else { Pos2::new(r.min.x + 14.0, r.max.y - 12.0) };
-            p.text(best_at, if compact { Align2::LEFT_TOP } else { Align2::LEFT_BOTTOM }, best, FontId::proportional(13.0), if rec.wins > 0 { GOLD } else { DIM });
-            if resp.nav_clicked() {
-                out.start = Some((sim.map, k));
-                *clicked = true;
-            }
-        }
-        // Daily challenge.
-        {
-            let d = crate::Daily::today(&sim.maps, sim.bal.difficulties.len());
-            let w = 3.0 * 300.0f32.min((screen.width() - 80.0) / 3.0 - 18.0) + 36.0;
-            let r = Rect::from_min_size(Pos2::new(cx - w / 2.0, dy + dh + pick(16.0, 8.0)), V2::new(w, pick(64.0, 56.0)));
-            p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 230));
-            p.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.2, alpha(INFO, 0.6)), StrokeKind::Inside);
-            p.text(r.min + V2::new(14.0, 10.0), Align2::LEFT_TOP, "Daily Challenge", FontId::new(20.0, heading()), INFO);
-            let muts: Vec<&str> = d.mutators.iter().map(|m| m.name()).collect();
-            let info = format!("{}  ·  {}  ·  {}  ·  {}", d.date, sim.maps[d.map].name, sim.bal.difficulties[d.diff].name, muts.join(" + "));
-            p.text(r.min + V2::new(14.0, pick(38.0, 33.0)), Align2::LEFT_TOP, info, FontId::proportional(14.0), TEXT);
-            let rec = sim.save.record(&d.key());
-            let best = if rec.runs == 0 {
-                "Same gems for everyone today".to_string()
-            } else if let Some(l) = rec.best_win_lives {
-                format!("Won today · best {l} lives left")
-            } else {
-                format!("Best today: wave {}", rec.best_cleared + 1)
-            };
-            p.text(Pos2::new(r.max.x - 150.0, r.min.y + 14.0), Align2::RIGHT_TOP, best, FontId::proportional(13.0), if rec.wins > 0 { GOLD } else { DIM });
-            let br = Rect::from_min_size(Pos2::new(r.max.x - 130.0, r.min.y + pick(14.0, 10.0)), V2::new(116.0, 36.0));
-            let b = egui::Button::new(RichText::new("Play Daily").family(heading()).size(16.0));
-            if ui.put(br, b).on_hover_text("Today's map, difficulty and mutators, with the same gem rolls for every player.").nav_clicked() {
-                out.daily = true;
-                *clicked = true;
-            }
-        }
-
-        // Settings and help.
-        let bw = 150.0;
-        let by = screen.max.y - pick(92.0, 68.0);
-        let mut buttons: Vec<(&str, u8)> = vec![("Settings", 1), ("How to Play", 2), ("Map Editor", 3), ("Quit", 4)];
-        if sim.saved.is_some() {
-            buttons.insert(0, ("Continue Run", 0));
-        }
-        let n = buttons.len() as f32;
-        let x0 = cx - (n * bw + (n - 1.0) * 12.0) / 2.0;
-        for (k, (label, what)) in buttons.into_iter().enumerate() {
-            let r = Rect::from_min_size(Pos2::new(x0 + k as f32 * (bw + 12.0), by), V2::new(bw, 34.0));
-            let text = RichText::new(label).family(heading()).size(17.0);
-            let mut resp = ui.put(r, egui::Button::new(if what == 0 { text.color(GOLD) } else { text }));
-            if what == 0
-                && let Some(s) = &sim.saved
-            {
-                resp = resp.on_hover_text(format!("{}\n{}", s.title, s.detail));
-            }
-            if resp.nav_clicked() {
-                match what {
-                    0 => out.resume = true,
-                    1 => st.page = Some(Page::Settings),
-                    2 => st.page = Some(Page::Help),
-                    3 => out.editor = true,
-                    _ => out.quit = true,
-                }
-                *clicked = true;
-            }
-        }
+        // Bottom line: controls, data errors, version.
         let onoff = |b: bool| if b { "on" } else { "off" };
-        glyph::line(
-            &p,
-            Pos2::new(cx, screen.max.y - pick(40.0, 18.0)),
-            Align2::CENTER_CENTER,
-            &if pad::active() {
-                "{p:LB} {p:RB} map     {p:LS} move     {p:A} choose     {p:B} back".to_string()
+        let hint = if pad::active() {
+            if st.new_run {
+                "{p:LS} up/down: pick a row, left/right: change     {p:A} toggle     {p:Start} start     {p:B} back".to_string()
             } else {
-                format!("{{k:M}} Music: {}        {{k:N}} Sound: {}", onoff(audio.music_on), onoff(audio.sfx_on))
-            },
-            FontId::proportional(14.0),
-            DIM,
-        );
+                "{p:LS} move     {p:A} choose".to_string()
+            }
+        } else if st.new_run {
+            "{k:←} {k:→} map     {k:Enter} start     {k:Esc} back".to_string()
+        } else {
+            format!("{{k:M}} Music: {}        {{k:N}} Sound: {}", onoff(audio.music_on), onoff(audio.sfx_on))
+        };
+        glyph::line(&p, Pos2::new(cx, screen.max.y - if compact { 18.0 } else { 30.0 }), Align2::CENTER_CENTER, &hint, FontId::proportional(14.0), DIM);
         if let Some(e) = &sim.data_err {
-            p.text(Pos2::new(cx, screen.max.y - 18.0), Align2::CENTER_CENTER, e, FontId::proportional(14.0), BAD);
+            p.text(Pos2::new(cx, screen.max.y - 48.0), Align2::CENTER_CENTER, e, FontId::proportional(14.0), BAD);
         }
-        p.text(
-            Pos2::new(screen.min.x + 14.0, screen.max.y - 14.0),
-            Align2::LEFT_BOTTOM,
-            concat!("v", env!("CARGO_PKG_VERSION")),
-            FontId::proportional(13.0),
-            DIM,
-        );
+        p.text(Pos2::new(screen.min.x + 14.0, screen.max.y - 14.0), Align2::LEFT_BOTTOM, concat!("v", env!("CARGO_PKG_VERSION")), FontId::proportional(13.0), DIM);
     });
 
     if st.page.is_some() {
@@ -895,21 +734,301 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
     }
     nav::group(ctx, Group::Title);
     menus::update_banner(ctx, screen, clicked);
-    ctx.input(|i| {
-        let n = sim.maps.len();
-        if i.key_pressed(egui::Key::ArrowLeft) {
-            out.select_map = Some((sim.map + n - 1) % n);
+    if st.new_run {
+        if std::mem::take(&mut st.start_run) {
+            out.start = true;
         }
-        if i.key_pressed(egui::Key::ArrowRight) {
-            out.select_map = Some((sim.map + 1) % n);
-        }
-        for (k, key) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3].iter().enumerate() {
-            if k < sim.bal.difficulties.len() && i.key_pressed(*key) {
-                out.start = Some((sim.map, k));
+        ctx.input(|i| {
+            let n = sim.maps.len();
+            if i.key_pressed(egui::Key::ArrowLeft) {
+                out.select_map = Some((sim.map + n - 1) % n);
             }
-        }
-    });
+            if i.key_pressed(egui::Key::ArrowRight) {
+                out.select_map = Some((sim.map + 1) % n);
+            }
+            if i.key_pressed(egui::Key::Enter) && !pad::active() {
+                out.start = true;
+            }
+        });
+    }
     out
+}
+
+/// One main-menu entry: a heading-font label with an optional line under it.
+fn menu_item(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, label: &str, sub: Option<&str>, tint: Color32, key: &str) -> egui::Response {
+    let resp = ui.interact(r, ui.id().with(("menu", key)), Sense::click());
+    let hot = resp.hovered() || nav::focused(&resp);
+    p.rect_filled(r, CornerRadius::same(4), if hot { Color32::from_rgba_unmultiplied(44, 38, 30, 240) } else { Color32::from_rgba_unmultiplied(16, 14, 12, 225) });
+    p.rect_stroke(r, CornerRadius::same(4), Stroke::new(if hot { 2.0 } else { 1.0 }, alpha(tint, if hot { 0.9 } else { 0.35 })), StrokeKind::Inside);
+    match sub {
+        Some(s) => {
+            p.text(Pos2::new(r.center().x, r.min.y + 17.0), Align2::CENTER_CENTER, label, FontId::new(20.0, heading()), tint);
+            p.text(Pos2::new(r.center().x, r.max.y - 13.0), Align2::CENTER_CENTER, s, FontId::proportional(13.0), DIM);
+        }
+        None => {
+            p.text(r.center(), Align2::CENTER_CENTER, label, FontId::new(19.0, heading()), tint);
+        }
+    }
+    resp
+}
+
+/// The title's main menu: one column of choices over the demo game.
+#[allow(clippy::too_many_arguments)]
+fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiState, screen: Rect, compact: bool, out: &mut UiOut, clicked: &mut bool) {
+    let cx = screen.center().x;
+    let pick = |normal: f32, small: f32| if compact { small } else { normal };
+    let ty = screen.min.y + screen.height() * pick(0.14, 0.09);
+    let big = pick(96.0, 66.0);
+    p.text(Pos2::new(cx + 3.0, ty + 4.0), Align2::CENTER_CENTER, "FACET", FontId::new(big, heading()), alpha(Color32::BLACK, 0.6));
+    p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, "FACET", FontId::new(big, heading()), GOLD);
+    p.text(Pos2::new(cx, ty + pick(66.0, 46.0)), Align2::CENTER_CENTER, "a gem maze defense", FontId::new(pick(20.0, 17.0), heading()), TEXT);
+
+    let daily = crate::Daily::today(&sim.maps, sim.bal.difficulties.len());
+    let drec = sim.save.record(&daily.key());
+    let daily_sub = {
+        let best = if drec.runs == 0 {
+            String::new()
+        } else if let Some(l) = drec.best_win_lives {
+            format!("  ·  won, {l} lives left")
+        } else {
+            format!("  ·  best: wave {}", drec.best_cleared + 1)
+        };
+        let muts: Vec<&str> = daily.mutators.iter().map(|m| m.name()).collect();
+        format!("{} · {} · {}{best}", sim.maps[daily.map].name, sim.bal.difficulties[daily.diff].name, muts.join(" + "))
+    };
+    // (label, subtitle, tint, action)
+    let mut items: Vec<(&str, Option<String>, Color32, u8)> = Vec::new();
+    if let Some(s) = &sim.saved {
+        items.push(("Continue Run", Some(format!("{} · {}", s.title, s.detail)), GOLD, 0));
+    }
+    items.push(("New Run", Some("Choose a map, difficulty and length".into()), GOLD, 1));
+    items.push(("Daily Challenge", Some(daily_sub), INFO, 2));
+    items.push(("Map Editor", None, TEXT, 3));
+    items.push(("Settings", None, TEXT, 4));
+    items.push(("How to Play", None, TEXT, 5));
+    items.push(("Quit", None, TEXT, 6));
+
+    let w = 380.0f32.min(screen.width() - 40.0);
+    let (tall, short, gap) = (pick(54.0, 48.0), pick(40.0, 34.0), pick(10.0, 7.0));
+    let mut y = ty + pick(120.0, 82.0);
+    let mut first = None;
+    for (label, sub, tint, what) in items {
+        let h = if sub.is_some() { tall } else { short };
+        let r = Rect::from_min_size(Pos2::new(cx - w / 2.0, y), V2::new(w, h));
+        let resp = menu_item(ui, p, r, label, sub.as_deref(), tint, label);
+        first.get_or_insert(resp.id);
+        let resp = if what == 2 { resp.on_hover_text("Today's map, difficulty and mutators, with the same gem rolls for every player.") } else { resp };
+        if resp.nav_clicked() {
+            match what {
+                0 => out.resume = true,
+                1 => {
+                    st.new_run = true;
+                    nav::focus(ui.ctx(), ui.id().with("start_run"));
+                }
+                2 => out.daily = true,
+                3 => out.editor = true,
+                4 => st.page = Some(Page::Settings),
+                5 => st.page = Some(Page::Help),
+                _ => out.quit = true,
+            }
+            *clicked = true;
+        }
+        y += h + gap;
+    }
+}
+
+/// A row on the New Run page: a label, then ‹ value › that left/right (or the arrows) change.
+/// Returns -1 / +1 when changed.
+#[allow(clippy::too_many_arguments)]
+fn stepper_row(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, label: &str, value: &str, tint: Color32, desc: &str, key: &str, clicked: &mut bool) -> i32 {
+    let resp = ui.interact(r, ui.id().with(("row", key)), Sense::click());
+    let hot = resp.hovered() || nav::focused(&resp);
+    p.rect_filled(r, CornerRadius::same(4), if hot { Color32::from_rgba_unmultiplied(40, 35, 28, 235) } else { Color32::from_rgba_unmultiplied(16, 14, 12, 225) });
+    p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, label, FontId::new(17.0, heading()), DIM);
+    // Value with arrows, in a fixed column.
+    let vx = r.min.x + 150.0;
+    let vw = 190.0;
+    let left = Rect::from_center_size(Pos2::new(vx + 14.0, r.center().y), V2::new(28.0, r.height() - 8.0));
+    let right = Rect::from_center_size(Pos2::new(vx + vw - 14.0, r.center().y), V2::new(28.0, r.height() - 8.0));
+    let lr = ui.interact(left, ui.id().with(("row_l", key)), Sense::click());
+    let rr = ui.interact(right, ui.id().with(("row_r", key)), Sense::click());
+    let arrow = |resp: &egui::Response| if resp.hovered() { GOLD } else { alpha(GOLD, if hot { 0.85 } else { 0.45 }) };
+    p.text(left.center(), Align2::CENTER_CENTER, "‹", FontId::new(30.0, heading()), arrow(&lr));
+    p.text(right.center(), Align2::CENTER_CENTER, "›", FontId::new(30.0, heading()), arrow(&rr));
+    p.text(Pos2::new(vx + vw / 2.0, r.center().y), Align2::CENTER_CENTER, value, FontId::new(20.0, heading()), tint);
+    let galley = ui.ctx().fonts_mut(|f| f.layout(desc.to_string(), FontId::proportional(13.5), TEXT, r.max.x - (vx + vw + 18.0) - 14.0));
+    let gh = galley.size().y;
+    p.galley(Pos2::new(vx + vw + 18.0, r.center().y - gh / 2.0), galley, TEXT);
+    let mut step = nav::stepper(&resp);
+    if lr.clicked() {
+        step = -1;
+    } else if rr.clicked() || (resp.clicked() && step == 0) {
+        step = 1;
+    }
+    if step != 0 {
+        *clicked = true;
+    }
+    step
+}
+
+fn length_name(i: usize, n: usize) -> &'static str {
+    match (i, n) {
+        (0, _) => "Classic",
+        (i, n) if i + 1 == n => "Long",
+        _ => "Extended",
+    }
+}
+
+/// The New Run page: map, difficulty, length and mutators, then Start.
+#[allow(clippy::too_many_arguments)]
+fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiState, screen: Rect, compact: bool, t: f32, out: &mut UiOut, clicked: &mut bool) {
+    let cx = screen.center().x;
+    let pick = |normal: f32, small: f32| if compact { small } else { normal };
+    let ty = screen.min.y + pick(52.0, 30.0);
+    p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, "New Run", FontId::new(pick(40.0, 32.0), heading()), GOLD);
+
+    // Map cards: as many as fit, scrolling to keep the selection visible. The whole strip is
+    // one controller stop; left/right changes the map.
+    let count = sim.maps.len();
+    let fit = (((screen.width() - 120.0) / 164.0).floor() as usize).max(3);
+    let shown = count.min(fit);
+    let first = sim.map.saturating_sub(shown / 2).min(count - shown);
+    let n = shown as f32;
+    let card_w = pick(180.0, 132.0).min((screen.width() - 120.0) / n - 14.0);
+    let card_h = card_w * 0.8 + 34.0;
+    let total = n * card_w + (n - 1.0) * 14.0;
+    let my = ty + pick(40.0, 30.0);
+    let strip = Rect::from_min_size(Pos2::new(cx - total / 2.0, my), V2::new(total, card_h));
+    let strip_resp = ui.interact(strip, ui.id().with("map_strip"), Sense::hover());
+    let step = nav::stepper(&strip_resp);
+    if step != 0 {
+        out.select_map = Some((sim.map as i32 + step).rem_euclid(count as i32) as usize);
+        *clicked = true;
+    }
+    let strip_hot = nav::focused(&strip_resp);
+    for (side, glyph, dir) in [(-1.0, "‹", -1), (1.0, "›", 1)] {
+        if count <= 1 {
+            break;
+        }
+        let c = Pos2::new(cx + side * (total / 2.0 + 24.0), my + card_h / 2.0);
+        let r = Rect::from_center_size(c, V2::new(34.0, card_h * 0.6));
+        let resp = ui.interact(r, ui.id().with(("map_arrow", dir)), Sense::click());
+        let a = if resp.hovered() || strip_hot { 1.0 } else { 0.5 };
+        p.text(c, Align2::CENTER_CENTER, glyph, FontId::new(44.0, heading()), alpha(GOLD, a));
+        if resp.clicked() {
+            out.select_map = Some((sim.map as i32 + dir).rem_euclid(count as i32) as usize);
+            *clicked = true;
+        }
+    }
+    for k in first..first + shown {
+        let slot = (k - first) as f32;
+        let r = Rect::from_min_size(Pos2::new(cx - total / 2.0 + slot * (card_w + 14.0), my), V2::new(card_w, card_h));
+        let resp = ui.interact(r, ui.id().with(("map", k)), Sense::click());
+        let sel = k == sim.map;
+        p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(14, 12, 10, 225));
+        let mm = Rect::from_min_size(r.min + V2::new(8.0, 8.0), V2::new(r.width() - 16.0, r.height() - 44.0));
+        minimap(p, &sim.maps[k], &st.title_routes[k], mm, t, !sel && !resp.hovered());
+        let border = if sel { GOLD } else if resp.hovered() { alpha(GOLD, 0.6) } else { alpha(GOLD, 0.2) };
+        p.rect_stroke(r, CornerRadius::same(4), Stroke::new(if sel { 2.5 } else { 1.2 }, border), StrokeKind::Inside);
+        p.text(Pos2::new(r.center().x, r.max.y - 18.0), Align2::CENTER_CENTER, &sim.maps[k].name, FontId::new(16.0, heading()), if sel { GOLD } else { TEXT });
+        if resp.clicked() && !sel {
+            out.select_map = Some(k);
+            *clicked = true;
+        }
+    }
+    let m = &sim.maps[sim.map];
+    p.text(Pos2::new(cx, my + card_h + pick(20.0, 15.0)), Align2::CENTER_CENTER, &m.desc, FontId::proportional(15.0), TEXT);
+
+    // Option rows.
+    let w = 860.0f32.min(screen.width() - 60.0);
+    let x0 = cx - w / 2.0;
+    let rh = pick(58.0, 50.0);
+    let gap = pick(10.0, 6.0);
+    let mut y = my + card_h + pick(44.0, 32.0);
+    let row = |y: f32| Rect::from_min_size(Pos2::new(x0, y), V2::new(w, rh));
+
+    let nd = sim.bal.difficulties.len();
+    let s = &mut sim.save.settings;
+    s.run_diff = s.run_diff.min(nd - 1);
+    let di = s.run_diff;
+    let d = &sim.bal.difficulties[di];
+    let boss = if d.boss_lives >= d.lives { "an escaped boss ends the run".to_string() } else { format!("escaped boss: −{} lives", d.boss_lives) };
+    let desc = format!("{}\n{} lives · {boss}", d.desc, d.lives);
+    let step = stepper_row(ui, p, row(y), "Difficulty", &d.name, diff_color(di), &desc, "diff", clicked);
+    if step != 0 {
+        sim.save.settings.run_diff = (di as i32 + step).rem_euclid(nd as i32) as usize;
+    }
+    y += rh + gap;
+
+    let lengths = sim.bal.waves.lengths.clone();
+    let length = sim.run_length();
+    let li = lengths.iter().position(|&l| l == length).unwrap_or(0);
+    let last_kind = &sim.bal.waves.kinds[sim.bal.kind_for_wave(length - 1, length)];
+    let desc = format!("{}: final wave {}, then endless if you like.", length_name(li, lengths.len()), last_kind.name);
+    let step = stepper_row(ui, p, row(y), "Length", &format!("{length} waves"), TEXT, &desc, "length", clicked);
+    if step != 0 {
+        sim.save.settings.run_length = lengths[(li as i32 + step).rem_euclid(lengths.len() as i32) as usize];
+    }
+    y += rh + gap;
+
+    // Mutators: one chip each (controller: left/right between them, A toggles).
+    let r = row(y);
+    p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 225));
+    p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, "Mutators", FontId::new(17.0, heading()), DIM);
+    let mut x = r.min.x + 150.0;
+    for m in Mutator::ALL {
+        let on = sim.save.settings.run_mutators.contains(&m);
+        let cw = ui.ctx().fonts_mut(|f| f.layout_no_wrap(m.name().into(), FontId::proportional(14.0), TEXT).size().x) + 22.0;
+        let cr = Rect::from_min_size(Pos2::new(x, r.center().y - 13.0), V2::new(cw, 26.0));
+        let b = egui::Button::new(RichText::new(m.name()).size(14.0).color(if on { Color32::BLACK } else { TEXT }))
+            .fill(if on { GOLD } else { Color32::from_rgba_unmultiplied(30, 27, 24, 230) })
+            .corner_radius(CornerRadius::same(13));
+        if ui.put(cr, b).on_hover_text(m.desc()).nav_clicked() {
+            let list = &mut sim.save.settings.run_mutators;
+            if on {
+                list.retain(|x| *x != m);
+            } else {
+                list.push(m);
+            }
+            *clicked = true;
+        }
+        x += cw + 8.0;
+    }
+    y += rh + pick(18.0, 10.0);
+
+    // Record for this exact choice, then Back / Start.
+    let s = &sim.save.settings;
+    let d = &sim.bal.difficulties[s.run_diff];
+    let rec = sim.save.record(&record_key_with(&m.name, &d.name, length_tag(&sim.bal, length), &s.run_mutators));
+    let best = if rec.runs == 0 {
+        "No runs yet with these choices".to_string()
+    } else {
+        let mut b = match rec.best_win_lives {
+            Some(l) => format!("Won {} of {} runs  ·  best {l} lives left", rec.wins, rec.runs),
+            None => format!("{} runs  ·  best: cleared {} of {length} waves", rec.runs, rec.best_cleared.min(length)),
+        };
+        if rec.best_cleared > length {
+            b.push_str(&format!("  ·  endless wave {}", rec.best_cleared + 1));
+        }
+        b
+    };
+    p.text(Pos2::new(cx, y), Align2::CENTER_TOP, best, FontId::proportional(14.0), if rec.wins > 0 { GOLD } else { DIM });
+    y += pick(30.0, 24.0);
+    let bh = pick(46.0, 40.0);
+    let back = Rect::from_min_size(Pos2::new(cx - 230.0, y), V2::new(140.0, bh));
+    let start = Rect::from_min_size(Pos2::new(cx - 70.0, y), V2::new(300.0, bh));
+    if ui.put(back, egui::Button::new(RichText::new("Back").family(heading()).size(18.0))).nav_clicked() {
+        st.new_run = false;
+        *clicked = true;
+    }
+    let sb = egui::Button::new(RichText::new("Start Run").family(heading()).size(22.0).color(Color32::BLACK)).fill(GOLD);
+    let resp = ui.put(start, sb);
+    // `nav::focus` targets this id when the page opens.
+    let resp = ui.interact(resp.rect, ui.id().with("start_run"), Sense::click()) | resp;
+    if resp.nav_clicked() {
+        out.start = true;
+        *clicked = true;
+    }
 }
 
 /// The side panel: what's selected, recipes, gem quality, the next wave; the recipe book and
@@ -1006,7 +1125,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                 }
 
                 // The few waves after that, one line each (details on hover).
-                let last = if g.endless { u32::MAX } else { g.bal.wave_count() as u32 };
+                let last = if g.endless { u32::MAX } else { g.wave_count() };
                 let upcoming: Vec<u32> = (g.wave + 1..last).take(4).collect();
                 if !upcoming.is_empty() {
                     ui.add_space(4.0);
