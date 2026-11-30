@@ -33,7 +33,7 @@ use bevy::camera::CameraOutputMode;
 use bevy::render::render_resource::BlendState;
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use facet_core::data::{Balance, MapDef};
-use facet_core::game::{Game, Mutator, Occ, Phase, STEP};
+use facet_core::game::{Event, Game, Mutator, Occ, Phase, STEP};
 use facet_core::race::{self, Field, Rival};
 use facet_core::save::Save;
 use facet_core::{bot, rng};
@@ -83,6 +83,9 @@ pub struct Sim {
     pub resume_prompt: bool,
     /// Race mode: computer rivals on their own boards (empty when not racing).
     pub rivals: Vec<Rival>,
+    /// Race: the rival whose board the 3D view shows instead of the player's (index into
+    /// `rivals`). The HUD and side panel stay the player's.
+    pub watch: Option<usize>,
     /// Quit the game at the end of this frame.
     pub quit: bool,
 }
@@ -100,6 +103,34 @@ impl Sim {
         self.think = 0.6;
         self.ended = 0.0;
         self.pending = true;
+    }
+
+    /// The game on screen: the watched rival's, else the player's. `None` for the moment a
+    /// watched rival is thinking (its board is unchanged meanwhile).
+    pub fn shown(&self) -> Option<&Game> {
+        match self.watch {
+            Some(k) => self.rivals.get(k).and_then(|r| r.game()),
+            None => Some(&self.game),
+        }
+    }
+
+    /// The watched rival, if any.
+    pub fn watched(&self) -> Option<&Rival> {
+        self.watch.and_then(|k| self.rivals.get(k))
+    }
+
+    /// Race: steps the view through the rivals' boards and back to the player's
+    /// (`dir` 1 = next, -1 = previous).
+    pub fn cycle_watch(&mut self, dir: i32) {
+        let n = self.rivals.len() as i32;
+        if n == 0 {
+            self.watch = None;
+            return;
+        }
+        // Positions 0..n are rivals, n is the player's own board.
+        let at = self.watch.map_or(n, |k| k as i32);
+        let next = (at + dir).rem_euclid(n + 1);
+        self.watch = (next < n).then_some(next as usize);
     }
 
     pub fn select_map(&mut self, m: usize) {
@@ -467,6 +498,7 @@ fn main() {
         editor: None,
         test_map: None,
         rivals: Vec::new(),
+        watch: None,
         saved: None,
         resume_prompt: false,
         quit: false,
@@ -581,7 +613,6 @@ fn main() {
                 _ => None,
             };
             st.new_run = std::env::var("FACET3D_PAGE").as_deref() == Ok("newrun");
-            st.peek = std::env::var("FACET3D_PEEK").ok().and_then(|v| v.parse().ok());
             if std::env::var("FACET3D_TOP").is_ok() {
                 st.cam_request = Some(true);
             }
@@ -670,6 +701,9 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     if esc {
         if st.confirm_rock.is_some() {
             st.confirm_rock = None;
+        } else if st.page.is_none() && !st.book && sim.watch.is_some() {
+            // Watching a rival: back to your own board.
+            sim.watch = None;
         } else if st.book {
             st.book = false;
         } else if let Some(p) = st.page {
@@ -703,7 +737,12 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         st.book = !st.book;
     }
     if input.just_pressed(KeyCode::KeyO) && !sim.rivals.is_empty() {
-        st.cycle_peek(sim.rivals.len());
+        let back = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
+        sim.cycle_watch(if back { -1 } else { 1 });
+    }
+    // While watching a rival, your own board's controls rest (you can't see it).
+    if sim.watch.is_some() {
+        return;
     }
     let g = &mut sim.game;
     if input.just_pressed(KeyCode::KeyU) {
@@ -821,6 +860,8 @@ fn rebuild(
         return;
     }
     sim.pending = false;
+    // A new board starts on the player's own (debug: FACET3D_PEEK=k watches rival k).
+    sim.watch = std::env::var("FACET3D_PEEK").ok().and_then(|v| v.parse().ok()).filter(|&k: &usize| k < sim.rivals.len());
     for e in &board {
         commands.entity(e).despawn();
     }
@@ -847,6 +888,13 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
     let real = time.delta_secs().min(0.1);
     sim.time = time.elapsed_secs();
     st.tick(real);
+    if sim.watch.is_some_and(|k| k >= sim.rivals.len()) || sim.screen != Screen::Playing {
+        sim.watch = None;
+    }
+    let watch = sim.watch;
+    for (k, r) in sim.rivals.iter_mut().enumerate() {
+        r.watched = watch == Some(k);
+    }
     match sim.screen {
         Screen::Playing => {
             // The player's run is over: play the rest of the race out at full speed (a few
@@ -854,8 +902,9 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
             let g = &sim.game;
             if !sim.rivals.is_empty() && (g.phase == Phase::GameOver || (g.phase == Phase::Victory && !g.endless)) {
                 let t0 = std::time::Instant::now();
-                while t0.elapsed().as_secs_f32() < 0.006 && sim.rivals.iter().any(|r| !r.finished()) {
-                    for r in &mut sim.rivals {
+                // A watched rival plays on at the normal speed below, to be followed.
+                while t0.elapsed().as_secs_f32() < 0.006 && sim.rivals.iter().any(|r| !r.finished() && !r.watched) {
+                    for r in sim.rivals.iter_mut().filter(|r| !r.watched) {
                         r.tick(0, false, true, false);
                     }
                 }
@@ -919,9 +968,29 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         return;
     }
     let debug = sim.debug || sim.test_map.is_some();
-    for e in &sim.game.events {
-        audio.event(e);
-        st.effect(e);
+    if sim.watch.is_none() {
+        for e in &sim.game.events {
+            audio.event(e);
+            st.effect(e);
+        }
+    } else {
+        // Watching a rival: your own run still speaks up when it matters (waves starting and
+        // ending, lives lost); everything else you hear and feel is the board on screen.
+        let headline = |e: &Event| matches!(e, Event::Leak { .. } | Event::WaveStart { .. } | Event::WaveClear | Event::Victory | Event::Defeat);
+        for e in sim.game.events.iter().filter(|e| headline(e)) {
+            audio.event(e);
+            st.effect(e);
+        }
+        if let Some(g) = sim.watched().and_then(|r| r.game()) {
+            for e in g.events.iter().filter(|e| !headline(e) && !matches!(e, Event::Error)) {
+                audio.event(e);
+                if matches!(e, Event::Combine { .. } | Event::Forge { .. } | Event::Death { boss: true, .. }) {
+                    st.effect(e);
+                }
+            }
+        }
+        // Only the board on screen hands its events to the renderer, which drains them.
+        sim.game.events.clear();
     }
     let key = sim.run_key();
     let Sim { game: g, save, .. } = &mut *sim;
@@ -1124,6 +1193,16 @@ fn hover(
         if sim.game.in_bounds(c) {
             st.hover = Some(c);
         }
+    }
+
+    // Watching a rival: hovering shows its towers, nothing more.
+    if sim.watch.is_some() {
+        if pad::active() {
+            st.hover = None;
+        }
+        st.marked = None;
+        st.preview = None;
+        return;
     }
 
     // With a controller, the hovered cell is its cursor.

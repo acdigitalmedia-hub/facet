@@ -120,7 +120,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       gem that could both combine and forge no longer combines by accident; while choosing, the
       cursor selects the new gem it's on so the prompts match
 - [ ] Playtest a race (does the Expert feel like a fair rival? is the scoreboard readable on the Deck?)
-- [ ] Later: race records (wins vs each skill), full 3D spectate of a rival's board
+- [ ] Later: race records (wins vs each skill)
 
 ## 10. Online leaderboards (planned, not started)
 - [ ] Deterministic runs: all randomness (crits etc.) from the run's own seeded stream, plus a
@@ -131,6 +131,15 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       on the title screen, results queued while offline
 - [ ] Boards: Daily Challenge first (today's top + your rank), then best per map / difficulty
 - [ ] User sets up a free Cloudflare account and runs one login command
+
+## 16. Watch rivals in full 3D (2026-11-30)
+- [x] The 3D view can show a rival's board in place of yours (`Sim::watch`): same terrain, its
+      towers, enemies, effects and sounds; your HUD and side panel stay yours
+- [x] Clearly marked: blue frame, "Watching X's board" tag, bottom bar (prev / your board / next)
+      that also says when your gems are waiting or lives run low; your leaks/wave calls still play
+- [x] O / Shift+O, scoreboard click, Esc back; pad L3 / RB / LB, B back, left stick pans
+- [x] After your run ends, Watch on the results follows a rival to the end at normal speed
+- [ ] Playtest on the Deck (pad camera pan while watching; is the frame obvious enough?)
 
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)

@@ -243,6 +243,27 @@ pub struct SceneState {
     flames: Vec<Entity>,
     /// Smoothed live path, cached by (board rev, previewed cell).
     path_cache: Option<((u64, Option<(i32, i32)>), Vec<Vec2>)>,
+    /// Whose board the pieces belong to (`Sim::watch`): the terrain is shared, since every
+    /// racer plays the same map, but towers, enemies and effects are swapped on a change.
+    showing: Option<usize>,
+}
+
+impl SceneState {
+    /// Removes everything that follows a game (towers, rocks, enemies, projectiles, flames),
+    /// keeping the terrain, so another board on the same map can be drawn in its place.
+    fn clear_pieces(&mut self, commands: &mut Commands) {
+        for (_, (_, e, _)) in self.towers.drain() {
+            commands.entity(e).despawn();
+        }
+        for (_, e) in self.creeps.drain() {
+            commands.entity(e).despawn();
+        }
+        self.parts.clear();
+        for e in self.projectiles.drain(..).chain(self.flames.drain(..)) {
+            commands.entity(e).despawn();
+        }
+        self.path_cache = None;
+    }
 }
 
 impl SceneState {
@@ -509,7 +530,22 @@ pub fn sync(
     models: &mut crate::creatures::Models,
     time: f32,
 ) {
-    let Sim { game: g, scene, .. } = sim;
+    let Sim { game, scene, rivals, watch, .. } = sim;
+    if scene.terrain.is_none() {
+        return;
+    }
+    if scene.showing != *watch {
+        scene.clear_pieces(commands);
+        scene.showing = *watch;
+    }
+    let g: &mut Game = match *watch {
+        // (A rival thinking for a moment keeps its last picture.)
+        Some(k) => match rivals.get_mut(k).and_then(|r| r.game_mut()) {
+            Some(g) => g,
+            None => return,
+        },
+        None => game,
+    };
     let Some(terrain) = scene.terrain.as_ref() else { return };
 
     // Towers and rocks.
@@ -1181,7 +1217,9 @@ pub fn animate(
 /// Lines drawn each frame: health bars, lightning, splash rings, the build grid, the path
 /// preview, selection and recipe hints.
 pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
-    let g = &sim.game;
+    let Some(g) = sim.shown() else { return };
+    // Watching a rival: its board only, none of the player's selection or placement aids.
+    let mine = sim.watch.is_none();
     let ground = |x: f32, z: f32| sim.scene.ground(x, z);
     let up_rot = Quat::from_rotation_arc(Vec3::Z, Vec3::Y);
     let playing = sim.screen == crate::Screen::Playing;
@@ -1294,6 +1332,16 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
         }
     }
 
+    if !mine {
+        // Still show what's hovered: a tower's reach.
+        if let Some(c) = st.hover
+            && let Some(tw) = g.tower(g.idx(c))
+        {
+            gizmos.circle(Isometry3d::new(at(c, 0.12), up_rot), g.stats(tw).range, Color::srgba(0.6, 0.85, 1.0, 0.5));
+        }
+        return;
+    }
+
     // Recipe ingredients that can be forged now get a pink ring.
     for (_, ings) in g.available_recipes() {
         for i in ings {
@@ -1397,7 +1445,14 @@ pub fn path_dots(
     mut dots: Query<(&mut Transform, &mut Visibility), With<PathDot>>,
 ) {
     let sim = &mut *sim;
-    let g = &sim.game;
+    // A watched rival thinking for a moment: leave the dots as they are.
+    let g = match sim.watch {
+        Some(k) => match sim.rivals.get(k).and_then(|r| r.game()) {
+            Some(g) => g,
+            None => return,
+        },
+        None => &sim.game,
+    };
     let show = sim.screen == crate::Screen::Playing && matches!(g.phase, Phase::Build | Phase::Choose);
     let (route, extra): (&[(i32, i32)], Option<(i32, i32)>) = if !show {
         (&[], None)

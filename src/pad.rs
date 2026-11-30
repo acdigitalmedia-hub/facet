@@ -147,13 +147,14 @@ const BUTTONS: [B; 17] = [
     B::Mode,
 ];
 
-/// Whether the board is the focus (no menu, book, confirmation or end-of-run summary).
+/// Whether the board is the focus (no menu, book, confirmation or end-of-run summary; a
+/// rival's board being watched counts, even after your run is over).
 pub fn board_mode(sim: &Sim, st: &UiState) -> bool {
     sim.screen == Screen::Playing
         && st.page.is_none()
         && !st.book
         && st.confirm_rock.is_none()
-        && !matches!(sim.game.phase, Phase::GameOver | Phase::Victory)
+        && (sim.watch.is_some() || !matches!(sim.game.phase, Phase::GameOver | Phase::Victory))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -192,6 +193,11 @@ pub fn gamepad(
 
     if !board_mode(&sim, &st) {
         menus(&mut sim, &mut st, &mut pad, pressed, left, right, dpad, dt);
+        return;
+    }
+
+    if sim.watch.is_some() {
+        watching(&mut sim, &mut st, &mut rig, pressed, left, right, trig(B::LeftTrigger2) - trig(B::RightTrigger2), dpad, &mut pad, dt);
         return;
     }
 
@@ -307,8 +313,8 @@ pub fn gamepad(
     }
     if pressed(B::LeftThumb) {
         if rivals > 0 {
-            // Racing: L3 cycles through the rivals' boards.
-            st.cycle_peek(rivals);
+            // Racing: L3 watches the rivals' boards in turn.
+            sim.cycle_watch(1);
         } else {
             rig.top = false;
             rig.target = Some(view_preset(w as f32, h as f32, false));
@@ -334,6 +340,57 @@ pub fn gamepad(
     if rig.target.is_none() && off.length() > slack {
         let pull = off.normalize() * (off.length() - slack) * (1.0 - (-dt * 6.0).exp());
         rig.focus += pull;
+        rig.target = None;
+    }
+}
+
+/// Watching a rival's board: no cursor; L3 / RB next board, LB previous, B back to yours.
+/// The left stick pans and the right stick turns the camera.
+#[allow(clippy::too_many_arguments)]
+fn watching(sim: &mut Sim, st: &mut UiState, rig: &mut CamRig, pressed: impl Fn(B) -> bool, left: Vec2, right: Vec2, zoom: f32, dpad: Option<IVec2>, pad: &mut Pad, dt: f32) {
+    if pressed(B::LeftThumb) || pressed(B::RightTrigger) {
+        sim.cycle_watch(1);
+    }
+    if pressed(B::LeftTrigger) {
+        sim.cycle_watch(-1);
+    }
+    if pressed(B::East) {
+        sim.watch = None;
+    }
+    if pressed(B::Start) && !matches!(sim.game.phase, Phase::GameOver | Phase::Victory) {
+        st.page = Some(Page::Pause);
+    }
+    if pressed(B::RightThumb) {
+        st.paused = !st.paused;
+    }
+    let (w, h) = (sim.game.map.w as f32, sim.game.map.h as f32);
+    if let Some(v) = pad.dpad.step(dpad, dt, 0.35) {
+        match (v.x, v.y) {
+            (0, -1) => {
+                rig.top = !rig.top;
+                rig.target = Some(view_preset(w, h, rig.top));
+            }
+            (-1, 0) => st.speed = match st.speed { 4 => 2, _ => 1 },
+            (1, 0) => st.speed = match st.speed { 1 => 2, _ => 4 },
+            _ => {}
+        }
+    }
+    if right.length() > 0.15 {
+        rig.yaw -= right.x * 2.2 * dt;
+        rig.pitch = (rig.pitch - right.y * 1.2 * dt).clamp(0.35, 1.53);
+        rig.target = None;
+    }
+    if zoom.abs() > 0.05 {
+        rig.dist = (rig.dist * (1.0 + zoom * 1.4 * dt)).clamp(6.0, 90.0);
+        rig.target = None;
+    }
+    if left.length() > 0.2 {
+        let fwd = Vec3::new(-rig.yaw.sin(), 0.0, -rig.yaw.cos());
+        let rgt = Vec3::new(rig.yaw.cos(), 0.0, -rig.yaw.sin());
+        let speed = rig.dist * 0.9 * dt;
+        rig.focus += (rgt * left.x + fwd * left.y) * speed;
+        rig.focus.x = rig.focus.x.clamp(0.0, w);
+        rig.focus.z = rig.focus.z.clamp(0.0, h);
         rig.target = None;
     }
 }

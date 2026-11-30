@@ -245,7 +245,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Racing",
-        "Set Race on the New Run page to play against computer rivals (amateur, proficient, expert or all three). Each gets its own copy of the map and the very same gems as you, and plays wave for wave with you: they wait for you to start each wave. The scoreboard under the wave counter shows everyone's lives; click a rival or press {O|L3} to peek at its board. Whoever gets furthest with the most lives wins.",
+        "Set Race on the New Run page to play against computer rivals (amateur, proficient, expert or all three). Each gets its own copy of the map and the very same gems as you, and plays wave for wave with you: they wait for you to start each wave. The scoreboard under the wave counter shows everyone's lives; click a name or press {O|L3} to watch that rival's board in full, live ({k:Shift+O} goes back one, {Esc|B} returns to yours). Your own run keeps going while you watch, so keep an eye on your lives. After your run ends, Watch on the results follows a rival to the end. Whoever gets furthest with the most lives wins.",
     ),
     (
         "Daily challenge and mutators",
@@ -284,7 +284,7 @@ const KEYS: &[(&str, &str)] = &[
     ("{k:WASD}  {k:Q}{k:E}", "pan / rotate the camera (or middle- / right-drag)"),
     ("Scroll", "zoom"),
     ("{k:Home}  {k:V}", "reset view / top-down"),
-    ("{k:O}", "racing: peek at the rivals' boards"),
+    ("{k:O}", "racing: watch the rivals' boards in turn"),
     ("{k:M}  {k:N}  {k:F11}", "music / sound / fullscreen"),
 ];
 
@@ -298,7 +298,7 @@ const PAD: &[(&str, &str)] = &[
     ("{p:Up}  {p:Down}", "gem quality / top-down view"),
     ("{p:LeftRight}", "game speed"),
     ("{p:RS}  {p:LT}{p:RT}", "turn / zoom the camera"),
-    ("{p:L3}  {p:R3}", "reset view (racing: rivals' boards) / pause"),
+    ("{p:L3}  {p:R3}", "reset view (racing: watch the rivals' boards) / pause"),
     ("{p:Start}  {p:Select}", "menu / recipe book"),
 ];
 
@@ -535,7 +535,9 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2)
 // End of run
 
 /// The victory / defeat summary with the run's best towers. Returns a request from its buttons.
-pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], new_best: bool, t: f32, clicked: &mut bool) -> Option<Request> {
+/// `watch` is set to a rival's name when its "Watch" button is pressed.
+#[allow(clippy::too_many_arguments)]
+pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], new_best: bool, t: f32, watch: &mut Option<String>, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "summary_dim");
     let mut req = None;
@@ -606,6 +608,13 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                             ui.label(RichText::new(format!("{}.", rank + 1)).size(15.0).color(DIM));
                             ui.label(RichText::new(&s.name).size(15.0).family(bold()).color(col));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if !s.player {
+                                    let b = egui::Button::new(RichText::new("Watch").size(13.0).color(INFO)).min_size(V2::new(58.0, 22.0));
+                                    if ui.add(b).on_hover_text("See this board in full, and follow it to the end").nav_clicked() {
+                                        *watch = Some(s.name.clone());
+                                        *clicked = true;
+                                    }
+                                }
                                 ui.label(RichText::new(format!("{how} · {} lives", s.status.lives)).size(14.0).color(TEXT));
                             });
                         });

@@ -13,7 +13,7 @@ use facet_core::color::Color as CColor;
 use facet_core::data::{Balance, Ing, MapDef};
 use facet_core::game::{rgb, Event, FxKind, Game, Kind, Mutator, Phase, Stats, Target, Tower};
 use facet_core::path::{full_route, Cell};
-use facet_core::race::{self, Board, Field, Spot};
+use facet_core::race::{self, Field};
 
 use crate::audio::Audio;
 use crate::menus::{self, Page, Request};
@@ -129,8 +129,9 @@ pub struct UiState {
     pub new_run: bool,
     /// Start the run on the New Run page (controller Start button).
     pub start_run: bool,
-    /// Race: whose board is shown in the peek panel (index into `Sim::rivals`).
-    pub peek: Option<usize>,
+    /// Race: a click asked to watch a board (`Some(None)` = your own), applied by the
+    /// interface since the HUD only reads the sim.
+    pub watch_req: Option<Option<usize>>,
     /// A rock waiting for removal confirmation.
     pub confirm_rock: Option<usize>,
     /// A text field has keyboard focus (so shortcuts are ignored).
@@ -162,7 +163,7 @@ impl Default for UiState {
             page: None,
             new_run: false,
             start_run: false,
-            peek: None,
+            watch_req: None,
             confirm_rock: None,
             typing: false,
             fonts_set: false,
@@ -175,15 +176,6 @@ impl UiState {
     /// Anything that stops the game clock (menus, book, confirmation).
     pub fn blocking(&self) -> bool {
         self.paused || self.book || self.page.is_some() || self.confirm_rock.is_some()
-    }
-
-    /// Race: show the next rival's board (then none).
-    pub fn cycle_peek(&mut self, rivals: usize) {
-        self.peek = match self.peek {
-            None if rivals > 0 => Some(0),
-            Some(k) if k + 1 < rivals => Some(k + 1),
-            _ => None,
-        };
     }
 
     pub fn reset_run(&mut self) {
@@ -587,22 +579,13 @@ pub fn interface(
         Screen::Playing => {
             let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - PANEL_W, screen.max.y));
             panel(ctx, &mut sim, &mut st, &mut audio, screen, t, &mut clicked);
-            let hud_rect = hud(ctx, &sim, &mut st, view, &mut clicked);
-            if let Some(k) = st.peek {
-                match sim.rivals.get_mut(k) {
-                    Some(r) => {
-                        let (name, status) = (r.name.clone(), r.status());
-                        let board = r.board().clone();
-                        let at = Pos2::new(hud_rect.min.x, hud_rect.max.y + 8.0);
-                        if peek_panel(ctx, &board, &name, status, at, view.max.y - at.y - 150.0, &mut clicked) {
-                            st.peek = None;
-                        }
-                    }
-                    None => st.peek = None,
-                }
-            }
+            hud(ctx, &sim, &mut st, view, &mut clicked);
             let ended = matches!(sim.game.phase, Phase::GameOver | Phase::Victory);
-            if !ended && st.page.is_none() && !st.book {
+            let watching = sim.watch.is_some();
+            if watching {
+                watch_frame(ctx, &sim, &mut st, view, t, &mut clicked);
+            }
+            if !ended && !watching && st.page.is_none() && !st.book {
                 tray(ctx, &mut sim.game, &mut st, view, t, &mut clicked);
             } else {
                 st.tray_hover = None;
@@ -612,14 +595,14 @@ pub fn interface(
                 book(ctx, &sim.game, view, t, &mut st.book, &mut clicked);
             }
             let (bars, floats) = (sim.save.settings.health_bars, sim.save.settings.floating_text);
-            if let Ok((cam, ct)) = cams.single() {
-                overlay(ctx, &sim.game, &st, view, t, cam, ct, &|x, z| sim.scene.ground(x, z), bars, floats);
+            if let (Ok((cam, ct)), Some(g)) = (cams.single(), sim.shown()) {
+                overlay(ctx, g, &st, view, t, cam, ct, &|x, z| sim.scene.ground(x, z), bars, floats, sim.watch.is_none());
             }
             let ended = matches!(sim.game.phase, Phase::GameOver | Phase::Victory);
             let mut req = None;
             if st.page.is_none() && st.confirm_rock.is_none() && !st.book {
                 let Sim { game, save, .. } = &mut *sim;
-                if !ended && menus::tips(ctx, view, game, &mut save.settings, dismiss_tip, &mut clicked) {
+                if !ended && !watching && menus::tips(ctx, view, game, &mut save.settings, dismiss_tip, &mut clicked) {
                     save.store();
                 }
                 if let Some(c) = st.hover
@@ -634,13 +617,21 @@ pub fn interface(
                     } else {
                         ctx.pointer_hover_pos()
                     };
-                    if let Some(at) = at {
-                        menus::board_tooltip(ctx, &sim.game, c, at);
+                    if let (Some(at), Some(g)) = (at, sim.shown()) {
+                        menus::board_tooltip(ctx, g, c, at);
                     }
                 }
-                if ended {
+                // (While watching a rival play on, the results wait behind the "back" button.)
+                if ended && !watching {
                     let standings = if sim.rivals.is_empty() { Vec::new() } else { race::standings("You", &sim.game, &sim.rivals) };
-                    req = menus::summary(ctx, view, &sim.game, &standings, st.new_best, t, &mut clicked);
+                    let mut watch = None;
+                    req = menus::summary(ctx, view, &sim.game, &standings, st.new_best, t, &mut watch, &mut clicked);
+                    if let Some(name) = watch {
+                        st.watch_req = Some(sim.rivals.iter().position(|r| r.name == name));
+                    }
+                }
+                if let Some(w) = st.watch_req.take() {
+                    sim.watch = w.filter(|&k| k < sim.rivals.len());
                 }
             }
             if let Some(rock) = st.confirm_rock {
@@ -1078,6 +1069,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
 /// on the board view instead (`hud`, `tray`).
 fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audio, screen: Rect, _t: f32, clicked: &mut bool) {
     nav::group(ctx, Group::None);
+    let watched = sim.watched().map(|r| r.name.clone());
     let g = &mut sim.game;
     let frame = egui::Frame::new().fill(PANEL_BG).inner_margin(Margin::symmetric(18, 14)).stroke(Stroke::new(1.0, alpha(GOLD, 0.35)));
     egui::Area::new("panel".into()).fixed_pos(Pos2::new(screen.max.x - PANEL_W, screen.min.y)).show(ctx, |ui| {
@@ -1091,6 +1083,11 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             egui::ScrollArea::vertical().max_height((screen.height() - 130.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_max_width(inner);
 
+            if let Some(r) = watched {
+                // The panel is always about your own run; say so while another board is shown.
+                section(ui, "Your Run");
+                glyph::rich(ui, &format!("You're watching {}'s board. This panel is still yours. {{Esc|B}} returns to your board.", r), 13.5, INFO);
+            }
             match g.selected {
                 Some(sel) => selected(ui, g, sel, &mut st.confirm_rock, clicked),
                 None => {
@@ -1227,7 +1224,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
 }
 
 /// Top of the board view: wave, lives and gold on the left; game speed on the right.
-fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &mut bool) -> Rect {
+fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &mut bool) {
     nav::group(ctx, Group::None);
     let g = &sim.game;
     let card = egui::Frame::new()
@@ -1235,7 +1232,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
         .inner_margin(Margin::symmetric(12, 7))
         .stroke(Stroke::new(1.0, alpha(GOLD, 0.35)))
         .corner_radius(CornerRadius::same(4));
-    let hud_rect = egui::Area::new("hud".into()).fixed_pos(view.min + V2::new(12.0, 12.0)).show(ctx, |ui| {
+    egui::Area::new("hud".into()).fixed_pos(view.min + V2::new(12.0, 12.0)).show(ctx, |ui| {
         card.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
@@ -1267,9 +1264,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 scoreboard(ui, sim, st, clicked);
             }
         });
-    })
-    .response
-    .rect;
+    });
 
     // Speed and pause.
     egui::Area::new("speed".into()).pivot(Align2::RIGHT_TOP).fixed_pos(Pos2::new(view.max.x - 12.0, view.min.y + 12.0)).show(ctx, |ui| {
@@ -1298,7 +1293,6 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
             });
         });
     });
-    hud_rect
 }
 
 /// Race standings inside the HUD card: one row per player, click a rival to peek at its board.
@@ -1319,89 +1313,110 @@ fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool
                 format!("ready for {}", s.status.wave)
             };
             let col = if s.player { GOLD } else if s.status.out { alpha(DIM, 0.8) } else { TEXT };
-            let peeking = k.is_some() && st.peek == k;
+            let peeking = k.is_some() && sim.watch == k;
             ui.label(RichText::new(format!("{}.", rank + 1)).size(14.0).color(DIM));
             let name = RichText::new(&s.name).size(14.0).family(bold()).color(if peeking { INFO } else { col });
-            let resp = ui.add(egui::Label::new(if peeking { name.underline() } else { name }).sense(if k.is_some() { Sense::click() } else { Sense::hover() }));
+            let watching = sim.watch.is_some();
+            let resp = ui.add(egui::Label::new(if peeking { name.underline() } else { name }).sense(if k.is_some() || watching { Sense::click() } else { Sense::hover() }));
             ui.label(RichText::new(format!("{} lives", s.status.lives)).size(14.0).color(col));
             ui.label(RichText::new(state).size(13.0).color(DIM));
             ui.end_row();
             if let Some(k) = k {
-                let resp = resp.on_hover_ui(|ui| glyph::rich(ui, "Peek at this board  {O|L3}", 14.0, TEXT));
+                let tip = if peeking { "Back to your board  {Esc|B}" } else { "Watch this board  {O|L3}" };
+                let resp = resp.on_hover_ui(|ui| glyph::rich(ui, tip, 14.0, TEXT));
                 if resp.clicked() {
-                    st.peek = if st.peek == Some(k) { None } else { Some(k) };
+                    st.watch_req = Some(if peeking { None } else { Some(k) });
                     *clicked = true;
                 }
+            } else if watching && resp.on_hover_ui(|ui| glyph::rich(ui, "Back to your board  {Esc|B}", 14.0, TEXT)).clicked() {
+                st.watch_req = Some(None);
+                *clicked = true;
             }
         }
     });
 }
 
-/// A rival's board, live, drawn small from above.
-fn peek_panel(ctx: &egui::Context, b: &Board, name: &str, s: race::Status, at: Pos2, max_h: f32, clicked: &mut bool) -> bool {
-    let mut close = false;
-    let side = 300.0f32.min(max_h - 40.0).max(140.0);
-    let cell = side / b.w.max(b.h) as f32;
-    let size = V2::new(cell * b.w as f32, cell * b.h as f32);
+/// Watching a rival's board: a blue frame around the view, a name tag at the top and a bar
+/// at the bottom (in place of the gem tray) to move between boards. Your own run carries on
+/// meanwhile; the bar says when it's waiting for you.
+fn watch_frame(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, t: f32, clicked: &mut bool) {
+    let Some(r) = sim.watched() else { return };
+    let k = sim.watch.unwrap_or(0);
+    let s = r.status();
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "watch_frame".into()));
+    // The frame: a solid edge fading inwards.
+    for (inset, w, a) in [(2.0, 4.0, 0.95), (7.0, 6.0, 0.22), (14.0, 8.0, 0.08)] {
+        p.rect_stroke(view.shrink(inset), CornerRadius::ZERO, Stroke::new(w, alpha(INFO, a)), StrokeKind::Middle);
+    }
+    // Name tag hanging from the top edge.
+    let title = format!("{}'s board", r.name);
+    let font = FontId::new(22.0, heading());
+    let tw = ctx.fonts_mut(|f| f.layout_no_wrap(title.clone(), font.clone(), INFO).size().x);
+    let tag = Rect::from_min_size(Pos2::new(view.center().x - tw / 2.0 - 22.0, view.min.y), V2::new(tw + 44.0, 52.0));
+    p.rect_filled(tag, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, Color32::from_rgba_unmultiplied(10, 22, 34, 235));
+    p.rect_stroke(tag, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, Stroke::new(1.5, INFO), StrokeKind::Inside);
+    p.text(Pos2::new(tag.center().x, tag.min.y + 6.0), Align2::CENTER_TOP, "WATCHING", FontId::new(11.0, bold()), alpha(INFO, 0.8));
+    p.text(Pos2::new(tag.center().x, tag.max.y - 6.0), Align2::CENTER_BOTTOM, &title, font, INFO);
+
+    nav::group(ctx, Group::None);
     let card = egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(12, 11, 10, 225))
-        .inner_margin(Margin::same(8))
-        .stroke(Stroke::new(1.0, alpha(INFO, 0.5)))
-        .corner_radius(CornerRadius::same(4));
-    egui::Area::new("peek".into()).fixed_pos(at).show(ctx, |ui| {
+        .fill(Color32::from_rgba_unmultiplied(10, 18, 26, 235))
+        .inner_margin(Margin::symmetric(16, 10))
+        .stroke(Stroke::new(1.5, alpha(INFO, 0.7)))
+        .corner_radius(CornerRadius::same(5));
+    let many = sim.rivals.len() > 1;
+    egui::Area::new("watch_bar".into()).pivot(Align2::CENTER_BOTTOM).fixed_pos(Pos2::new(view.center().x, view.max.y - 16.0)).show(ctx, |ui| {
         card.show(ui, |ui| {
-            ui.set_max_width(size.x.max(240.0));
+            ui.set_min_width(440.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{name}'s board")).family(heading()).size(16.0).color(INFO));
-                ui.label(RichText::new(format!("wave {} · {} lives", s.wave, s.lives)).size(13.0).color(DIM));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("Close").size(12.5).color(DIM)).frame(false)).on_hover_ui(|ui| glyph::rich(ui, "Close  {O|L3}", 14.0, TEXT)).clicked() {
-                        close = true;
-                        *clicked = true;
-                    }
-                });
+                ui.label(RichText::new(&r.name).family(heading()).size(20.0).color(INFO));
+                let state = if s.out {
+                    format!("out on wave {}", s.wave)
+                } else if s.won && !r.game().is_some_and(|g| g.endless) {
+                    "cleared every wave".to_string()
+                } else if s.fighting {
+                    format!("fighting wave {}", s.wave)
+                } else {
+                    format!("building for wave {}", s.wave)
+                };
+                ui.label(RichText::new(format!("{state}  ·  {} lives  ·  {} kills", s.lives, s.kills)).size(15.0).color(TEXT));
             });
-            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-            let p = ui.painter();
-            p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(38, 44, 32));
-            let at = |x: f32, y: f32| Pos2::new(r.min.x + x * cell, r.min.y + y * cell);
-            for (i, spot) in b.cells.iter().enumerate() {
-                let (x, y) = ((i as i32 % b.w) as f32, (i as i32 / b.w) as f32);
-                let cr = Rect::from_min_size(at(x, y), V2::splat(cell)).shrink(cell * 0.06);
-                match *spot {
-                    Spot::Empty => {}
-                    Spot::Wall => {
-                        p.rect_filled(cr.expand(cell * 0.06), CornerRadius::ZERO, Color32::from_rgb(22, 24, 20));
-                    }
-                    Spot::Rock => {
-                        p.rect_filled(cr, CornerRadius::same(1), Color32::from_rgb(112, 108, 100));
-                    }
-                    Spot::Tower(c, rank, special) => {
-                        let col = c32(c);
-                        let rad = cell * if special { 0.5 } else { 0.32 + 0.04 * rank as f32 };
-                        p.rect_filled(cr, CornerRadius::same(1), Color32::from_rgb(70, 66, 60));
-                        p.circle_filled(cr.center(), rad.min(cell * 0.55), col);
-                        if special {
-                            p.circle_stroke(cr.center(), rad.min(cell * 0.55), Stroke::new(1.2, GOLD));
-                        }
-                    }
+            // Your own run, in a line, when it needs you.
+            let g = &sim.game;
+            let mine = match g.phase {
+                Phase::Build | Phase::Choose => Some(("Your gems are waiting to be placed.", GOLD)),
+                Phase::Wave if g.lives <= 5 => Some(("Your lives are running low!", BAD)),
+                Phase::GameOver | Phase::Victory => Some(("Your run is over: your results are on your board.", DIM)),
+                _ => None,
+            };
+            if let Some((text, col)) = mine {
+                let a = if col == GOLD { 0.75 + 0.25 * (t * 4.0).sin() } else { 1.0 };
+                ui.label(RichText::new(text).size(14.0).family(bold()).color(alpha(col, a)));
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let w = if many { 140.0 } else { 210.0 };
+                let btn = |ui: &mut egui::Ui, label: &str, tint: Color32| {
+                    let stroke = Stroke::new(1.2, alpha(tint, 0.85));
+                    glyph::button(ui, label, 15.0, V2::new(w, 30.0), true, Some(stroke), None, None).nav_clicked()
+                };
+                let n = sim.rivals.len();
+                if many && btn(ui, "‹ Previous", INFO) {
+                    st.watch_req = Some(Some((k + n - 1) % n));
+                    *clicked = true;
                 }
-            }
-            let pts: Vec<Pos2> = b.route.iter().map(|c| at(c.0 as f32 + 0.5, c.1 as f32 + 0.5)).collect();
-            p.add(egui::Shape::line(pts, Stroke::new(1.2, Color32::from_rgba_unmultiplied(220, 180, 110, 110))));
-            for (k, w) in b.waypoints.iter().enumerate() {
-                let c = at(w.0 as f32 + 0.5, w.1 as f32 + 0.5);
-                let col = if k == 0 { Color32::from_rgb(170, 110, 230) } else if k + 1 == b.waypoints.len() { BAD } else { GOLD };
-                p.circle_filled(c, cell * 0.45, col);
-            }
-            for &(x, y, air, hp) in &b.creeps {
-                let c = at(x, y);
-                let col = if air { Color32::from_rgb(130, 200, 255) } else { Color32::from_rgb(235, 80, 70) };
-                p.circle_filled(c, cell * 0.32, lerp32(Color32::from_rgb(60, 20, 20), col, 0.4 + 0.6 * hp));
-            }
+                if btn(ui, "Your board  {Esc|B}", GOLD) {
+                    st.watch_req = Some(None);
+                    *clicked = true;
+                }
+                if many && btn(ui, "Next ›  {O|L3}", INFO) {
+                    st.watch_req = Some(Some((k + 1) % n));
+                    *clicked = true;
+                }
+            });
         });
     });
-    close
 }
 
 /// Bottom of the board view while placing and choosing: what to do, this round's gems
@@ -1746,6 +1761,7 @@ fn overlay(
     ground: &dyn Fn(f32, f32) -> f32,
     show_bars: bool,
     show_floats: bool,
+    own: bool,
 ) {
     // Background order: under every window, panel and tray, but still over the 3D view.
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "overlay".into()));
@@ -1856,7 +1872,7 @@ fn overlay(
     }
 
     // Short messages from the game ("Can't block the path!").
-    if let Some((msg, mt)) = &g.message {
+    if let Some((msg, mt)) = g.message.as_ref().filter(|_| own) {
         let a = mt.min(1.0);
         let font = FontId::new(17.0, bold());
         let width = ctx.fonts_mut(|f| f.layout_no_wrap(msg.clone(), font.clone(), TEXT).size().x);

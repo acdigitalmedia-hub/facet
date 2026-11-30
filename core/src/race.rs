@@ -13,9 +13,7 @@
 use std::thread::JoinHandle;
 
 use crate::bot::{self, Skill};
-use crate::color::Color;
-use crate::game::{Game, Kind, Occ, Phase};
-use crate::path::Cell;
+use crate::game::{Game, Phase};
 
 /// What a rival's board looks like for the scoreboard.
 #[derive(Clone, Copy, Debug, Default)]
@@ -33,50 +31,6 @@ pub struct Status {
     pub won: bool,
 }
 
-/// One cell of a [`Board`].
-#[derive(Clone, Copy, Debug)]
-pub enum Spot {
-    Empty,
-    Wall,
-    Rock,
-    /// A tower: its color, quality (gems) or level (specials), and whether it's a special.
-    Tower(Color, usize, bool),
-}
-
-/// A picture of a rival's board for the "peek" view.
-#[derive(Clone, Debug, Default)]
-pub struct Board {
-    pub w: i32,
-    pub h: i32,
-    pub cells: Vec<Spot>,
-    pub route: Vec<Cell>,
-    pub waypoints: Vec<Cell>,
-    /// Enemies: position (cells), flying, HP fraction.
-    pub creeps: Vec<(f32, f32, bool, f32)>,
-}
-
-impl Board {
-    fn of(g: &Game) -> Board {
-        Board {
-            w: g.w(),
-            h: g.h(),
-            cells: g
-                .grid
-                .iter()
-                .map(|o| match o {
-                    Occ::Empty => Spot::Empty,
-                    Occ::Wall => Spot::Wall,
-                    Occ::Rock => Spot::Rock,
-                    Occ::Tower(t) => Spot::Tower(g.color(t.kind), t.rank, matches!(t.kind, Kind::Special(_))),
-                })
-                .collect(),
-            route: g.route.clone(),
-            waypoints: g.map.waypoints.clone(),
-            creeps: g.creeps.iter().filter(|c| c.hp > 0.0).map(|c| (c.pos.x, c.pos.y, c.air, (c.hp / c.max_hp.max(1.0)).clamp(0.0, 1.0))).collect(),
-        }
-    }
-}
-
 enum State {
     Ready(Box<Game>),
     /// Placing its gems on a background thread.
@@ -90,9 +44,11 @@ pub struct Rival {
     pub skill: Skill,
     /// Varies the bot's small random choices between rivals of the same skill.
     pub seed: u64,
+    /// Shown on screen: its simulation events and effects are kept for the renderer, which
+    /// takes them, instead of being dropped each tick.
+    pub watched: bool,
     state: State,
     status: Status,
-    board: Board,
 }
 
 /// Saved form of a rival (for saved runs). Rivals that were thinking are saved as they were
@@ -107,7 +63,7 @@ pub struct RivalSave {
 
 impl Rival {
     pub fn new(name: impl Into<String>, skill: Skill, seed: u64, game: Game) -> Rival {
-        let mut r = Rival { name: name.into(), skill, seed, state: State::Ready(Box::new(game)), status: Status::default(), board: Board::default() };
+        let mut r = Rival { name: name.into(), skill, seed, watched: false, state: State::Ready(Box::new(game)), status: Status::default() };
         r.refresh();
         r
     }
@@ -137,12 +93,12 @@ impl Rival {
         }
     }
 
-    /// The rival's board as of now (or as of its last move, while it's thinking).
-    pub fn board(&mut self) -> &Board {
-        if let State::Ready(g) = &self.state {
-            self.board = Board::of(g);
+    /// Mutable access to the rival's game, unless it's mid-thought (for drawing its board).
+    pub fn game_mut(&mut self) -> Option<&mut Game> {
+        match &mut self.state {
+            State::Ready(g) => Some(g),
+            _ => None,
         }
-        &self.board
     }
 
     pub fn finished(&self) -> bool {
@@ -175,8 +131,14 @@ impl Rival {
             self.game_now();
         }
         let State::Ready(g) = &mut self.state else { return };
-        g.events.clear();
-        g.fx.clear();
+        // Nobody draws an unwatched board, so its events and effects would only pile up. (A
+        // watched one's are taken each frame; the cap only matters if frames stop coming.)
+        if !self.watched || g.events.len() > 4096 {
+            g.events.clear();
+        }
+        if !self.watched {
+            g.fx.clear();
+        }
         match g.phase {
             Phase::Wave => g.step(),
             Phase::Build => {
