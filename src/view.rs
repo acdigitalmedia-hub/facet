@@ -592,8 +592,27 @@ pub fn sync(
         }
         false
     });
+    let mut embers = 0;
     for c in &g.creeps {
         let ground = terrain.height(c.pos.x, c.pos.y);
+        // Elites shed glowing embers in their colour.
+        let k = &g.bal.waves.kinds[c.kind];
+        if k.elite && c.visible() && embers < 40 && rnd(c.id as i32, (time * 60.0) as i32, 41) < 0.25 {
+            embers += 1;
+            let seed = (time * 60.0) as i32;
+            let a = rnd(c.id as i32, seed, 42) * TAU;
+            let lift = if c.air { ground.max(0.0) + 1.5 } else { ground };
+            let at = Vec3::new(c.pos.x + a.cos() * k.size, lift + 0.2 + rnd(c.id as i32, seed, 43) * k.size * 2.0, c.pos.y + a.sin() * k.size);
+            let m = gfx.mat(mats, CColor::new(k.color[0] as f32 / 255.0, k.color[1] as f32 / 255.0, k.color[2] as f32 / 255.0, 1.0), 2, 8.0);
+            commands.spawn((
+                Mesh3d(gfx.cube.clone()),
+                MeshMaterial3d(m),
+                Transform::from_translation(at).with_scale(Vec3::splat(0.045)),
+                Particle { vel: Vec3::new(0.0, 0.9, 0.0), life: 0.6, max: 0.6, scale: Vec3::splat(0.05), gravity: -0.3, kind: Fade::Shrink },
+                NotShadowCaster,
+                Board,
+            ));
+        }
         let y = if c.air { ground.max(0.0) + 1.5 } else { ground };
         let yaw = c.dir.x.atan2(c.dir.y);
         let tf = Transform::from_xyz(c.pos.x, y, c.pos.y).with_rotation(Quat::from_rotation_y(yaw));
@@ -622,7 +641,8 @@ pub fn sync(
                     {
                         let k = (c.flash / 0.08).clamp(0.0, 1.0);
                         mt.scale = Vec3::new(base * (1.0 + 0.12 * k), base * (1.0 - 0.15 * k), base * (1.0 + 0.12 * k));
-                        mt.translation = Vec3::new(0.0, 0.0, -0.08 * k);
+                        mt.translation.x = 0.0;
+                        mt.translation.z = -0.08 * k;
                     }
                     if let Some((b, r)) = parts.bubble
                         && let Ok(mut t) = transforms.get_mut(b)
@@ -853,6 +873,12 @@ pub fn sync(
                 let m = gfx.mat(mats, color, 2, 10.0);
                 burst(commands, gfx, m, base + Vec3::Y * 0.6, 14, 3.0, 0.05, time);
                 pillar(commands, gfx, mats, base, color, 0.5);
+            }
+            Event::Puff { pos, color } => {
+                let base = ground_at(pos) + Vec3::Y * 0.4;
+                let m = gfx.mat(mats, color, 2, 8.0);
+                burst(commands, gfx, m, base, 14, 2.2, 0.05, time);
+                smoke(commands, gfx, mats, base, 4, 0.3, time);
             }
             Event::Crit { pos, color } => {
                 let m = gfx.mat(mats, color, 2, 10.0);
@@ -1242,6 +1268,27 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
                 Isometry3d::new(base + Vec3::Y * 0.08, up_rot),
                 facet_core::game::HEAL_RANGE * (0.3 + 0.7 * k2),
                 Color::srgba(0.4, 1.0, 0.5, 0.6 * (1.0 - k2)),
+            );
+        }
+        // Elites: a slowly turning crown of light in their colour.
+        if k.elite {
+            let col = Color::srgba(k.color[0] as f32 / 255.0, k.color[1] as f32 / 255.0, k.color[2] as f32 / 255.0, 0.9);
+            let r = k.size * 1.35;
+            let spin = t * 1.5 + c.id as f32;
+            for j in 0..6 {
+                let a0 = spin + j as f32 * TAU / 6.0;
+                let (p0, p1) = (base + Vec3::new(a0.cos() * r, 0.08, a0.sin() * r), base + Vec3::new((a0 + 0.6).cos() * r, 0.08, (a0 + 0.6).sin() * r));
+                gizmos.line(p0, p1, col);
+                gizmos.line(p0, p0 + Vec3::Y * 0.18, col.with_alpha(0.6));
+            }
+        }
+        // Warlords: a pulsing ring showing how far their rally reaches.
+        if c.rally > 0.0 {
+            let k2 = (t * 1.2 + c.id as f32 * 0.37).fract();
+            gizmos.circle(
+                Isometry3d::new(base + Vec3::Y * 0.08, up_rot),
+                facet_core::game::RALLY_RANGE * (0.3 + 0.7 * k2),
+                Color::srgba(1.0, 0.55, 0.2, 0.7 * (1.0 - k2)),
             );
         }
         // Warded: a golden ring of protection.

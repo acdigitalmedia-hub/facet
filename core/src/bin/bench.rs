@@ -161,6 +161,21 @@ fn main() {
     }
     println!();
     println!("(median = waves cleared; {len} = won)");
+
+    // Where runs end: the wave that beat each lost run, per skill.
+    let kind_names: Vec<String> = {
+        let g = Game::with_options(bal.clone(), maps[map_ids[0]].clone(), diff, len, muts.clone(), Some(1));
+        (0..len + 20).map(|w| g.wave_info(w).name).collect()
+    };
+    println!("\nlosses by wave:");
+    for &s in &skills {
+        let mut by: std::collections::BTreeMap<u32, u32> = Default::default();
+        for r in results.iter().filter(|r| r.skill == s && !r.won) {
+            *by.entry(r.cleared + 1).or_default() += 1;
+        }
+        let line: Vec<String> = by.iter().map(|(w, n)| format!("{w} {} ×{n}", kind_names.get(*w as usize - 1).map_or("?", |k| k.as_str()))).collect();
+        println!("  {:<10} {}", s.name(), if line.is_empty() { "none".to_string() } else { line.join(", ") });
+    }
     let n = THINK_N.load(std::sync::atomic::Ordering::Relaxed).max(1);
     println!(
         "bot decisions: {n}, average {:.1} ms, slowest {:.1} ms",

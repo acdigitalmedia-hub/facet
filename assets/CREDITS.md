@@ -5,6 +5,9 @@ Everything here is CC0 (public domain). No attribution is required, but credit i
 - **Creature models** – "Cute Animated Monsters" by Quaternius (CC0),
   https://opengameart.org/content/textured-cute-monster-pack. Converted from FBX to glTF with
   assimp (`scripts/convert.py`, `scripts/fixweights.py`).
+- **Long-game creature models** (the `UM_` files) – "Ultimate Monsters" by Quaternius (CC0),
+  https://quaternius.com/packs/ultimatemonsters.html. Imported with `scripts/import_ultimate.py`
+  (shared texture atlas split out of each glTF).
 - **Sound effects** – Kenney "Impact Sounds", "Interface Sounds" and "RPG Audio" (CC0),
   https://kenney.nl. License files are in `sfx/`.
 - **Music** – Juhani Junkala (SubspaceAudio), CC0, https://opengameart.org/users/subspaceaudio:

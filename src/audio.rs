@@ -335,6 +335,7 @@ impl Audio {
             Event::Defeat => self.play(Sfx::Defeat, 0.8, 0.0),
             Event::Error => self.play(Sfx::Error, 0.5, 0.15),
             Event::RockRemoved { .. } => self.play(Sfx::Rock, 0.7, 0.0),
+            Event::Puff { .. } => self.play(Sfx::Zap, 0.25, 0.2),
             Event::Impact { .. } => {}
         }
     }

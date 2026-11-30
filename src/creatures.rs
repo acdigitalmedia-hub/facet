@@ -1,4 +1,5 @@
-//! Animated creature models (CC0 "Cute Animated Monsters" by Quaternius, converted to glTF).
+//! Animated creature models: CC0 "Cute Animated Monsters" by Quaternius (converted to glTF),
+//! plus some of his "Ultimate Monsters" (the `UM_` models, see `scripts/import_ultimate.py`).
 //! `assets/models/manifest.json` records each model's bounds and which animation is which.
 
 use std::collections::HashMap;
@@ -24,6 +25,8 @@ pub struct Model {
     death: Option<AnimationNodeIndex>,
     /// Model units to world units for a creature one unit tall.
     unit: f32,
+    /// Lowest point of the model (some flying models float above their origin).
+    min_y: f32,
 }
 
 #[derive(Resource, Default)]
@@ -49,6 +52,18 @@ fn model_for(look: &str) -> &'static str {
         "imp" => "Demon",
         "brood" => "Alien_Tall",
         "warded" => "Cactus",
+        // The long game (waves 21-40).
+        "slime" => "UM_SpikyBlob",
+        "slimelet" => "UM_Blob",
+        "sporeling" => "UM_Mushnub",
+        "revenant" => "UM_OrcSkull",
+        "warlord" => "UM_Orc",
+        "ninja" => "UM_Ninja",
+        "mushking" => "UM_MushroomKing",
+        "gremlin" => "UM_Goleling",
+        "phantom" => "UM_GhostSkull",
+        "drake" => "UM_Dragon",
+        "dragon" => "UM_DragonEvolved",
         _ => "Cyclops",
     }
 }
@@ -86,6 +101,7 @@ impl Models {
                     fly,
                     death,
                     unit: 1.0 / height,
+                    min_y: e.min[1],
                 },
             );
         }
@@ -136,7 +152,8 @@ pub fn spawn(commands: &mut Commands, models: &Models, parent: Entity, look: &st
     let child = commands
         .spawn((
             WorldAssetRoot(m.scene.clone()),
-            Transform::from_scale(Vec3::splat(s)),
+            // Feet (or the lowest point of a flyer) on the creature's origin.
+            Transform::from_scale(Vec3::splat(s)).with_translation(Vec3::Y * -m.min_y * s),
             Rig { graph: m.graph.clone(), moving, death: m.death, speed: anim_speed, player: None },
         ))
         .observe(start_animation)

@@ -210,8 +210,7 @@ pub enum Ing {
 #[derive(Deserialize, Clone)]
 pub struct WaveKind {
     pub name: String,
-    /// Which creature drawing to use (beetle, runner, brute, armored, swarm, bat, golem,
-    /// wraith, hydra, hydraling, leviathan).
+    /// Which creature model to use (see `model_for` in the game's `creatures.rs`).
     #[serde(default)]
     pub look: String,
     pub color: [u8; 3],
@@ -258,6 +257,31 @@ pub struct WaveKind {
     /// Immune to slows, poison and armor shred.
     #[serde(default)]
     pub immune: bool,
+    /// A stronger take on a familiar enemy (the long game): drawn with a glowing aura.
+    #[serde(default)]
+    pub elite: bool,
+    /// The first time it dies it rises again with this fraction of its max HP.
+    #[serde(default)]
+    pub revive: f32,
+    /// When struck, vanishes and reappears this many cells further along its path (at most
+    /// once every `BLINK_COOLDOWN` seconds).
+    #[serde(default)]
+    pub blink: f32,
+    /// Calls up `summon_count` enemies of this kind every `summon_every` seconds, and/or each
+    /// time it loses another 1/`summon_steps` of its HP.
+    #[serde(default)]
+    pub summon: Option<String>,
+    #[serde(default)]
+    pub summon_count: u32,
+    #[serde(default)]
+    pub summon_every: f32,
+    #[serde(default)]
+    pub summon_steps: u32,
+    #[serde(skip)]
+    pub summon_kind: Option<usize>,
+    /// Other enemies within `RALLY_RANGE` move this much faster (0.3 = 30%).
+    #[serde(default)]
+    pub rally: f32,
 }
 
 #[derive(Deserialize, Clone)]
@@ -389,8 +413,14 @@ impl Balance {
         b.endless_kinds = b.waves.endless_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         let splits: Vec<Option<usize>> =
             kinds.iter().map(|k| k.split_into.as_deref().map(kind_idx).transpose()).collect::<Result<_, _>>()?;
-        for (k, s) in b.waves.kinds.iter_mut().zip(splits) {
+        let summons: Vec<Option<usize>> =
+            kinds.iter().map(|k| k.summon.as_deref().map(kind_idx).transpose()).collect::<Result<_, _>>()?;
+        for ((k, s), m) in b.waves.kinds.iter_mut().zip(splits).zip(summons) {
             k.split_kind = s;
+            k.summon_kind = m;
+            if k.summon_kind.is_some() && ((k.summon_every <= 0.0 && k.summon_steps < 2) || k.summon_count == 0) {
+                return Err(format!("{}: a summoner needs summon_count and summon_every or summon_steps", k.name));
+            }
         }
         if b.difficulties.is_empty() || b.wave_kinds.is_empty() || b.endless_kinds.is_empty() {
             return Err("need at least one difficulty, wave and endless wave".into());

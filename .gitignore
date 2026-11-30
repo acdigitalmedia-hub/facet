@@ -2,5 +2,5 @@ target/
 dist/
 *.bak
 
-# Reference pages saved locally (not ours to publish)
-/Gem TD - Dota 2 Wiki.html
+# Reference material kept locally (saved pages, source asset packs)
+/Reference/

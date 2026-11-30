@@ -244,6 +244,10 @@ const HELP: &[(&str, &str)] = &[
         "On the New Run page choose 20 waves (the classic game), 30 or 40. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
     ),
     (
+        "The long game",
+        "Waves 21 to 40 bring new enemies. Slimes split in two. Revenants rise once more after their first death. Ninjas vanish when struck and reappear further along. Gremlins are armored flyers, and Phantoms are invisible ones. Elites (marked ELITE, with a glowing crown) are familiar enemies with two traits at once. New bosses: the Mushroom King bursts out Sporelings as it loses HP, the Elder Dragon splits into Drakes, and the Warlord hurries nearby enemies along and raises Revenants as it's hurt.",
+    ),
+    (
         "Racing",
         "Set Race on the New Run page to play against computer rivals (amateur, proficient, expert or all three). Each gets its own copy of the map and the very same gems as you, and plays wave for wave with you: they wait for you to start each wave. The scoreboard under the wave counter shows everyone's lives; click a name or press {O|L3} to watch that rival's board in full, live ({k:Shift+O} goes back one, {Esc|B} returns to yours). Your own run keeps going while you watch, so keep an eye on your lives. After your run ends, Watch on the results follows a rival to the end. Whoever gets furthest with the most lives wins.",
     ),

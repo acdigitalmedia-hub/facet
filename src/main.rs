@@ -436,6 +436,35 @@ fn debug_shot(mut commands: Commands, time: Res<Time>, mut state: Local<u8>, mut
     }
 }
 
+/// Debug: `FACET3D_GALLERY=1` lines every enemy model up facing the camera (with
+/// `FACET3D_PLAY`), for checking their size and orientation. `FACET3D_GALLERY=n` starts at
+/// kind n.
+fn gallery(mut commands: Commands, sim: Res<Sim>, models: Res<creatures::Models>, mut done: Local<bool>, mut rig: ResMut<CamRig>) {
+    let Some(from) = std::env::var("FACET3D_GALLERY").ok().and_then(|v| v.parse::<usize>().ok()) else { return };
+    if *done || sim.screen != Screen::Playing || sim.time < 1.0 {
+        return;
+    }
+    *done = true;
+    let kinds = &sim.bal.waves.kinds;
+    let (cx, cz) = (sim.game.map.w as f32 / 2.0, sim.game.map.h as f32 / 2.0);
+    let per_row = 8;
+    for (n, k) in kinds.iter().enumerate().skip(from).take(per_row * 2) {
+        let j = n - from;
+        let (col, row) = ((j % per_row) as f32, (j / per_row) as f32);
+        let x = cx + (col - (per_row as f32 - 1.0) / 2.0) * 2.2;
+        let z = cz + row * 3.0;
+        let y = sim.scene.ground(x, z) + if k.air { 1.5 } else { 0.0 };
+        let root = commands.spawn((Transform::from_xyz(x, y, z), Visibility::default(), view::Board)).id();
+        creatures::spawn(&mut commands, &models, root, &k.look, k.size * 3.3, k.air, 1.0);
+        eprintln!("gallery {n}: {} at ({x:.1}, {z:.1})", k.name);
+    }
+    rig.focus = Vec3::new(cx, 0.0, cz + 1.5);
+    rig.yaw = 0.0;
+    rig.pitch = 25f32.to_radians();
+    rig.dist = 17.0;
+    rig.target = None;
+}
+
 /// Orbit camera state.
 #[derive(Resource, Default)]
 pub struct CamRig {
@@ -536,6 +565,8 @@ fn main() {
         sim.start(map, d, length, Vec::new(), field);
         if let Some(n) = std::env::var("FACET3D_WAVE").ok().and_then(|v| v.parse::<u32>().ok()) {
             let Sim { game: g, rivals, .. } = &mut sim;
+            // FACET3D_SKILL=expert: which bot plays the fast-forward (proficient by default).
+            let skill = std::env::var("FACET3D_SKILL").ok().and_then(|v| bot::Skill::parse(&v)).unwrap_or(bot::Skill::Proficient);
             let mut into = 0;
             while !matches!(g.phase, Phase::GameOver | Phase::Victory) && !(g.wave + 1 >= n && g.phase == Phase::Wave && into > 300) {
                 if g.wave + 1 >= n && g.phase == Phase::Wave {
@@ -544,7 +575,7 @@ fn main() {
                 if g.wave + 1 >= n && g.phase == Phase::Build && std::env::var("FACET3D_INTO").is_err() {
                     break;
                 }
-                if !bot::act(g) {
+                if !bot::act_as(g, skill, 0) {
                     g.step();
                     for r in rivals.iter_mut() {
                         r.tick(g.wave, g.phase == Phase::Wave, false, false);
@@ -624,6 +655,7 @@ fn main() {
             (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, view::animate, creatures::corpses, atmosphere::update, atmosphere::light_shift, camera, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
+        .add_systems(Update, gallery.after(rebuild))
         .add_systems(Last, (debug_shot, pad::pad_log, log_window, quit_request, save_on_exit).chain())
         .run();
 }

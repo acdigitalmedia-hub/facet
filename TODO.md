@@ -141,6 +141,19 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] After your run ends, Watch on the results follows a rival to the end at normal speed
 - [ ] Playtest on the Deck (pad camera pan while watching; is the frame obvious enough?)
 
+## 17. Long-game enemies (2026-11-30)
+- [x] 11 models from Quaternius' "Ultimate Monsters" (CC0) via `scripts/import_ultimate.py`
+      (source zip kept in the gitignored `Reference/` folder)
+- [x] Waves 21-40 are all new: Slimes (split), Revenants (rise once), Ninjas (blink when struck),
+      Gremlins (armored flyers), Phantoms (invisible flyers), Sporelings; bosses Mushroom King
+      (Sporeling bursts per quarter HP), Elder Dragon (splits into Drakes), Warlord (rally +
+      Revenants per quarter HP); Leviathan stays the finale
+- [x] Elites: Dread Guardians, Hellions, Archmenders, Ironclads, Elder Shades (two traits each,
+      ELITE tag, gold crown + embers); endless rotation mixes old and new
+- [x] Bench: `losses by wave` histogram; Normal-40 Expert 35/48, Proficient 6/48 (was 39, 6);
+      Normal-20 unchanged. Debug: `FACET3D_GALLERY=17` model line-up, `FACET3D_SKILL=expert`
+- [ ] Playtest a 40-wave run: are the new traits readable in the moment (blinks, revives)?
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

@@ -1151,12 +1151,14 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                     if d.boss_lives >= g.lives { "BOSS: escape = defeat".to_string() } else { format!("BOSS: costs {} lives", d.boss_lives) }
                 } else if wi.air {
                     "FLYING: ignores the maze".to_string()
+                } else if wi.elite {
+                    "ELITE".to_string()
                 } else {
                     String::new()
                 };
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{} ×{}", wi.name, wi.count)).family(bold()).size(15.0));
-                    ui.label(RichText::new(tag).size(13.0).color(if wi.boss { BAD } else { INFO }));
+                    ui.label(RichText::new(tag).size(13.0).color(if wi.boss { BAD } else if wi.elite && !wi.air { GOLD } else { INFO }));
                 });
                 small(ui, format!("HP {}    Armor {}    Speed {:.1}", wi.hp, wi.armor, wi.speed), DIM);
                 if !wi.desc.is_empty() {
@@ -1179,6 +1181,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                                 ui.label(RichText::new("BOSS").size(12.0).color(BAD));
                             } else if wi.air {
                                 ui.label(RichText::new("FLYING").size(12.0).color(INFO));
+                            } else if wi.elite {
+                                ui.label(RichText::new("ELITE").size(12.0).color(GOLD));
                             }
                         })
                         .response;

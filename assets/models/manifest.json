@@ -450,5 +450,318 @@
   "fly": 8,
   "death": 3,
   "hit": 4
+ },
+ "UM_SpikyBlob": {
+  "min": [
+   -1.750093,
+   -0.05271,
+   -2.300225
+  ],
+  "max": [
+   1.750093,
+   4.089884,
+   1.858434
+  ],
+  "anims": [
+   "Bite_Front",
+   "Dance",
+   "Death",
+   "HitRecieve",
+   "Idle",
+   "Jump",
+   "No",
+   "Walk",
+   "Yes"
+  ],
+  "walk": 7,
+  "fly": 7,
+  "death": 2,
+  "hit": 3
+ },
+ "UM_Blob": {
+  "min": [
+   -1.048084,
+   -0.012446,
+   -1.058783
+  ],
+  "max": [
+   1.200814,
+   1.840963,
+   1.136162
+  ],
+  "anims": [
+   "Bite_Front",
+   "Dance",
+   "Death",
+   "HitRecieve",
+   "Idle",
+   "Jump",
+   "No",
+   "Walk",
+   "Yes"
+  ],
+  "walk": 7,
+  "fly": 7,
+  "death": 2,
+  "hit": 3
+ },
+ "UM_Mushnub": {
+  "min": [
+   -1.375592,
+   -0.051154,
+   -1.375592
+  ],
+  "max": [
+   1.375592,
+   3.244886,
+   1.375592
+  ],
+  "anims": [
+   "Bite_Front",
+   "Dance",
+   "Death",
+   "HitRecieve",
+   "Idle",
+   "Jump",
+   "No",
+   "Walk",
+   "Yes"
+  ],
+  "walk": 7,
+  "fly": 7,
+  "death": 2,
+  "hit": 3
+ },
+ "UM_OrcSkull": {
+  "min": [
+   -2.343901,
+   -0.01338,
+   -0.650937
+  ],
+  "max": [
+   2.3439,
+   3.254567,
+   1.21012
+  ],
+  "anims": [
+   "Death",
+   "Duck",
+   "HitReact",
+   "Idle",
+   "Jump",
+   "Jump_Idle",
+   "Jump_Land",
+   "No",
+   "Punch",
+   "Run",
+   "Walk",
+   "Wave",
+   "Weapon",
+   "Yes"
+  ],
+  "walk": 10,
+  "fly": 10,
+  "death": 0,
+  "hit": 2
+ },
+ "UM_Orc": {
+  "min": [
+   -2.362814,
+   -0.013371,
+   -0.723159
+  ],
+  "max": [
+   2.321995,
+   3.195302,
+   1.147654
+  ],
+  "anims": [
+   "Death",
+   "Duck",
+   "HitReact",
+   "Idle",
+   "Jump",
+   "Jump_Idle",
+   "Jump_Land",
+   "No",
+   "Punch",
+   "Run",
+   "Walk",
+   "Wave",
+   "Weapon",
+   "Yes"
+  ],
+  "walk": 10,
+  "fly": 10,
+  "death": 0,
+  "hit": 2
+ },
+ "UM_Ninja": {
+  "min": [
+   -2.324559,
+   -0.014216,
+   -0.787663
+  ],
+  "max": [
+   2.324559,
+   3.006898,
+   2.261782
+  ],
+  "anims": [
+   "Death",
+   "Duck",
+   "HitReact",
+   "Idle",
+   "Jump",
+   "Jump_Idle",
+   "Jump_Land",
+   "No",
+   "Punch",
+   "Run",
+   "Walk",
+   "Wave",
+   "Weapon",
+   "Yes"
+  ],
+  "walk": 10,
+  "fly": 10,
+  "death": 0,
+  "hit": 2
+ },
+ "UM_MushroomKing": {
+  "min": [
+   -2.324192,
+   -0.010806,
+   -0.876837
+  ],
+  "max": [
+   2.324192,
+   3.59778,
+   1.179191
+  ],
+  "anims": [
+   "Death",
+   "Duck",
+   "HitReact",
+   "Idle",
+   "Jump",
+   "Jump_Idle",
+   "Jump_Land",
+   "No",
+   "Punch",
+   "Run",
+   "Walk",
+   "Wave",
+   "Weapon",
+   "Yes"
+  ],
+  "walk": 10,
+  "fly": 10,
+  "death": 0,
+  "hit": 2
+ },
+ "UM_Goleling": {
+  "min": [
+   -2.191019,
+   1.239808,
+   -1.430203
+  ],
+  "max": [
+   2.191019,
+   3.80811,
+   0.756027
+  ],
+  "anims": [
+   "Death",
+   "Fast_Flying",
+   "Flying_Idle",
+   "Headbutt",
+   "HitReact",
+   "No",
+   "Punch",
+   "Yes"
+  ],
+  "walk": 1,
+  "fly": 1,
+  "death": 0,
+  "hit": 4
+ },
+ "UM_GhostSkull": {
+  "min": [
+   -2.763871,
+   0.283372,
+   -0.848838
+  ],
+  "max": [
+   2.735925,
+   3.38424,
+   0.685182
+  ],
+  "anims": [
+   "Death",
+   "Fast_Flying",
+   "Flying_Idle",
+   "Headbutt",
+   "HitReact",
+   "No",
+   "Punch",
+   "Yes"
+  ],
+  "walk": 1,
+  "fly": 1,
+  "death": 0,
+  "hit": 4
+ },
+ "UM_Dragon": {
+  "min": [
+   -2.191019,
+   1.599733,
+   -1.430203
+  ],
+  "max": [
+   2.191019,
+   3.140411,
+   0.999707
+  ],
+  "anims": [
+   "Death",
+   "Fast_Flying",
+   "Flying_Idle",
+   "Headbutt",
+   "HitReact",
+   "No",
+   "Punch",
+   "Yes"
+  ],
+  "walk": 1,
+  "fly": 1,
+  "death": 0,
+  "hit": 4
+ },
+ "UM_DragonEvolved": {
+  "min": [
+   -2.737606,
+   0.300278,
+   -1.431081
+  ],
+  "max": [
+   2.737606,
+   3.158138,
+   0.984516
+  ],
+  "anims": [
+   "Death",
+   "Fast_Flying",
+   "Flying_Idle",
+   "Headbutt",
+   "HitReact",
+   "No",
+   "Punch",
+   "Yes"
+  ],
+  "walk": 1,
+  "fly": 1,
+  "death": 0,
+  "hit": 4
  }
 }

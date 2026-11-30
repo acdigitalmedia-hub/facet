@@ -22,6 +22,10 @@ const CRIT_MULT: f32 = 2.5;
 const BOSS_GOLD_MULT: f32 = 10.0;
 /// Menders heal allies within this distance.
 pub const HEAL_RANGE: f32 = 2.5;
+/// Reach of a rallying enemy's speed boost.
+pub const RALLY_RANGE: f32 = 2.5;
+/// Seconds between blinks.
+const BLINK_COOLDOWN: f32 = 3.0;
 /// Towers always see invisible enemies this close to them.
 pub const SEE_NEAR: f32 = 1.6;
 /// How long an invisible enemy stays visible after being revealed.
@@ -123,6 +127,8 @@ pub enum Event {
     Defeat,
     Error,
     RockRemoved { pos: Vec2 },
+    /// A puff of magic: an enemy blinked away, rose again or was summoned.
+    Puff { pos: Vec2, color: Color },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -271,6 +277,25 @@ pub struct Creep {
     pub since_hit: f32,
     pub sprint: f32,
     pub immune: bool,
+    /// Revive fraction left (0 once it has risen again).
+    #[serde(default)]
+    pub revive: f32,
+    #[serde(default)]
+    pub blink: f32,
+    /// Seconds until it can blink again.
+    #[serde(default)]
+    pub blink_cd: f32,
+    /// Struck since the last step (blinkers react to it).
+    #[serde(default)]
+    pub struck: bool,
+    /// Seconds until the next timed summon.
+    #[serde(default)]
+    pub summon_t: f32,
+    /// Summons made for HP lost so far.
+    #[serde(default)]
+    pub summoned: u32,
+    #[serde(default)]
+    pub rally: f32,
 }
 
 impl Creep {
@@ -318,6 +343,7 @@ pub struct WaveInfo {
     pub gold: u32,
     pub air: bool,
     pub boss: bool,
+    pub elite: bool,
     pub desc: String,
 }
 
@@ -1058,6 +1084,7 @@ impl Game {
             gold: (gold * if horde { 0.7 } else { 1.0 }).round().max(1.0) as u32,
             air: k.air,
             boss: k.boss,
+            elite: k.elite,
             desc: k.desc.clone(),
         }
     }
@@ -1117,6 +1144,13 @@ impl Game {
             since_hit: 0.0,
             sprint: k.sprint,
             immune: k.immune,
+            revive: k.revive,
+            blink: k.blink,
+            blink_cd: 0.0,
+            struck: false,
+            summon_t: k.summon_every * 0.5,
+            summoned: 0,
+            rally: k.rally,
         });
         self.next_id += 1;
     }
@@ -1210,10 +1244,36 @@ impl Game {
             }
         }
 
+        // Rallying enemies (warlords) hurry their neighbours along.
+        let rallies: Vec<(u64, Vec2, f32)> = self.creeps.iter().filter(|c| c.rally > 0.0 && c.hp > 0.0).map(|c| (c.id, c.pos, c.rally)).collect();
+
         // Creep movement, status effects, leaking
         let mut leaked = 0;
+        let mut summons = Vec::new();
+        let mut puffs = Vec::new();
+        let kinds = &self.bal.waves.kinds;
         for c in &mut self.creeps {
             c.since_hit += dt;
+            if let Some(sk) = kinds[c.kind].summon_kind
+                && c.hp > 0.0
+            {
+                let k = &kinds[c.kind];
+                if k.summon_every > 0.0 {
+                    c.summon_t -= dt;
+                    if c.summon_t <= 0.0 {
+                        c.summon_t += k.summon_every;
+                        summons.push((sk, k.summon_count, c.pos, c.next, c.traveled));
+                    }
+                }
+                // A burst for each step of HP lost (not on death).
+                if k.summon_steps > 1 {
+                    let lost = (((1.0 - c.hp / c.max_hp) * k.summon_steps as f32).floor() as u32).min(k.summon_steps - 1);
+                    while c.summoned < lost {
+                        c.summoned += 1;
+                        summons.push((sk, k.summon_count, c.pos, c.next, c.traveled));
+                    }
+                }
+            }
             if c.max_shield > 0.0 && c.since_hit > SHIELD_DELAY {
                 c.shield = (c.shield + c.max_shield * 0.25 * dt).min(c.max_shield);
             }
@@ -1246,7 +1306,16 @@ impl Game {
             let path: &[Cell] = if c.air { &self.map.waypoints } else { &self.route };
             c.age += dt;
             let sprint = if c.sprinting() { c.sprint } else { 1.0 };
-            let mut budget = c.speed * sprint * (1.0 - c.slow) * dt;
+            let rally = 1.0 + rallies.iter().filter(|&&(id, p, _)| id != c.id && p.distance(c.pos) <= RALLY_RANGE).map(|r| r.2).fold(0.0, f32::max);
+            let mut budget = c.speed * sprint * rally * (1.0 - c.slow) * dt;
+            // Blinkers vanish when struck and reappear further along.
+            c.blink_cd -= dt;
+            let struck = std::mem::take(&mut c.struck);
+            if c.blink > 0.0 && c.blink_cd <= 0.0 && struck && c.hp > 0.0 {
+                c.blink_cd = BLINK_COOLDOWN;
+                budget += c.blink;
+                puffs.push((c.pos, kinds[c.kind].color));
+            }
             while budget > 0.0 && c.next < path.len() {
                 let tc = path[c.next];
                 let target = vec2(tc.0 as f32 + 0.5, tc.1 as f32 + 0.5);
@@ -1271,6 +1340,16 @@ impl Game {
                 c.hp = f32::NEG_INFINITY; // mark for removal, no reward
                 leaked += c.lives;
             }
+        }
+        for (pos, color) in puffs {
+            self.events.push(Event::Puff { pos, color: rgb(color) });
+        }
+        for (kind, count, pos, next, traveled) in summons {
+            for k in 0..count {
+                let jitter = vec2(self.sim_range(-0.3, 0.3), self.sim_range(-0.3, 0.3));
+                self.spawn_creep(kind, pos + jitter, next, traveled - 0.2 - k as f32 * 0.1);
+            }
+            self.events.push(Event::Puff { pos, color: rgb(self.bal.waves.kinds[kind].color) });
         }
         if leaked > 0 {
             self.lives -= leaked;
@@ -1354,8 +1433,18 @@ impl Game {
         let mut kills = Vec::new();
         let mut splits = Vec::new();
         let kinds = &self.bal.waves.kinds;
-        self.creeps.retain(|c| {
+        let mut risen = Vec::new();
+        self.creeps.retain_mut(|c| {
             if c.hp > 0.0 {
+                return true;
+            }
+            // Revenants rise once (an escaped enemy is just gone).
+            if c.hp > f32::NEG_INFINITY && c.revive > 0.0 {
+                c.hp = c.max_hp * c.revive;
+                c.revive = 0.0;
+                c.poison_t = 0.0;
+                c.flash = 0.0;
+                risen.push((c.pos, kinds[c.kind].color));
                 return true;
             }
             if c.hp > f32::NEG_INFINITY {
@@ -1367,6 +1456,10 @@ impl Game {
             }
             false
         });
+        for (pos, color) in risen {
+            self.events.push(Event::Puff { pos, color: rgb(color) });
+            self.fx.push(Fx { kind: FxKind::Text(pos, "RISES".into()), color: rgb(color), t: 0.0, life: 0.8 });
+        }
         for (kind, count, pos, next, traveled) in splits {
             for k in 0..count {
                 let jitter = vec2(self.sim_range(-0.3, 0.3), self.sim_range(-0.3, 0.3));
@@ -1439,6 +1532,7 @@ impl Game {
         c.shield -= absorbed;
         c.hp -= d - absorbed;
         c.since_hit = 0.0;
+        c.struck = true;
         c.flash = 0.08;
         c.last_hit = Some(src);
         if let Occ::Tower(t) = &mut self.grid[src] {
@@ -1679,6 +1773,51 @@ mod tests {
             println!();
         }
         (g.wave, g.lives, forged)
+    }
+
+    /// Long-game traits: revenants rise once, the Mushroom King bursts out Sporelings as it
+    /// loses HP (three bursts at most), blinkers jump ahead when struck.
+    #[test]
+    fn long_game_traits() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let kind = |n: &str| bal.waves.kinds.iter().position(|k| k.name == n).unwrap();
+        let mut g = Game::with_options(bal.clone(), map, 0, 40, Vec::new(), Some(7));
+        g.phase = Phase::Wave;
+        g.spawn_left = 0;
+        let at = g.creeps.len();
+        let start = vec2(g.map.waypoints[0].0 as f32 + 0.5, g.map.waypoints[0].1 as f32 + 0.5);
+
+        // Revenant: killed once, rises with half its HP; killed again, gone.
+        g.spawn_creep(kind("Revenants"), start, 1, 0.0);
+        let id = g.creeps[at].id;
+        g.creeps[at].hp = 0.0;
+        g.step();
+        let c = g.creeps.iter().find(|c| c.id == id).expect("revenant rises");
+        assert!((c.hp - c.max_hp * 0.5).abs() < 1.0, "rises at half HP");
+        g.creeps.iter_mut().find(|c| c.id == id).unwrap().hp = 0.0;
+        g.step();
+        assert!(g.creeps.iter().all(|c| c.id != id), "only once");
+
+        // Mushroom King: four Sporelings per quarter lost, at most three bursts.
+        // (The empty board above cleared the wave.)
+        g.phase = Phase::Wave;
+        g.creeps.clear();
+        g.spawn_creep(kind("Mushroom King"), start, 1, 0.0);
+        g.creeps[0].hp = g.creeps[0].max_hp * 0.05;
+        g.step();
+        let spores = g.creeps.iter().filter(|c| c.kind == kind("Sporelings")).count();
+        assert_eq!(spores, 12);
+
+        // Ninja: struck, it covers its blink distance at once.
+        g.creeps.clear();
+        g.spawn_creep(kind("Ninjas"), start, 1, 0.0);
+        g.step();
+        let before = g.creeps[0].traveled;
+        assert!(before < 0.2, "no blink on spawn");
+        g.creeps[0].struck = true;
+        g.step();
+        assert!(g.creeps[0].traveled - before > 2.4, "blinked {}", g.creeps[0].traveled - before);
     }
 
     #[test]
