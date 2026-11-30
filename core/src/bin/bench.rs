@@ -13,6 +13,10 @@ use facet_core::bot::{self, Skill};
 use facet_core::data::{Balance, MapDef};
 use facet_core::game::{Game, Mutator, Phase};
 
+static THINK_MAX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static THINK_SUM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static THINK_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct Run {
     skill: Skill,
     map: usize,
@@ -43,7 +47,15 @@ fn play(bal: &Balance, map: &MapDef, diff: usize, len: u32, muts: &[Mutator], sk
             }
             _ => {}
         }
-        if bot::act_as(&mut g, skill, seed) {
+        let t0 = std::time::Instant::now();
+        let acted = bot::act_as(&mut g, skill, seed);
+        if acted {
+            let us = t0.elapsed().as_micros() as u64;
+            THINK_MAX.fetch_max(us, std::sync::atomic::Ordering::Relaxed);
+            THINK_SUM.fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+            THINK_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if acted {
             idle = 0;
         } else {
             if g.phase == Phase::Build {
@@ -149,4 +161,10 @@ fn main() {
     }
     println!();
     println!("(median = waves cleared; {len} = won)");
+    let n = THINK_N.load(std::sync::atomic::Ordering::Relaxed).max(1);
+    println!(
+        "bot decisions: {n}, average {:.1} ms, slowest {:.1} ms",
+        THINK_SUM.load(std::sync::atomic::Ordering::Relaxed) as f64 / n as f64 / 1000.0,
+        THINK_MAX.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.0
+    );
 }

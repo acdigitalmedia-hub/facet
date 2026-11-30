@@ -13,6 +13,7 @@ use facet_core::color::Color as CColor;
 use facet_core::data::{Balance, Ing, MapDef};
 use facet_core::game::{rgb, Event, FxKind, Game, Kind, Mutator, Phase, Stats, Target, Tower};
 use facet_core::path::{full_route, Cell};
+use facet_core::race::{self, Board, Field, Spot};
 
 use crate::audio::Audio;
 use crate::menus::{self, Page, Request};
@@ -128,6 +129,8 @@ pub struct UiState {
     pub new_run: bool,
     /// Start the run on the New Run page (controller Start button).
     pub start_run: bool,
+    /// Race: whose board is shown in the peek panel (index into `Sim::rivals`).
+    pub peek: Option<usize>,
     /// A rock waiting for removal confirmation.
     pub confirm_rock: Option<usize>,
     /// A text field has keyboard focus (so shortcuts are ignored).
@@ -159,6 +162,7 @@ impl Default for UiState {
             page: None,
             new_run: false,
             start_run: false,
+            peek: None,
             confirm_rock: None,
             typing: false,
             fonts_set: false,
@@ -171,6 +175,15 @@ impl UiState {
     /// Anything that stops the game clock (menus, book, confirmation).
     pub fn blocking(&self) -> bool {
         self.paused || self.book || self.page.is_some() || self.confirm_rock.is_some()
+    }
+
+    /// Race: show the next rival's board (then none).
+    pub fn cycle_peek(&mut self, rivals: usize) {
+        self.peek = match self.peek {
+            None if rivals > 0 => Some(0),
+            Some(k) if k + 1 < rivals => Some(k + 1),
+            _ => None,
+        };
     }
 
     pub fn reset_run(&mut self) {
@@ -574,7 +587,20 @@ pub fn interface(
         Screen::Playing => {
             let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - PANEL_W, screen.max.y));
             panel(ctx, &mut sim, &mut st, &mut audio, screen, t, &mut clicked);
-            hud(ctx, &sim, &mut st, view, &mut clicked);
+            let hud_rect = hud(ctx, &sim, &mut st, view, &mut clicked);
+            if let Some(k) = st.peek {
+                match sim.rivals.get_mut(k) {
+                    Some(r) => {
+                        let (name, status) = (r.name.clone(), r.status());
+                        let board = r.board().clone();
+                        let at = Pos2::new(hud_rect.min.x, hud_rect.max.y + 8.0);
+                        if peek_panel(ctx, &board, &name, status, at, view.max.y - at.y - 150.0, &mut clicked) {
+                            st.peek = None;
+                        }
+                    }
+                    None => st.peek = None,
+                }
+            }
             let ended = matches!(sim.game.phase, Phase::GameOver | Phase::Victory);
             if !ended && st.page.is_none() && !st.book {
                 tray(ctx, &mut sim.game, &mut st, view, t, &mut clicked);
@@ -613,7 +639,8 @@ pub fn interface(
                     }
                 }
                 if ended {
-                    req = menus::summary(ctx, view, &sim.game, st.new_best, t, &mut clicked);
+                    let standings = if sim.rivals.is_empty() { Vec::new() } else { race::standings("You", &sim.game, &sim.rivals) };
+                    req = menus::summary(ctx, view, &sim.game, &standings, st.new_best, t, &mut clicked);
                 }
             }
             if let Some(rock) = st.confirm_rock {
@@ -971,6 +998,21 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     }
     y += rh + gap;
 
+    let fields = Field::ALL;
+    let fi = sim.save.settings.run_race.min(fields.len() - 1);
+    let field = fields[fi];
+    let desc = match field {
+        Field::Off => "Play alone.".to_string(),
+        Field::One(s) => format!("An {} rival plays the same map and the same gems on its own board, wave for wave with you.", s.name().to_lowercase()),
+        Field::All => "Three rivals (amateur, proficient, expert) play the same map and gems, wave for wave with you.".to_string(),
+    };
+    let tint = if field == Field::Off { DIM } else { INFO };
+    let step = stepper_row(ui, p, row(y), "Race", field.name(), tint, &desc, "race", clicked);
+    if step != 0 {
+        sim.save.settings.run_race = (fi as i32 + step).rem_euclid(fields.len() as i32) as usize;
+    }
+    y += rh + gap;
+
     // Mutators: one chip each (controller: left/right between them, A toggles).
     let r = row(y);
     p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 225));
@@ -1185,7 +1227,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
 }
 
 /// Top of the board view: wave, lives and gold on the left; game speed on the right.
-fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &mut bool) {
+fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &mut bool) -> Rect {
     nav::group(ctx, Group::None);
     let g = &sim.game;
     let card = egui::Frame::new()
@@ -1193,7 +1235,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
         .inner_margin(Margin::symmetric(12, 7))
         .stroke(Stroke::new(1.0, alpha(GOLD, 0.35)))
         .corner_radius(CornerRadius::same(4));
-    egui::Area::new("hud".into()).fixed_pos(view.min + V2::new(12.0, 12.0)).show(ctx, |ui| {
+    let hud_rect = egui::Area::new("hud".into()).fixed_pos(view.min + V2::new(12.0, 12.0)).show(ctx, |ui| {
         card.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
@@ -1221,8 +1263,13 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 let n = g.creeps.len() as u32 + g.spawn_left();
                 ui.label(RichText::new(format!("{n} {} left", if n == 1 { "enemy" } else { "enemies" })).size(13.0).color(DIM));
             }
+            if !sim.rivals.is_empty() {
+                scoreboard(ui, sim, st, clicked);
+            }
         });
-    });
+    })
+    .response
+    .rect;
 
     // Speed and pause.
     egui::Area::new("speed".into()).pivot(Align2::RIGHT_TOP).fixed_pos(Pos2::new(view.max.x - 12.0, view.min.y + 12.0)).show(ctx, |ui| {
@@ -1251,6 +1298,110 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
             });
         });
     });
+    hud_rect
+}
+
+/// Race standings inside the HUD card: one row per player, click a rival to peek at its board.
+fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool) {
+    ui.add_space(2.0);
+    ui.separator();
+    let rows = race::standings("You", &sim.game, &sim.rivals);
+    egui::Grid::new("race_board").num_columns(4).spacing(V2::new(12.0, 3.0)).show(ui, |ui| {
+        for (rank, s) in rows.iter().enumerate() {
+            let k = if s.player { None } else { sim.rivals.iter().position(|r| r.name == s.name) };
+            let state = if s.status.out {
+                format!("out, wave {}", s.status.wave)
+            } else if s.status.won && !sim.game.endless {
+                "finished".to_string()
+            } else if s.status.fighting {
+                format!("wave {}", s.status.wave)
+            } else {
+                format!("ready for {}", s.status.wave)
+            };
+            let col = if s.player { GOLD } else if s.status.out { alpha(DIM, 0.8) } else { TEXT };
+            let peeking = k.is_some() && st.peek == k;
+            ui.label(RichText::new(format!("{}.", rank + 1)).size(14.0).color(DIM));
+            let name = RichText::new(&s.name).size(14.0).family(bold()).color(if peeking { INFO } else { col });
+            let resp = ui.add(egui::Label::new(if peeking { name.underline() } else { name }).sense(if k.is_some() { Sense::click() } else { Sense::hover() }));
+            ui.label(RichText::new(format!("{} lives", s.status.lives)).size(14.0).color(col));
+            ui.label(RichText::new(state).size(13.0).color(DIM));
+            ui.end_row();
+            if let Some(k) = k {
+                let resp = resp.on_hover_ui(|ui| glyph::rich(ui, "Peek at this board  {O|L3}", 14.0, TEXT));
+                if resp.clicked() {
+                    st.peek = if st.peek == Some(k) { None } else { Some(k) };
+                    *clicked = true;
+                }
+            }
+        }
+    });
+}
+
+/// A rival's board, live, drawn small from above.
+fn peek_panel(ctx: &egui::Context, b: &Board, name: &str, s: race::Status, at: Pos2, max_h: f32, clicked: &mut bool) -> bool {
+    let mut close = false;
+    let side = 300.0f32.min(max_h - 40.0).max(140.0);
+    let cell = side / b.w.max(b.h) as f32;
+    let size = V2::new(cell * b.w as f32, cell * b.h as f32);
+    let card = egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(12, 11, 10, 225))
+        .inner_margin(Margin::same(8))
+        .stroke(Stroke::new(1.0, alpha(INFO, 0.5)))
+        .corner_radius(CornerRadius::same(4));
+    egui::Area::new("peek".into()).fixed_pos(at).show(ctx, |ui| {
+        card.show(ui, |ui| {
+            ui.set_max_width(size.x.max(240.0));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{name}'s board")).family(heading()).size(16.0).color(INFO));
+                ui.label(RichText::new(format!("wave {} · {} lives", s.wave, s.lives)).size(13.0).color(DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("Close").size(12.5).color(DIM)).frame(false)).on_hover_ui(|ui| glyph::rich(ui, "Close  {O|L3}", 14.0, TEXT)).clicked() {
+                        close = true;
+                        *clicked = true;
+                    }
+                });
+            });
+            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(38, 44, 32));
+            let at = |x: f32, y: f32| Pos2::new(r.min.x + x * cell, r.min.y + y * cell);
+            for (i, spot) in b.cells.iter().enumerate() {
+                let (x, y) = ((i as i32 % b.w) as f32, (i as i32 / b.w) as f32);
+                let cr = Rect::from_min_size(at(x, y), V2::splat(cell)).shrink(cell * 0.06);
+                match *spot {
+                    Spot::Empty => {}
+                    Spot::Wall => {
+                        p.rect_filled(cr.expand(cell * 0.06), CornerRadius::ZERO, Color32::from_rgb(22, 24, 20));
+                    }
+                    Spot::Rock => {
+                        p.rect_filled(cr, CornerRadius::same(1), Color32::from_rgb(112, 108, 100));
+                    }
+                    Spot::Tower(c, rank, special) => {
+                        let col = c32(c);
+                        let rad = cell * if special { 0.5 } else { 0.32 + 0.04 * rank as f32 };
+                        p.rect_filled(cr, CornerRadius::same(1), Color32::from_rgb(70, 66, 60));
+                        p.circle_filled(cr.center(), rad.min(cell * 0.55), col);
+                        if special {
+                            p.circle_stroke(cr.center(), rad.min(cell * 0.55), Stroke::new(1.2, GOLD));
+                        }
+                    }
+                }
+            }
+            let pts: Vec<Pos2> = b.route.iter().map(|c| at(c.0 as f32 + 0.5, c.1 as f32 + 0.5)).collect();
+            p.add(egui::Shape::line(pts, Stroke::new(1.2, Color32::from_rgba_unmultiplied(220, 180, 110, 110))));
+            for (k, w) in b.waypoints.iter().enumerate() {
+                let c = at(w.0 as f32 + 0.5, w.1 as f32 + 0.5);
+                let col = if k == 0 { Color32::from_rgb(170, 110, 230) } else if k + 1 == b.waypoints.len() { BAD } else { GOLD };
+                p.circle_filled(c, cell * 0.45, col);
+            }
+            for &(x, y, air, hp) in &b.creeps {
+                let c = at(x, y);
+                let col = if air { Color32::from_rgb(130, 200, 255) } else { Color32::from_rgb(235, 80, 70) };
+                p.circle_filled(c, cell * 0.32, lerp32(Color32::from_rgb(60, 20, 20), col, 0.4 + 0.6 * hp));
+            }
+        });
+    });
+    close
 }
 
 /// Bottom of the board view while placing and choosing: what to do, this round's gems
@@ -1329,10 +1480,13 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                             g.keep(false);
                         }
                         let steps = sel_fresh.map_or(0, |i| g.combine_steps(i));
+                        // On a controller Y forges first: if this gem can be forged, Y won't combine it.
+                        let y_forges = sel_fresh.is_some_and(|i| g.recipes_for(i).iter().any(|(_, ings)| ings.is_some()));
+                        let keys = if y_forges { "{C|}" } else { "{C|Y}" };
                         let label = match sel_fresh {
                             Some(i) if steps > 0 => {
                                 let tw = g.tower(i).unwrap();
-                                format!("{} → {}  {{C|Y}}", if steps == 2 { "Four of a kind" } else { "Combine" }, g.bal.tier_names[tw.rank + steps])
+                                format!("{} → {}  {keys}", if steps == 2 { "Four of a kind" } else { "Combine" }, g.bal.tier_names[tw.rank + steps])
                             }
                             _ => "Combine (needs a pair)".into(),
                         };
@@ -1391,7 +1545,18 @@ fn callouts(ctx: &egui::Context, g: &mut Game, view: Rect, bottom: f32, t: f32, 
                             title.push_str(&format!(" +{more} more"));
                         }
                         ui.label(RichText::new(title).family(bold()).size(15.5).color(RECIPE));
-                        let how = if pad::active() { "Select a pink-ringed gem, then {p:Y} to forge it." } else { "Forge the pink-ringed gems into a special tower." };
+                        let sel = g.selected.filter(|&i| g.tower(i).is_some());
+                        let here = sel.is_some_and(|i| g.recipes_for(i).iter().any(|(_, ings)| ings.is_some()));
+                        let combines_here = g.phase == Phase::Choose && sel.is_some_and(|i| g.tower(i).is_some_and(|t| t.fresh) && g.combine_steps(i) > 0);
+                        let how = if !pad::active() {
+                            "Forge the pink-ringed gems into a special tower."
+                        } else if here {
+                            "{p:Y} forges it here."
+                        } else if combines_here {
+                            "Move to a pink-ringed gem, then {p:Y} to forge it ({p:Y} here combines)."
+                        } else {
+                            "{p:Y} jumps to a pink-ringed gem, {p:Y} again forges it."
+                        };
                         glyph::rich(ui, how, 13.0, TEXT);
                     });
                     if !pad::active()

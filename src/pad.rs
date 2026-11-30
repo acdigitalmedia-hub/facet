@@ -11,13 +11,13 @@
 //! | A             | place / select                            | press             |
 //! | B             | deselect, dismiss a tip                   | back              |
 //! | X             | keep · remove rock · upgrade special      |                   |
-//! | Y             | forge (if ready) · combine · targeting    |                   |
+//! | Y             | forge (jumps to a ready recipe first) · combine · targeting |  |
 //! | LB / RB       | previous / next tower (new gems first)    | map (title)       |
 //! | D-pad ↑ / ↓   | gem quality / top-down view               | move focus        |
 //! | D-pad ← / →   | slower / faster                           | move focus        |
 //! | Right stick   | rotate and tilt the camera                | scroll            |
 //! | LT / RT       | zoom out / in                             |                   |
-//! | L3 / R3       | reset view / pause                        |                   |
+//! | L3 / R3       | reset view (race: rivals' boards) / pause |                   |
 //! | Start         | menu                                      | close menu        |
 //! | Select        | recipe book                               | close book        |
 
@@ -196,6 +196,7 @@ pub fn gamepad(
     }
 
     // ---- Playing: the board cursor and actions.
+    let rivals = sim.rivals.len();
     let g = &mut sim.game;
     let (w, h) = (g.map.w, g.map.h);
     let cur = *pad.cursor.get_or_insert((rig.focus.x.floor() as i32, rig.focus.z.floor() as i32));
@@ -210,6 +211,12 @@ pub fn gamepad(
         let world = rgt * v.x as f32 + fwd * v.y as f32;
         let step = if world.x.abs() > world.y.abs() { (world.x.signum() as i32, 0) } else { (0, world.y.signum() as i32) };
         cur = ((cur.0 + step.0).clamp(0, w - 1), (cur.1 + step.1).clamp(0, h - 1));
+        // While choosing, the new gem under the cursor is the selected one, so the tray's
+        // prompts (keep, combine, forge) always describe the gem you're on.
+        let i = g.idx(cur);
+        if g.phase == Phase::Choose && g.tower(i).is_some_and(|t| t.fresh) {
+            g.selected = Some(i);
+        }
     }
 
     // D-pad: quality, view, speed.
@@ -264,14 +271,22 @@ pub fn gamepad(
         }
     }
     if pressed(B::North) {
-        let forge = g.selected.and_then(|sel| g.recipes_for(sel).into_iter().find(|(_, ings)| ings.is_some()).map(|(r, _)| (r, sel)));
-        if let Some((r, sel)) = forge {
-            g.forge(r, sel);
-        } else if g.phase == Phase::Choose {
-            if cursor_fresh {
-                g.selected = Some(ci);
-            }
+        // Y acts on the tower under the cursor (else the selected one), forging first, like
+        // F on the keyboard: forge its ready recipe; otherwise combine it; otherwise, if a
+        // recipe is ready somewhere, jump there (a second press forges); otherwise cycle the
+        // targeting of the selected tower.
+        let target = if g.tower(ci).is_some() { Some(ci) } else { g.selected };
+        let forge_here = target.and_then(|t| g.recipes_for(t).into_iter().find(|(_, ings)| ings.is_some()).map(|(r, _)| (r, t)));
+        let combine_here = g.phase == Phase::Choose && target.is_some_and(|t| g.tower(t).is_some_and(|tw| tw.fresh) && g.combine_steps(t) > 0);
+        if let Some((r, at)) = forge_here {
+            g.forge(r, at);
+        } else if combine_here {
+            g.selected = target;
             g.keep(true);
+        } else if let Some((_, at)) = g.ready_forge() {
+            g.selected = Some(at);
+            cur = (at as i32 % w, at as i32 / w);
+            audio.click();
         } else if let Some(sel) = g.selected
             && let Some(t) = g.tower(sel).filter(|t| !t.fresh)
         {
@@ -291,8 +306,13 @@ pub fn gamepad(
         st.paused = !st.paused;
     }
     if pressed(B::LeftThumb) {
-        rig.top = false;
-        rig.target = Some(view_preset(w as f32, h as f32, false));
+        if rivals > 0 {
+            // Racing: L3 cycles through the rivals' boards.
+            st.cycle_peek(rivals);
+        } else {
+            rig.top = false;
+            rig.target = Some(view_preset(w as f32, h as f32, false));
+        }
     }
     pad.cursor = Some(cur);
 

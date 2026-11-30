@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use facet_core::game::{Game, Phase};
+use facet_core::race::RivalSave;
 use facet_core::save::user_dir;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,9 @@ pub struct RunSave {
     pub won: bool,
     pub daily: Option<Daily>,
     pub game: Game,
+    /// Race opponents, if racing.
+    #[serde(default)]
+    pub rivals: Vec<RivalSave>,
 }
 
 /// What the title screen shows about a saved run.
@@ -58,14 +62,15 @@ struct RunSaveRef<'a> {
     won: bool,
     daily: &'a Option<Daily>,
     game: &'a Game,
+    rivals: &'a [RivalSave],
 }
 
-pub fn store(version: &str, key: &str, won: bool, daily: &Option<Daily>, game: &Game) {
+pub fn store(version: &str, key: &str, won: bool, daily: &Option<Daily>, game: &Game, rivals: &[RivalSave]) {
     let Some(p) = path() else { return };
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let Ok(text) = serde_json::to_string(&RunSaveRef { version, key, won, daily, game }) else { return };
+    let Ok(text) = serde_json::to_string(&RunSaveRef { version, key, won, daily, game, rivals }) else { return };
     // Write then rename, so a crash mid-write never leaves a half-written save.
     let tmp = p.with_extension("json.tmp");
     if std::fs::write(&tmp, text).is_ok() {
@@ -97,6 +102,7 @@ pub fn summary(s: &RunSave, diff_names: &[String]) -> Summary {
         Some(d) => format!("Daily challenge ({})", d.date),
         None => format!("{} · {diff}", g.map.name),
     };
+    let title = if s.rivals.is_empty() { title } else { format!("{title} · race") };
     let wave = if g.endless { format!("Endless wave {}", g.wave + 1) } else { format!("Wave {}/{}", g.wave + 1, g.wave_count()) };
     Summary { title, detail: format!("{wave} · {} lives · {} gold", g.lives, g.gold) }
 }

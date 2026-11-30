@@ -50,6 +50,8 @@ pub struct Settings {
     pub run_diff: usize,
     pub run_length: u32,
     pub run_mutators: Vec<crate::game::Mutator>,
+    /// Race opponents (index into `race::Field::ALL`; 0 = no race).
+    pub run_race: usize,
 }
 
 impl Default for Settings {
@@ -69,6 +71,7 @@ impl Default for Settings {
             run_diff: 0,
             run_length: 0,
             run_mutators: Vec::new(),
+            run_race: 0,
         }
     }
 }

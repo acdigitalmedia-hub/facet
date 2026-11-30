@@ -2,6 +2,7 @@
 //! tips, the rock-removal confirmation, board tooltips and the end-of-run summary.
 
 use bevy_egui::egui::{self, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2 as V2};
+use facet_core::race::Standing;
 use facet_core::game::{Game, Kind, Occ, Phase};
 use facet_core::save::{Quality, Settings};
 
@@ -228,7 +229,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Special towers",
-        "Some gem combinations form recipes for powerful special towers. When you own all the ingredients, they get a pink ring: select one and press Forge {F|Y}. Open the Recipe Book {B|Select} to plan ahead. Specials can be upgraded with gold.",
+        "Some gem combinations form recipes for powerful special towers. When you own all the ingredients, they get a pink ring: select one and press Forge {F|Y}. Pressing {F|Y} anywhere else first jumps to a pink-ringed gem, so pressing it twice always forges. Open the Recipe Book {B|Select} to plan ahead. Specials can be upgraded with gold.",
     ),
     (
         "Special enemies",
@@ -241,6 +242,10 @@ const HELP: &[(&str, &str)] = &[
     (
         "Run length",
         "On the New Run page choose 20 waves (the classic game), 30 or 40. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
+    ),
+    (
+        "Racing",
+        "Set Race on the New Run page to play against computer rivals (amateur, proficient, expert or all three). Each gets its own copy of the map and the very same gems as you, and plays wave for wave with you: they wait for you to start each wave. The scoreboard under the wave counter shows everyone's lives; click a rival or press {O|L3} to peek at its board. Whoever gets furthest with the most lives wins.",
     ),
     (
         "Daily challenge and mutators",
@@ -279,6 +284,7 @@ const KEYS: &[(&str, &str)] = &[
     ("{k:WASD}  {k:Q}{k:E}", "pan / rotate the camera (or middle- / right-drag)"),
     ("Scroll", "zoom"),
     ("{k:Home}  {k:V}", "reset view / top-down"),
+    ("{k:O}", "racing: peek at the rivals' boards"),
     ("{k:M}  {k:N}  {k:F11}", "music / sound / fullscreen"),
 ];
 
@@ -292,7 +298,7 @@ const PAD: &[(&str, &str)] = &[
     ("{p:Up}  {p:Down}", "gem quality / top-down view"),
     ("{p:LeftRight}", "game speed"),
     ("{p:RS}  {p:LT}{p:RT}", "turn / zoom the camera"),
-    ("{p:L3}  {p:R3}", "reset view / pause"),
+    ("{p:L3}  {p:R3}", "reset view (racing: rivals' boards) / pause"),
     ("{p:Start}  {p:Select}", "menu / recipe book"),
 ];
 
@@ -529,7 +535,7 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2)
 // End of run
 
 /// The victory / defeat summary with the run's best towers. Returns a request from its buttons.
-pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, new_best: bool, t: f32, clicked: &mut bool) -> Option<Request> {
+pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], new_best: bool, t: f32, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "summary_dim");
     let mut req = None;
@@ -572,6 +578,39 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, new_best: bool, t: f32
                     row(ui, "Total damage", format!("{:.0}", total));
                     row(ui, "Towers standing", towers.len().to_string());
                 });
+                if !standings.is_empty() {
+                    ui.add_space(10.0);
+                    let me = standings.iter().position(|s| s.player).unwrap_or(0);
+                    let settled = standings.iter().all(|s| !s.playing || s.player);
+                    let place = ["1st", "2nd", "3rd", "4th"].get(me).copied().unwrap_or("last");
+                    let head = if !settled {
+                        "Race: the others are still playing…".to_string()
+                    } else if me == 0 {
+                        format!("Race: you finished 1st of {}!", standings.len())
+                    } else {
+                        format!("Race: you finished {place} of {}", standings.len())
+                    };
+                    ui.label(RichText::new(head).family(heading()).size(18.0).color(if settled && me == 0 { GOLD } else { INFO }));
+                    for (rank, s) in standings.iter().enumerate() {
+                        let how = if s.status.out {
+                            format!("out on wave {}", s.status.wave)
+                        } else if s.status.won && s.playing {
+                            format!("endless, wave {}", s.status.wave)
+                        } else if s.status.won {
+                            format!("cleared all {} waves", s.status.cleared.min(g.wave_count()))
+                        } else {
+                            format!("playing wave {}…", s.status.wave)
+                        };
+                        let col = if s.player { GOLD } else { TEXT };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{}.", rank + 1)).size(15.0).color(DIM));
+                            ui.label(RichText::new(&s.name).size(15.0).family(bold()).color(col));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(RichText::new(format!("{how} · {} lives", s.status.lives)).size(14.0).color(TEXT));
+                            });
+                        });
+                    }
+                }
                 if !towers.is_empty() {
                     ui.add_space(10.0);
                     ui.label(RichText::new("Top towers").family(heading()).size(18.0).color(GOLD));

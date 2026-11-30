@@ -34,6 +34,7 @@ use bevy::render::render_resource::BlendState;
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use facet_core::data::{Balance, MapDef};
 use facet_core::game::{Game, Mutator, Occ, Phase, STEP};
+use facet_core::race::{self, Field, Rival};
 use facet_core::save::Save;
 use facet_core::{bot, rng};
 
@@ -80,6 +81,8 @@ pub struct Sim {
     pub saved: Option<run::Summary>,
     /// Ask about the saved run (once, at startup).
     pub resume_prompt: bool,
+    /// Race mode: computer rivals on their own boards (empty when not racing).
+    pub rivals: Vec<Rival>,
     /// Quit the game at the end of this frame.
     pub quit: bool,
 }
@@ -119,6 +122,7 @@ impl Sim {
         Self::seed();
         self.game = Game::new(self.bal.clone(), m.clone(), 0);
         self.test_map = Some(m);
+        self.rivals.clear();
         self.daily = None;
         self.screen = Screen::Playing;
         self.acc = 0.0;
@@ -138,6 +142,7 @@ impl Sim {
         self.maps = maps;
         self.map = self.map.min(self.maps.len() - 1);
         self.screen = Screen::Title;
+        self.rivals.clear();
         self.demo();
     }
 
@@ -152,15 +157,25 @@ impl Sim {
     pub fn start_new(&mut self) {
         let s = &self.save.settings;
         let (diff, muts) = (s.run_diff.min(self.bal.difficulties.len() - 1), s.run_mutators.clone());
-        self.start(self.map, diff, self.run_length(), muts);
+        let field = Field::ALL.get(s.run_race).copied().unwrap_or(Field::Off);
+        self.start(self.map, diff, self.run_length(), muts, field);
     }
 
-    pub fn start(&mut self, map: usize, diff: usize, length: u32, mutators: Vec<Mutator>) {
+    /// The race opponents of the run in progress.
+    pub fn race_field(&self) -> Field {
+        let skills: Vec<_> = self.rivals.iter().map(|r| r.skill).collect();
+        Field::ALL.into_iter().find(|f| f.skills() == skills).unwrap_or(Field::Off)
+    }
+
+    pub fn start(&mut self, map: usize, diff: usize, length: u32, mutators: Vec<Mutator>, field: Field) {
         self.discard_saved_run();
         Self::seed();
         self.test_map = None;
         self.map = map;
-        self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, length, mutators, None);
+        // A race shares one gem seed between everyone.
+        let seed = (field != Field::Off).then(|| rng::gen_range(1u64, u64::MAX));
+        self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, length, mutators, seed);
+        self.rivals = race::field(&self.game, &field.skills(), seed.unwrap_or(0));
         self.daily = None;
         self.screen = Screen::Playing;
         self.acc = 0.0;
@@ -177,6 +192,7 @@ impl Sim {
         let length = self.bal.wave_count();
         self.game = Game::with_options(self.bal.clone(), self.maps[d.map].clone(), d.diff, length, d.mutators.clone(), Some(d.seed));
         self.daily = Some(d);
+        self.rivals.clear();
         self.screen = Screen::Playing;
         self.acc = 0.0;
         self.pending = true;
@@ -189,8 +205,8 @@ impl Sim {
         } else if self.daily.is_some() {
             self.start_daily();
         } else {
-            let g = &self.game;
-            self.start(self.map, g.diff, g.length, g.mutators.clone());
+            let (field, g) = (self.race_field(), &self.game);
+            self.start(self.map, g.diff, g.length, g.mutators.clone(), field);
         }
     }
 
@@ -200,7 +216,8 @@ impl Sim {
         if !run::enabled(self.debug) || self.screen != Screen::Playing || self.test_map.is_some() || !run::resumable(&self.game) {
             return;
         }
-        run::store(env!("CARGO_PKG_VERSION"), &self.run_key(), won, &self.daily, &self.game);
+        let rivals: Vec<_> = self.rivals.iter_mut().map(|r| r.save()).collect();
+        run::store(env!("CARGO_PKG_VERSION"), &self.run_key(), won, &self.daily, &self.game, &rivals);
         let names: Vec<String> = self.bal.difficulties.iter().map(|d| d.name.clone()).collect();
         self.saved = run::load().map(|s| run::summary(&s, &names));
     }
@@ -233,6 +250,8 @@ impl Sim {
         let s = run::load().ok_or("the saved run couldn't be read")?;
         let mut game = s.game;
         game.rebind(self.bal.clone())?;
+        let rivals = s.rivals.into_iter().map(|r| Rival::load(r, self.bal.clone())).collect::<Result<Vec<_>, _>>()?;
+        self.rivals = rivals;
         self.test_map = None;
         if let Some(i) = self.maps.iter().position(|m| m.name == game.map.name) {
             self.map = i;
@@ -447,6 +466,7 @@ fn main() {
         daily: None,
         editor: None,
         test_map: None,
+        rivals: Vec::new(),
         saved: None,
         resume_prompt: false,
         quit: false,
@@ -480,9 +500,10 @@ fn main() {
     // Debug: FACET3D_PLAY=difficulty skips the title; FACET3D_WAVE=n fast-forwards there with the bot.
     if let Some(d) = std::env::var("FACET3D_PLAY").ok().and_then(|v| v.parse().ok()) {
         let length = std::env::var("FACET3D_LEN").ok().and_then(|v| v.parse().ok()).unwrap_or(sim.bal.wave_count());
-        sim.start(map, d, length, Vec::new());
+        let field = std::env::var("FACET3D_RACE").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|k| Field::ALL.get(k).copied()).unwrap_or(Field::Off);
+        sim.start(map, d, length, Vec::new(), field);
         if let Some(n) = std::env::var("FACET3D_WAVE").ok().and_then(|v| v.parse::<u32>().ok()) {
-            let g = &mut sim.game;
+            let Sim { game: g, rivals, .. } = &mut sim;
             let mut into = 0;
             while !matches!(g.phase, Phase::GameOver | Phase::Victory) && !(g.wave + 1 >= n && g.phase == Phase::Wave && into > 300) {
                 if g.wave + 1 >= n && g.phase == Phase::Wave {
@@ -493,9 +514,14 @@ fn main() {
                 }
                 if !bot::act(g) {
                     g.step();
+                    for r in rivals.iter_mut() {
+                        r.tick(g.wave, g.phase == Phase::Wave, false, false);
+                        r.game_now();
+                    }
                 }
                 g.events.clear();
             }
+            let g = &mut sim.game;
             // FACET3D_PLACE=n: the bot also places n of this round's gems (5 = choosing).
             if let Some(n) = std::env::var("FACET3D_PLACE").ok().and_then(|v| v.parse::<usize>().ok()) {
                 for _ in 0..n {
@@ -555,6 +581,7 @@ fn main() {
                 _ => None,
             };
             st.new_run = std::env::var("FACET3D_PAGE").as_deref() == Ok("newrun");
+            st.peek = std::env::var("FACET3D_PEEK").ok().and_then(|v| v.parse().ok());
             if std::env::var("FACET3D_TOP").is_ok() {
                 st.cam_request = Some(true);
             }
@@ -674,6 +701,9 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     }
     if input.just_pressed(KeyCode::KeyB) {
         st.book = !st.book;
+    }
+    if input.just_pressed(KeyCode::KeyO) && !sim.rivals.is_empty() {
+        st.cycle_peek(sim.rivals.len());
     }
     let g = &mut sim.game;
     if input.just_pressed(KeyCode::KeyU) {
@@ -819,6 +849,17 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
     st.tick(real);
     match sim.screen {
         Screen::Playing => {
+            // The player's run is over: play the rest of the race out at full speed (a few
+            // milliseconds a frame) so the standings fill in.
+            let g = &sim.game;
+            if !sim.rivals.is_empty() && (g.phase == Phase::GameOver || (g.phase == Phase::Victory && !g.endless)) {
+                let t0 = std::time::Instant::now();
+                while t0.elapsed().as_secs_f32() < 0.006 && sim.rivals.iter().any(|r| !r.finished()) {
+                    for r in &mut sim.rivals {
+                        r.tick(0, false, true, false);
+                    }
+                }
+            }
             if st.blocking() {
                 return;
             }
@@ -828,6 +869,12 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
                 sim.game.step();
                 sim.acc -= STEP;
                 steps += 1;
+                let g = &sim.game;
+                let (wave, fighting, endless) = (g.wave, g.phase == Phase::Wave, g.endless);
+                let free = matches!(g.phase, Phase::GameOver) || (g.phase == Phase::Victory && !endless);
+                for r in &mut sim.rivals {
+                    r.tick(wave, fighting, free, endless);
+                }
             }
         }
         Screen::Editor => {}

@@ -6,5 +6,6 @@ pub mod color;
 pub mod data;
 pub mod game;
 pub mod path;
+pub mod race;
 pub mod rng;
 pub mod save;

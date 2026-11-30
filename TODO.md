@@ -95,7 +95,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] Tab / Shift+Tab cycle towers (new gems while choosing), shared with LB/RB
 - [x] Playtest
 
-## 14. Longer runs + New Run page (2026-11-29)
+## 14. Longer runs + New Run page (2026-11-29, released v0.1.6)
 - [x] Run length: 20 (classic) / 30 / 40 waves; waves 21–40 from `long_sequence` (bosses at
       25 Juggernaut, 30 Hydra, 35 Wraith, 40 Leviathan); records kept per length (20 = old keys)
 - [x] HP curve eases after wave 20 (`hp_growth_late`, `ease_from`, `ease_waves`): the first
@@ -105,14 +105,22 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [ ] Playtest a 40-wave run (balance tuned with the bot only)
 - [ ] Later: late-game depth (6th quality / special tier, in-place upgrades, new bosses, mixed waves)
 
-## 15. Bot skill levels + bench (2026-11-29)
+## 15. Bot skill levels, bench, race mode (2026-11-29, released v0.1.6)
 - [x] Bots: Amateur / Proficient (the old bot) / Expert (`core/src/bot.rs`, `bot::act_as`)
 - [x] Each game has its own combat random stream: a seeded run with the same moves replays
       exactly (also needed for leaderboards)
 - [x] Bench: `cargo run --release --bin bench -- --skill all --len 40 --diff 0 --seeds 6`
       (all maps, parallel; table of wins / median wave / lives per skill)
-- [ ] Race against bots (proposal: same map + same gem seed, waves in lockstep, scoreboard,
-      peek at a bot's board)
+- [x] Race against bots (`core/src/race.rs`): New Run → Race (vs Amateur / Proficient / Expert /
+      all three). Same map, rules and gem seed; rivals build on a background thread and start
+      each wave only once the player has; scoreboard in the HUD; peek at a rival's board
+      (click, O, or L3); the field plays out at full speed after the player's run ends;
+      standings on the summary; races save and resume
+- [x] Controller: Y forges first (on a pink-ringed gem; elsewhere it jumps to one, like F), so a
+      gem that could both combine and forge no longer combines by accident; while choosing, the
+      cursor selects the new gem it's on so the prompts match
+- [ ] Playtest a race (does the Expert feel like a fair rival? is the scoreboard readable on the Deck?)
+- [ ] Later: race records (wins vs each skill), full 3D spectate of a rival's board
 
 ## 10. Online leaderboards (planned, not started)
 - [ ] Deterministic runs: all randomness (crits etc.) from the run's own seeded stream, plus a

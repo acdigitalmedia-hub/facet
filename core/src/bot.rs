@@ -16,6 +16,8 @@
 //! Every decision is a pure function of the game state (plus a seed for the amateur's
 //! mistakes), so a bot can be stepped from anywhere and replays the same way.
 
+use std::borrow::Cow;
+
 use crate::data::Ing;
 use crate::game::{Game, Kind, Occ, Phase, Stats, Target, Tower};
 use crate::path::Cell;
@@ -98,16 +100,33 @@ fn noise(g: &Game, seed: u64, salt: u64) -> f32 {
     (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// Empty cells where a gem may go, with the route that would result.
-fn candidates(g: &Game) -> Vec<(Cell, Vec<Cell>)> {
+/// Empty cells near the path where a gem may go, with the route that would result. Cells
+/// the route doesn't pass through leave it unchanged (borrowed), so only cells on the route
+/// need a new path search.
+fn candidates(g: &Game) -> Vec<(Cell, Cow<'_, [Cell]>)> {
+    let mut on_route = vec![false; g.grid.len()];
+    let mut near = vec![false; g.grid.len()];
+    for &p in &g.route {
+        on_route[g.idx(p)] = true;
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let q = (p.0 + dx, p.1 + dy);
+                if g.in_bounds(q) {
+                    near[g.idx(q)] = true;
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
     for i in 0..g.grid.len() {
         let c = g.cell_of(i);
-        if g.can_place(c).is_err() {
+        if !near[i] || !matches!(g.grid[i], Occ::Empty) || g.is_waypoint(c) || g.phase != Phase::Build {
             continue;
         }
-        if let Some(r) = g.route_with(Some(i)) {
-            out.push((c, r));
+        if !on_route[i] {
+            out.push((c, Cow::Borrowed(g.route.as_slice())));
+        } else if let Some(r) = g.route_with(Some(i)) {
+            out.push((c, Cow::Owned(r)));
         }
     }
     out
@@ -277,12 +296,12 @@ fn expert_spot(g: &Game) -> Option<Cell> {
         g.tower(i).is_some_and(|t| t.rank > typical_tier(g) || g.combine_steps(i) > 0 || (ctx.need_detect && g.stats(t).detect))
     });
     let tower_w = if have_keeper { 0.15 } else { 0.6 };
-    let mut scored: Vec<(f32, Cell, &Vec<Cell>)> = cands
+    let mut scored: Vec<(f32, Cell, &[Cell])> = cands
         .iter()
         .filter(|(c, r)| near_path(r, *c, 2))
         .map(|(c, r)| {
             let gain = r.len() as f32 - base;
-            (gain + tower_w * coverage(r, *c, 4.0), *c, r)
+            (gain + tower_w * coverage(r, *c, 4.0), *c, &**r)
         })
         .collect();
     if scored.is_empty() {
@@ -292,7 +311,7 @@ fn expert_spot(g: &Game) -> Option<Cell> {
     // Look one gem ahead for the best few.
     let mut best = (f32::MIN, scored[0].1);
     for &(s, c, r) in scored.iter().take(8) {
-        let follow = follow_up(g, c, r.len());
+        let follow = follow_up(g, c, r);
         let total = s + 0.5 * follow;
         if total > best.0 {
             best = (total, c);
@@ -302,7 +321,8 @@ fn expert_spot(g: &Game) -> Option<Cell> {
 }
 
 /// The best extra path length one more gem could add after placing at `c`.
-fn follow_up(g: &Game, c: Cell, len: usize) -> f32 {
+fn follow_up(g: &Game, c: Cell, route: &[Cell]) -> f32 {
+    let len = route.len();
     let ci = g.idx(c);
     let mut best = 0.0f32;
     let w = g.w();
@@ -312,7 +332,7 @@ fn follow_up(g: &Game, c: Cell, len: usize) -> f32 {
             continue;
         }
         let cell = g.cell_of(i);
-        if (cell.0 - c.0).abs() > 4 || (cell.1 - c.1).abs() > 4 {
+        if (cell.0 - c.0).abs() > 4 || (cell.1 - c.1).abs() > 4 || !route.contains(&cell) {
             continue;
         }
         let blocked = |x: i32, y: i32| {

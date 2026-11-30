@@ -707,7 +707,8 @@ impl Game {
         if !matches!(self.grid[i], Occ::Empty) {
             return Err("Cell is occupied");
         }
-        if self.route_with(Some(i)).is_none() {
+        // Blocking a cell the route doesn't use can't cut it off.
+        if self.route.contains(&c) && self.route_with(Some(i)).is_none() {
             return Err("That would block the path");
         }
         Ok(())
@@ -1585,6 +1586,7 @@ mod tests {
         for i in 0..g.grid.len() {
             if g.can_place(g.cell_of(i)).is_ok() {
                 g.grid[i] = Occ::Rock;
+                g.route = g.route_with(None).unwrap();
             }
         }
         g.board_changed();
@@ -1600,6 +1602,7 @@ mod tests {
             if g.can_place(g.cell_of(i)).is_ok() {
                 if let Some(j) = last {
                     g.grid[j] = Occ::Rock;
+                    g.route = g.route_with(None).unwrap();
                 }
                 last = Some(i);
             }
