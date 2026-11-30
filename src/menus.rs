@@ -84,7 +84,7 @@ pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, saves: bo
                 }
                 ui.add_space(6.0);
                 let (r, _) = ui.allocate_exact_size(V2::new(260.0, 20.0), Sense::hover());
-                glyph::line(ui.painter(), r.center(), Align2::CENTER_CENTER, "{Esc|B} to resume", FontId::proportional(13.5), DIM);
+                glyph::line(ui.painter(), r.center(), Align2::CENTER_CENTER, "Press {Esc|B} to resume", FontId::proportional(13.5), DIM);
             });
         });
     });
@@ -275,35 +275,35 @@ const HELP: &[(&str, &str)] = &[
 
 /// Keyboard and mouse controls: (keys, what they do).
 const KEYS: &[(&str, &str)] = &[
-    ("Click", "place a gem, or select a tower or rock"),
-    ("{k:Tab}  {k:Shift}+{k:Tab}", "next / previous tower (the new gems while choosing)"),
-    ("{k:K}  {k:C}", "keep / combine the selected new gem"),
-    ("{k:F}", "forge a ready recipe (selects its gem first)"),
-    ("{k:T}", "change the selected tower's targeting"),
-    ("{k:U}", "upgrade gem quality"),
-    ("{k:X}  {k:L}", "remove the selected rock / upgrade the selected special"),
-    ("{k:B}", "recipe book"),
-    ("{k:1}{k:2}{k:3}  {k:Space}", "game speed / pause"),
-    ("{k:Esc}", "deselect, back, menu"),
-    ("{k:WASD}  {k:Q}{k:E}", "pan / rotate the camera (or middle- / right-drag)"),
-    ("Scroll", "zoom"),
-    ("{k:Home}  {k:V}", "reset view / top-down"),
-    ("{k:O}", "racing: watch the rivals' boards in turn"),
-    ("{k:M}  {k:N}  {k:F11}", "music / sound / fullscreen"),
+    ("Click", "Place a gem, or select a tower or rock"),
+    ("{k:Tab}  {k:Shift}+{k:Tab}", "Next / previous tower (the new gems while choosing)"),
+    ("{k:K}  {k:C}", "Keep / combine the selected new gem"),
+    ("{k:F}", "Forge a ready recipe (selects its gem first)"),
+    ("{k:T}", "Change the selected tower's targeting"),
+    ("{k:U}", "Upgrade gem quality"),
+    ("{k:X}  {k:L}", "Remove the selected rock / upgrade the selected special"),
+    ("{k:B}", "Recipe book"),
+    ("{k:1}{k:2}{k:3}  {k:Space}", "Game speed / pause"),
+    ("{k:Esc}", "Deselect, back, menu"),
+    ("{k:WASD}  {k:Q}{k:E}", "Pan / rotate the camera (or middle- / right-drag)"),
+    ("Scroll", "Zoom"),
+    ("{k:Home}  {k:V}", "Reset view / top-down"),
+    ("{k:O}", "Racing: watch the rivals' boards in turn"),
+    ("{k:M}  {k:N}  {k:F11}", "Music / sound / fullscreen"),
 ];
 
 /// Controller controls.
 const PAD: &[(&str, &str)] = &[
-    ("{p:LS}", "move the cursor"),
-    ("{p:A}  {p:B}", "place or select / deselect, dismiss a tip"),
-    ("{p:X}", "keep a new gem, remove a selected rock, upgrade a selected special"),
-    ("{p:Y}", "forge a ready recipe, otherwise combine (or change targeting)"),
-    ("{p:LB}  {p:RB}", "previous / next tower (the new gems while choosing)"),
-    ("{p:Up}  {p:Down}", "gem quality / top-down view"),
-    ("{p:LeftRight}", "game speed"),
-    ("{p:RS}  {p:LT}{p:RT}", "turn / zoom the camera"),
-    ("{p:L3}  {p:R3}", "reset view (racing: watch the rivals' boards) / pause"),
-    ("{p:Start}  {p:Select}", "menu / recipe book"),
+    ("{p:LS}", "Move the cursor"),
+    ("{p:A}  {p:B}", "Place or select / deselect, dismiss a tip"),
+    ("{p:X}", "Keep a new gem, remove a selected rock, upgrade a selected special"),
+    ("{p:Y}", "Forge a ready recipe, otherwise combine (or change targeting)"),
+    ("{p:LB}  {p:RB}", "Previous / next tower (the new gems while choosing)"),
+    ("{p:Up}  {p:Down}", "Gem quality / top-down view"),
+    ("{p:LeftRight}", "Game speed"),
+    ("{p:RS}  {p:LT}{p:RT}", "Turn / zoom the camera"),
+    ("{p:L3}  {p:R3}", "Reset view (racing: watch the rivals' boards) / pause"),
+    ("{p:Start}  {p:Select}", "Menu / recipe book"),
 ];
 
 /// The how-to-play page. Returns true when closed.
@@ -505,7 +505,7 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2)
                 lines.push((format!("{} kills", t.kills), DIM, false));
             }
             if let Kind::Special(_) = t.kind {
-                lines.push((format!("Special · level {}", t.rank + 1), RECIPE, false));
+                lines.push((format!("Special · Level {}", t.rank + 1), RECIPE, false));
             }
         }
         _ => return,
@@ -599,13 +599,13 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     ui.label(RichText::new(head).family(heading()).size(18.0).color(if settled && me == 0 { GOLD } else { INFO }));
                     for (rank, s) in standings.iter().enumerate() {
                         let how = if s.status.out {
-                            format!("out on wave {}", s.status.wave)
+                            format!("Out on wave {}", s.status.wave)
                         } else if s.status.won && s.playing {
-                            format!("endless, wave {}", s.status.wave)
+                            format!("Endless, wave {}", s.status.wave)
                         } else if s.status.won {
-                            format!("cleared all {} waves", s.status.cleared.min(g.wave_count()))
+                            format!("Cleared all {} waves", s.status.cleared.min(g.wave_count()))
                         } else {
-                            format!("playing wave {}…", s.status.wave)
+                            format!("Playing wave {}…", s.status.wave)
                         };
                         let col = if s.player { GOLD } else { TEXT };
                         ui.horizontal(|ui| {

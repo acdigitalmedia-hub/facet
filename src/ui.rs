@@ -382,7 +382,7 @@ pub(crate) fn effects_text(s: &Stats) -> String {
     if s.detect {
         v.push("Reveals invisible".into());
     }
-    v.join(", ")
+    v.join("  ·  ")
 }
 
 fn wave_label(g: &Game) -> String {
@@ -734,12 +734,12 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
         let onoff = |b: bool| if b { "on" } else { "off" };
         let hint = if pad::active() {
             if st.new_run {
-                "{p:LS} up/down: pick a row, left/right: change     {p:A} toggle     {p:Start} start     {p:B} back".to_string()
+                "{p:LS} Up/down: pick a row, left/right: change     {p:A} Toggle     {p:Start} Start     {p:B} Back".to_string()
             } else {
-                "{p:LS} move     {p:A} choose".to_string()
+                "{p:LS} Move     {p:A} Choose".to_string()
             }
         } else if st.new_run {
-            "{k:←} {k:→} map     {k:Enter} start     {k:Esc} back".to_string()
+            "{k:←} {k:→} Map     {k:Enter} Start     {k:Esc} Back".to_string()
         } else {
             format!("{{k:M}} Music: {}        {{k:N}} Sound: {}", onoff(audio.music_on), onoff(audio.sfx_on))
         };
@@ -973,7 +973,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     s.run_diff = s.run_diff.min(nd - 1);
     let di = s.run_diff;
     let d = &sim.bal.difficulties[di];
-    let boss = if d.boss_lives >= d.lives { "an escaped boss ends the run".to_string() } else { format!("escaped boss: −{} lives", d.boss_lives) };
+    let boss = if d.boss_lives >= d.lives { "An escaped boss ends the run".to_string() } else { format!("Escaped boss: −{} lives", d.boss_lives) };
     let desc = format!("{}\n{} lives · {boss}", d.desc, d.lives);
     let step = stepper_row(ui, p, row(y), "Difficulty", &d.name, diff_color(di), &desc, "diff", clicked);
     if step != 0 {
@@ -1089,7 +1089,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             if let Some(r) = watched {
                 // The panel is always about your own run; say so while another board is shown.
                 section(ui, "Your Run");
-                glyph::rich(ui, &format!("You're watching {}'s board. This panel is still yours. {{Esc|B}} returns to your board.", r), 13.5, INFO);
+                glyph::rich(ui, &format!("You're watching {}'s board. This panel is still yours. Press {{Esc|B}} to return to your board.", r), 13.5, INFO);
             }
             match g.selected {
                 Some(sel) => selected(ui, g, sel, &mut st.confirm_rock, clicked),
@@ -1106,8 +1106,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             if !ready.is_empty() || !close.is_empty() {
                 section(ui, "Recipes");
                 for r in &ready {
-                    let how = if pad::active() { "select a pink-ringed gem, then {p:Y}" } else { "press {k:F} or click a pink-ringed gem" };
-                    glyph::rich(ui, &format!("Ready: {} · {how}", g.bal.specials[*r].name), 13.5, RECIPE);
+                    let how = if pad::active() { "Select a pink-ringed gem, then press {p:Y}." } else { "Press {k:F} or click a pink-ringed gem." };
+                    glyph::rich(ui, &format!("Ready: {}. {how}", g.bal.specials[*r].name), 13.5, RECIPE);
                 }
                 for (r, missing) in close {
                     small(ui, format!("Close: {} (need {})", g.bal.specials[r].name, g.ing_name(missing)), alpha(RECIPE, 0.75));
@@ -1253,7 +1253,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                     }
                 }
             });
-            let line = if pad::active() { "{p:RS} camera   {p:LT}{p:RT} zoom   {p:Start} menu" } else { "{k:WASD} pan   {k:Q}{k:E} rotate   {k:Esc} menu" };
+            let line = if pad::active() { "{p:RS} Camera   {p:LT}{p:RT} Zoom   {p:Start} Menu" } else { "{k:WASD} Pan   {k:Q}{k:E} Rotate   {k:Esc} Menu" };
             let (r, _) = ui.allocate_exact_size(V2::new(inner, 20.0), Sense::hover());
             glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, line, FontId::proportional(13.5), DIM);
         });
@@ -1376,13 +1376,13 @@ fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool
         for (rank, s) in rows.iter().enumerate() {
             let k = if s.player { None } else { sim.rivals.iter().position(|r| r.name == s.name) };
             let state = if s.status.out {
-                format!("out, wave {}", s.status.wave)
+                format!("Out, wave {}", s.status.wave)
             } else if s.status.won && !sim.game.endless {
-                "finished".to_string()
+                "Finished".to_string()
             } else if s.status.fighting {
-                format!("wave {}", s.status.wave)
+                format!("Wave {}", s.status.wave)
             } else {
-                format!("ready for {}", s.status.wave)
+                format!("Ready for {}", s.status.wave)
             };
             let col = if s.player { GOLD } else if s.status.out { alpha(DIM, 0.8) } else { TEXT };
             let peeking = k.is_some() && sim.watch == k;
@@ -1443,13 +1443,13 @@ fn watch_frame(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, t: 
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&r.name).family(heading()).size(20.0).color(INFO));
                 let state = if s.out {
-                    format!("out on wave {}", s.wave)
+                    format!("Out on wave {}", s.wave)
                 } else if s.won && !r.game().is_some_and(|g| g.endless) {
-                    "cleared every wave".to_string()
+                    "Cleared every wave".to_string()
                 } else if s.fighting {
-                    format!("fighting wave {}", s.wave)
+                    format!("Fighting wave {}", s.wave)
                 } else {
-                    format!("building for wave {}", s.wave)
+                    format!("Building for wave {}", s.wave)
                 };
                 ui.label(RichText::new(format!("{state}  ·  {} lives  ·  {} kills", s.lives, s.kills)).size(15.0).color(TEXT));
             });
@@ -1645,11 +1645,11 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                         let how = if !pad::active() {
                             "Forge the pink-ringed gems into a special tower."
                         } else if here {
-                            "{p:Y} forges it here."
+                            "Press {p:Y} to forge it here."
                         } else if combines_here {
                             "Move to a pink-ringed gem, then {p:Y} to forge it ({p:Y} here combines)."
                         } else {
-                            "{p:Y} jumps to a pink-ringed gem, {p:Y} again forges it."
+                            "Press {p:Y} to jump to a pink-ringed gem, then {p:Y} again to forge it."
                         };
                         glyph::rich(ui, how, 13.0, TEXT);
                     });
@@ -1660,7 +1660,9 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                         let here = g.selected == Some(at);
                         let label = if here { format!("Forge {}  {{F|}}", g.bal.specials[r].name) } else { "Show me  {F|}".to_string() };
                         let stroke = Stroke::new(1.5, alpha(RECIPE, 0.9));
-                        if glyph::button(ui, &label, 14.5, V2::new(150.0, 30.0), true, Some(stroke), None, None).nav_clicked() {
+                        // Wide enough for the longest special names ("Forge Philosopher's Stone").
+                        let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.5), TEXT).size().x + 48.0;
+                        if glyph::button(ui, &label, 14.5, V2::new(w.max(150.0), 30.0), true, Some(stroke), None, None).nav_clicked() {
                             if here {
                                 g.forge(r, at);
                             } else {
