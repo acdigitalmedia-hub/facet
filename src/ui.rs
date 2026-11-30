@@ -136,6 +136,8 @@ pub struct UiState {
     pub confirm_rock: Option<usize>,
     /// A text field has keyboard focus (so shortcuts are ignored).
     pub typing: bool,
+    /// Upcoming waves played against your board (background thread).
+    pub forecast: crate::forecast::Forecaster,
     fonts_set: bool,
     title_routes: Vec<Vec<Cell>>,
 }
@@ -166,6 +168,7 @@ impl Default for UiState {
             watch_req: None,
             confirm_rock: None,
             typing: false,
+            forecast: Default::default(),
             fonts_set: false,
             title_routes: Vec::new(),
         }
@@ -577,6 +580,7 @@ pub fn interface(
         }
         Screen::Editor => {}
         Screen::Playing => {
+            st.forecast.update(&sim.game);
             let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - PANEL_W, screen.max.y));
             panel(ctx, &mut sim, &mut st, &mut audio, screen, t, &mut clicked);
             hud(ctx, &sim, &mut st, view, &mut clicked);
@@ -1163,6 +1167,22 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                 if !wi.desc.is_empty() {
                     small(ui, &wi.desc, if wi.boss { BAD } else { INFO });
                 }
+                if g.phase != Phase::Wave
+                    && let Some((f, fresh)) = st.forecast.get(g.wave)
+                {
+                    ui.add_space(3.0);
+                    let (head, col) = forecast_head(g, f);
+                    let when = if g.phase == Phase::Choose && g.selected.is_some_and(|i| g.placed.contains(&i)) {
+                        "Forecast with the selected gem kept: the wave played against your board as it is now."
+                    } else {
+                        "Forecast: the wave played against your board as it is now (the gem you keep this round isn't counted yet)."
+                    };
+                    let resp = ui.label(RichText::new(head).family(bold()).size(14.0).color(if fresh { col } else { alpha(col, 0.5) })).on_hover_text(when);
+                    let _ = resp;
+                    if let Some(advice) = forecast_advice(g, f) {
+                        small(ui, advice, if fresh { TEXT } else { DIM });
+                    }
+                }
 
                 // The few waves after that, one line each (details on hover).
                 let last = if g.endless { u32::MAX } else { g.wave_count() };
@@ -1183,11 +1203,24 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                             } else if wi.elite {
                                 ui.label(RichText::new("ELITE").size(12.0).color(GOLD));
                             }
+                            if let Some((f, fresh)) = st.forecast.get(w) {
+                                let (txt, col) = if f.safe() { ("holds".to_string(), GOOD) } else { (format!("−{} {}", f.lives, if f.lives == 1 { "life" } else { "lives" }), if f.lives >= g.lives { BAD } else { GOLD }) };
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(txt).size(12.5).color(if fresh { col } else { alpha(col, 0.5) }));
+                                });
+                            }
                         })
                         .response;
                         let mut tip = format!("HP {}  ·  Armor {}  ·  Speed {:.1}", wi.hp, wi.armor, wi.speed);
                         if !wi.desc.is_empty() {
                             tip = format!("{tip}\n{}", wi.desc);
+                        }
+                        if let Some((f, _)) = st.forecast.get(w) {
+                            tip = format!("{tip}\n\n{}", forecast_head(g, f).0);
+                            if let Some(a) = forecast_advice(g, f) {
+                                tip = format!("{tip}\n{a}");
+                            }
+                            tip.push_str("\n(Played against your board as it is now; more towers by then will help.)");
                         }
                         resp.on_hover_text(tip);
                     }
@@ -1224,6 +1257,42 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             let (r, _) = ui.allocate_exact_size(V2::new(inner, 20.0), Sense::hover());
             glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, line, FontId::proportional(13.5), DIM);
         });
+}
+
+/// The forecast's verdict in a few words, and its colour.
+fn forecast_head(g: &Game, f: &facet_core::game::Forecast) -> (String, Color32) {
+    if f.safe() {
+        ("Forecast: your defense holds".into(), GOOD)
+    } else if f.lives >= g.lives {
+        ("Forecast: this wave would end your run".into(), BAD)
+    } else {
+        (format!("Forecast: about {} {} lost", f.lives, if f.lives == 1 { "life" } else { "lives" }), if f.lives >= 3 { BAD } else { GOLD })
+    }
+}
+
+/// What to do about a forecast leak, in a sentence.
+fn forecast_advice(g: &Game, f: &facet_core::game::Forecast) -> Option<String> {
+    use facet_core::game::Gap;
+    let wi = g.wave_info(f.wave);
+    let pct = |x: f32| (x * 100.0).round() as i32;
+    Some(match f.gap? {
+        Gap::Detection { seen } if wi.air => format!(
+            "They slip by unseen: detectors watch only {}% of their flight line (dashed). Put an Amethyst or Obsidian Eye near it.",
+            pct(seen)
+        ),
+        Gap::Detection { seen } => format!(
+            "They slip by unseen: detectors watch only {}% of their route. Put an Amethyst or Obsidian Eye beside the path.",
+            pct(seen)
+        ),
+        Gap::AirReach { reach } => format!(
+            "Flyers skip your maze: only {}% of their flight line (dashed) is in range of a tower that hits flyers. Ruby and Ember Crown can't.",
+            pct(reach)
+        ),
+        Gap::AirDamage => "Too little damage along the flight line: upgrade or add towers there. Amethyst and Sky Lance hit flyers hardest.".into(),
+        Gap::Damage if wi.armor >= 6.0 => "Heavy armor blunts small hits: Amethyst, Obsidian Eye and poison ignore it.".into(),
+        Gap::Damage if wi.boss => "Not enough damage yet. Set your best towers to Strongest so they all focus the boss.".into(),
+        Gap::Damage => "Not enough damage yet: stronger gems, quality upgrades or a special will help.".into(),
+    })
 }
 
 /// Top of the board view: wave, lives and gold on the left; game speed on the right.
@@ -1524,19 +1593,26 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
             });
         });
     });
-    let top = callouts(ctx, g, view, tray.response.rect.min.y - 8.0, t, clicked);
+    let top = callouts(ctx, g, &st.forecast, view, tray.response.rect.min.y - 8.0, t, clicked);
     st.tray_top = Some(top);
 }
 
 /// Reminders above the tray for things that are easy to miss: a gem quality upgrade you can
 /// afford before placing this round's gems, and recipes ready to forge. Returns their top.
-fn callouts(ctx: &egui::Context, g: &mut Game, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
+fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
     let upgrade = match g.luck_cost() {
         Some(c) if g.phase == Phase::Build && g.placed.is_empty() && g.gold >= c && !g.no_room => Some(c),
         _ => None,
     };
     let ready = g.available_recipes();
-    if upgrade.is_none() && ready.is_empty() {
+    // A coming wave the board can't handle for a reason you can prepare for (detection,
+    // anti-air), or one that would end the run: the nearest such wave.
+    let threat = (g.wave..g.wave + crate::forecast::AHEAD).find_map(|w| {
+        let (f, fresh) = fc.get(w)?;
+        let prep = !matches!(f.gap, Some(facet_core::game::Gap::Damage) | None);
+        (fresh && !f.safe() && (prep || f.lives >= g.lives)).then(|| f.clone())
+    });
+    if upgrade.is_none() && ready.is_empty() && threat.is_none() {
         return bottom + 8.0;
     }
     let pulse = 0.5 + 0.5 * (t * 4.0).sin();
@@ -1594,6 +1670,23 @@ fn callouts(ctx: &egui::Context, g: &mut Game, view: Rect, bottom: f32, t: f32, 
                         }
                     }
                 });
+            });
+        }
+        if let Some(f) = &threat {
+            let wi = g.wave_info(f.wave);
+            let col = if f.lives >= g.lives || f.lives >= 3 { BAD } else { GOLD };
+            card(col).show(ui, |ui| {
+                ui.set_max_width(520.0);
+                let when = match f.wave - g.wave {
+                    0 => "next".to_string(),
+                    1 => "in 2 waves".to_string(),
+                    k => format!("in {} waves", k + 1),
+                };
+                let head = forecast_head(g, f).0.replacen("Forecast: ", "", 1);
+                ui.label(RichText::new(format!("Wave {} {} ({when}): {head}", f.wave + 1, wi.name)).family(bold()).size(15.5).color(col));
+                if let Some(a) = forecast_advice(g, f) {
+                    ui.label(RichText::new(a).size(13.0).color(TEXT));
+                }
             });
         }
         if let Some(cost) = upgrade {

@@ -1377,8 +1377,10 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
         }
     }
 
-    // Flyers ignore the maze: show their straight route when an air wave is next or active.
-    if g.wave_info(g.wave).air {
+    // Flyers ignore the maze: show their straight route while an air wave is on, and between
+    // waves when one is among the next three (time to build for it).
+    let soon = if g.phase == Phase::Wave { 1 } else { 3 };
+    if (g.wave..g.wave + soon).any(|w| (g.endless || w < g.length) && g.wave_info(w).air) {
         let col = Color::srgba(0.6, 0.9, 1.0, 0.75);
         for pair in g.map.waypoints.windows(2) {
             let (a, b) = (at(pair[0], 1.5), at(pair[1], 1.5));

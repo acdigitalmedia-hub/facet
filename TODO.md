@@ -163,6 +163,25 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] save.json written atomically; balance.json and custom maps validated at load
 - [x] Faster: pooled projectiles/flames only touched on change, Expert spending, recipe lookups
 
+## 19. Long-game diagnosis + wave forecast (2026-11-30)
+- [x] Playtest: 40-wave Normal not beaten yet (Crossroads lost on 38 Phantoms, Serpent Pass on
+      24 Ninjas); race mode works well; Mender/Leviathan changes feel fine
+- [x] `Mazer` bot (bench only, `--skill mazer`): plays like the user (maze first, keep the
+      biggest damage number, always forge, quality and special upgrades ASAP). Normal-40: 31/48
+      (Expert 36, Proficient 8): the strategy is fine
+- [x] Finding: long-game losses are almost all flying waves (they skip the maze). Elder Dragon
+      (30) leaks in 42/43 Mazer runs (~4 lives), Gremlins 23/33 and Phantoms 38 finish runs off
+- [x] Wave forecast (`core/src/game/forecast.rs`, `src/forecast.rs`): the next 5 waves played
+      against your board on a background thread (with the selected gem kept while choosing).
+      Next Wave shows the verdict + what's missing (detection / flight-line reach / anti-air
+      damage / armor / boss focus); Coming up rows show holds or −N lives; a warning above the
+      tray for prep-able gaps or a wave that would end the run. Check vs real outcomes: no
+      missed leaks in 109 waves, 7 false alarms (it doesn't count this round's kept gem)
+- [x] Flight line (dashed) shows between waves whenever a flying wave is within 3 waves
+- [ ] Playtest: does the forecast help you prepare? too pessimistic? too much information?
+- [ ] Next: late-game tools (6th quality, in-place special upgrades), then tune flying waves
+      (Elder Dragon first) with the bench + playtest
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

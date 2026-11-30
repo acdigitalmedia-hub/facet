@@ -10,6 +10,9 @@ use crate::rng as rand;
 use crate::data::{Balance, Ing, MapDef, TowerDef};
 use crate::path::{full_route, Cell};
 
+mod forecast;
+pub use forecast::{Forecast, Gap};
+
 pub const STEP: f32 = 1.0 / 60.0;
 pub const AURA_RANGE: f32 = 3.0;
 const PROJECTILE_SPEED: f32 = 14.0;
@@ -86,7 +89,7 @@ impl Mutator {
 }
 
 /// A patch of burning ground.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Patch {
     pub pos: Vec2,
     pub dps: f32,
@@ -131,14 +134,14 @@ pub enum Event {
     Puff { pos: Vec2, color: Color },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Gem(usize),
     Special(usize),
 }
 
 /// Which enemy in range a tower shoots at.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Target {
     /// Furthest along the path (closest to escaping).
     #[default]
@@ -235,7 +238,7 @@ pub struct Stats {
     pub bounty: f32,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Creep {
     pub id: u64,
     pub kind: usize,
@@ -310,7 +313,7 @@ impl Creep {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Projectile {
     pub pos: Vec2,
     pub vel: Vec2,

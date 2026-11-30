@@ -12,6 +12,7 @@ mod env;
 mod menus;
 mod mesh;
 mod nav;
+mod forecast;
 mod glyph;
 mod pad;
 mod run;

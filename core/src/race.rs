@@ -215,6 +215,7 @@ impl Field {
             Field::One(Skill::Amateur) => "vs Amateur",
             Field::One(Skill::Proficient) => "vs Proficient",
             Field::One(Skill::Expert) => "vs Expert",
+            Field::One(Skill::Mazer) => "vs Mazer",
             Field::All => "vs All Three",
         }
     }

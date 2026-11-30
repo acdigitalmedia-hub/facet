@@ -27,6 +27,11 @@ pub enum Skill {
     Amateur,
     Proficient,
     Expert,
+    /// Plays like a maze-first human: builds the maze like the expert, but keeps whichever new
+    /// gem shows the biggest damage number, forges any recipe the moment it's ready, buys gem
+    /// quality as soon as it can and upgrades the hardest-hitting special. No planning for what
+    /// later waves need. Bench-only (not offered as a race rival): `--skill mazer`.
+    Mazer,
 }
 
 impl Skill {
@@ -37,11 +42,12 @@ impl Skill {
             Skill::Amateur => "Amateur",
             Skill::Proficient => "Proficient",
             Skill::Expert => "Expert",
+            Skill::Mazer => "Mazer",
         }
     }
 
     pub fn parse(s: &str) -> Option<Skill> {
-        Skill::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(s) || k.name()[..1].eq_ignore_ascii_case(s))
+        Skill::ALL.into_iter().chain([Skill::Mazer]).find(|k| k.name().eq_ignore_ascii_case(s) || k.name()[..1].eq_ignore_ascii_case(s))
     }
 }
 
@@ -65,7 +71,7 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
             let spot = match skill {
                 Skill::Amateur => amateur_spot(g, seed),
                 Skill::Proficient => longest_spot(g),
-                Skill::Expert => expert_spot(g),
+                Skill::Expert | Skill::Mazer => expert_spot(g),
             };
             // Every spot near the path may be taken while room is left elsewhere: use that
             // rather than stalling the round.
@@ -82,6 +88,7 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
                 Skill::Amateur => amateur_choose(g, seed),
                 Skill::Proficient => proficient_choose(g),
                 Skill::Expert => expert_choose(g),
+                Skill::Mazer => mazer_choose(g),
             }
             true
         }
@@ -216,6 +223,20 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
             match up {
                 Some(i) if g.luck_cost().is_none() => g.upgrade_special(i),
                 _ => break,
+            }
+        },
+        Skill::Mazer => loop {
+            if g.luck_cost().is_some_and(|c| g.gold >= c) {
+                g.buy_luck();
+                continue;
+            }
+            // The special with the biggest damage number that gold can upgrade now.
+            let up = (0..g.grid.len())
+                .filter(|&i| g.special_upgrade_cost(i).is_some_and(|c| g.gold >= c))
+                .max_by(|&a, &b| g.stats(g.tower(a).unwrap()).damage.total_cmp(&g.stats(g.tower(b).unwrap()).damage));
+            match up {
+                Some(i) => g.upgrade_special(i),
+                None => break,
             }
         },
         Skill::Expert => loop {
@@ -366,6 +387,31 @@ fn proficient_choose(g: &mut Game) {
         let s = |i| {
             let st = g.stats(g.tower(i).unwrap());
             st.damage + 1e6 * g.combine_steps(i) as f32 + if need_detector && st.detect { 1e9 } else { 0.0 }
+        };
+        s(a).total_cmp(&s(b))
+    });
+    g.selected = pick;
+    let combine = pick.is_some_and(|p| g.combine_steps(p) > 0);
+    g.keep(combine);
+}
+
+/// Mazer: any ready recipe, else the new gem with the biggest damage number (combined if it can).
+fn mazer_choose(g: &mut Game) {
+    if let Some((r, ings)) = g.available_recipes().into_iter().next() {
+        let sel = ings.iter().copied().find(|&i| g.tower(i).is_some_and(|t| t.fresh)).unwrap_or(ings[0]);
+        let fresh_used = ings.iter().any(|&i| g.tower(i).is_some_and(|t| t.fresh));
+        g.forge(r, sel);
+        if !fresh_used && g.phase == Phase::Choose {
+            mazer_choose(g);
+        }
+        return;
+    }
+    let pick = g.placed.iter().copied().max_by(|&a, &b| {
+        let s = |i| {
+            let t = g.tower(i).unwrap();
+            let mut k = t.clone();
+            k.rank += g.combine_steps(i);
+            g.stats(&k).damage
         };
         s(a).total_cmp(&s(b))
     });
