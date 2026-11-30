@@ -154,6 +154,15 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       Normal-20 unchanged. Debug: `FACET3D_GALLERY=17` model line-up, `FACET3D_SKILL=expert`
 - [ ] Playtest a 40-wave run: are the new traits readable in the moment (blinks, revives)?
 
+## 18. Bug sweep (2026-11-30)
+- [x] Amateur bot underflow (crashed races in debug, picked path-shortening spots in release)
+- [x] Enemies killed by burn/poison no longer walk on and leak in the same step
+- [x] Bots place anywhere legal when no spot near the path is left (rivals no longer stall)
+- [x] Tower cooldowns carry the overshoot (towers fired 2-5% slower than listed); bench:
+      Normal-20 E 47/48, P 37/48, A 11/48; Normal-40 E 36/48, P 8/48 (within noise)
+- [x] save.json written atomically; balance.json and custom maps validated at load
+- [x] Faster: pooled projectiles/flames only touched on change, Expert spending, recipe lookups
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

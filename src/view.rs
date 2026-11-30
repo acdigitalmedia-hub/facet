@@ -236,11 +236,15 @@ pub struct SceneState {
     towers: HashMap<usize, (u64, Entity, Option<(Entity, f32)>)>,
     creeps: HashMap<u64, Entity>,
     projectiles: Vec<Entity>,
+    /// What each pooled projectile shows: (mesh, material), or None while hidden. Components
+    /// are only re-inserted when this changes (inserting marks them changed for rendering).
+    proj_look: Vec<Option<(AssetId<Mesh>, AssetId<StandardMaterial>)>>,
     path_dots: Vec<Entity>,
     /// Per creature: (model, shimmer, shield bubble) entities and whether it was last shown visible.
     parts: HashMap<u64, CreepParts>,
-    /// Pooled burning-ground discs.
+    /// Pooled burning-ground discs, and whether each is shown.
     flames: Vec<Entity>,
+    flame_shown: Vec<bool>,
     /// Smoothed live path, cached by (board rev, previewed cell).
     path_cache: Option<((u64, Option<(i32, i32)>), Vec<Vec2>)>,
     /// Whose board the pieces belong to (`Sim::watch`): the terrain is shared, since every
@@ -262,6 +266,8 @@ impl SceneState {
         for e in self.projectiles.drain(..).chain(self.flames.drain(..)) {
             commands.entity(e).despawn();
         }
+        self.proj_look.clear();
+        self.flame_shown.clear();
         self.path_cache = None;
     }
 }
@@ -699,8 +705,14 @@ pub fn sync(
         let m = gfx.mat(mats, CColor::new(1.0, 0.45, 0.1, 1.0), 3, 6.0);
         let e = commands.spawn((Mesh3d(gfx.sphere.clone()), MeshMaterial3d(m), Transform::default(), Visibility::Hidden, NotShadowCaster, Board)).id();
         scene.flames.push(e);
+        scene.flame_shown.push(false);
     }
     for (k, &e) in scene.flames.iter().enumerate() {
+        let show = k < g.patches.len();
+        if scene.flame_shown[k] != show {
+            scene.flame_shown[k] = show;
+            commands.entity(e).insert(if show { Visibility::Inherited } else { Visibility::Hidden });
+        }
         match g.patches.get(k) {
             Some(p) => {
                 if let Ok(mut t) = transforms.get_mut(e) {
@@ -709,7 +721,6 @@ pub fn sync(
                     let r = facet_core::game::BURN_RADIUS * (0.5 + 0.5 * fade) * flicker;
                     *t = Transform::from_xyz(p.pos.x, terrain.height(p.pos.x, p.pos.y) + 0.04, p.pos.y).with_scale(Vec3::new(r, 0.03, r));
                 }
-                commands.entity(e).insert(Visibility::Inherited);
                 if rnd(k as i32, (time * 60.0) as i32, 5) < 0.12 {
                     let a = rnd(k as i32, (time * 60.0) as i32, 6) * TAU;
                     let at = Vec3::new(p.pos.x + a.cos() * 0.4, terrain.height(p.pos.x, p.pos.y) + 0.1, p.pos.y + a.sin() * 0.4);
@@ -724,9 +735,7 @@ pub fn sync(
                     ));
                 }
             }
-            None => {
-                commands.entity(e).insert(Visibility::Hidden);
-            }
+            None => {}
         }
     }
 
@@ -736,6 +745,7 @@ pub fn sync(
             .spawn((Mesh3d(gfx.sphere.clone()), MeshMaterial3d(gfx.eye.clone()), Transform::default(), NotShadowCaster, Projectile3d, Board))
             .id();
         scene.projectiles.push(e);
+        scene.proj_look.push(Some((gfx.sphere.id(), gfx.eye.id())));
     }
     let mut trails = 0;
     for (k, &e) in scene.projectiles.iter().enumerate() {
@@ -770,7 +780,11 @@ pub fn sync(
                 *t = tf;
             }
             let m = gfx.mat(mats, p.color, 2, glow);
-            commands.entity(e).insert((Mesh3d(mesh), MeshMaterial3d(m), Visibility::Inherited));
+            let look = Some((mesh.id(), m.id()));
+            if scene.proj_look[k] != look {
+                scene.proj_look[k] = look;
+                commands.entity(e).insert((Mesh3d(mesh), MeshMaterial3d(m), Visibility::Inherited));
+            }
 
             // Trails.
             let seed = (time * 60.0) as i32;
@@ -797,7 +811,7 @@ pub fn sync(
                     ));
                 }
             }
-        } else {
+        } else if scene.proj_look[k].take().is_some() {
             commands.entity(e).insert(Visibility::Hidden);
         }
     }

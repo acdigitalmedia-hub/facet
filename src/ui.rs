@@ -675,9 +675,8 @@ pub fn interface(
     }
     if sim.screen == Screen::Editor {
         let dt = time.delta_secs();
-        let maps = sim.maps.clone();
         if let Some(mut ed) = sim.editor.take() {
-            let (out, new_maps) = crate::editor::show(ctx, &mut ed, &maps, dt, &mut clicked);
+            let (out, new_maps) = crate::editor::show(ctx, &mut ed, &sim.maps, dt, &mut clicked);
             sim.editor = Some(ed);
             if let Some(m) = new_maps {
                 sim.maps = m;

@@ -85,6 +85,9 @@ impl MapDef {
         if self.name.trim().is_empty() {
             return Some("Give the map a name".into());
         }
+        if !(4..=200).contains(&self.w) || !(4..=200).contains(&self.h) {
+            return Some("The map size is out of range".into());
+        }
         if self.waypoints.len() < 2 {
             return Some("Place at least a start and an exit checkpoint".into());
         }
@@ -121,6 +124,11 @@ impl MapDef {
                 Ok(user) => {
                     for mut m in user {
                         m.custom = true;
+                        // A hand-edited map that can't be played would crash when started.
+                        if let Some(p) = m.problem() {
+                            err = Some(format!("Custom map '{}' was skipped: {p}", m.name));
+                            continue;
+                        }
                         if !maps.iter().any(|o| o.name == m.name) {
                             maps.push(m);
                         }
@@ -415,6 +423,15 @@ impl Balance {
             kinds.iter().map(|k| k.split_into.as_deref().map(kind_idx).transpose()).collect::<Result<_, _>>()?;
         let summons: Vec<Option<usize>> =
             kinds.iter().map(|k| k.summon.as_deref().map(kind_idx).transpose()).collect::<Result<_, _>>()?;
+        // Children walk on from their parent's spot in its path (route for ground enemies,
+        // checkpoints for flyers), so they must travel the same way.
+        for (k, child) in kinds.iter().zip(splits.iter().zip(&summons)).flat_map(|(k, (s, m))| [(k, s), (k, m)]) {
+            if let Some(c) = child.map(|c| &kinds[c])
+                && c.air != k.air
+            {
+                return Err(format!("{}: spawns {}, which must fly too, or walk too", k.name, c.name));
+            }
+        }
         for ((k, s), m) in b.waves.kinds.iter_mut().zip(splits).zip(summons) {
             k.split_kind = s;
             k.summon_kind = m;
@@ -424,6 +441,18 @@ impl Balance {
         }
         if b.difficulties.is_empty() || b.wave_kinds.is_empty() || b.endless_kinds.is_empty() {
             return Err("need at least one difficulty, wave and endless wave".into());
+        }
+        if b.tier_names.len() != b.tier_damage_mult.len() || b.tier_names.is_empty() {
+            return Err("tier_names and tier_damage_mult need one entry per tier".into());
+        }
+        if b.special_level_mult.len() != b.special_upgrade_costs.len() + 1 {
+            return Err("special_level_mult needs one more entry than special_upgrade_costs".into());
+        }
+        if b.luck_odds.len() != b.luck_costs.len() + 1 || b.luck_odds.iter().any(|o| o.iter().sum::<u32>() == 0) {
+            return Err("luck_odds needs one non-zero row more than luck_costs".into());
+        }
+        if b.gems.is_empty() || b.gems_per_round == 0 {
+            return Err("need at least one gem and gems_per_round > 0".into());
         }
         let most = (b.wave_kinds.len() + b.long_kinds.len()) as u32;
         if b.waves.lengths.is_empty() {

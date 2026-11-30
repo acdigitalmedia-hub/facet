@@ -869,7 +869,11 @@ impl Game {
         if !self.between_waves() {
             return None;
         }
-        let pool = self.ingredient_pool();
+        self.recipe_ingredients_in(&self.ingredient_pool(), r, sel)
+    }
+
+    /// [`Game::recipe_ingredients`] with the ingredient pool already gathered.
+    fn recipe_ingredients_in(&self, pool: &[(usize, Ing, bool)], r: usize, sel: usize) -> Option<Vec<usize>> {
         let &(_, sel_ing, _) = pool.iter().find(|p| p.0 == sel)?;
         let recipe = &self.bal.recipes[r];
         let slot = recipe.iter().position(|&i| i == sel_ing)?;
@@ -889,9 +893,10 @@ impl Game {
     pub fn recipes_for(&self, sel: usize) -> Vec<(usize, Option<Vec<usize>>)> {
         let Some(t) = self.tower(sel) else { return Vec::new() };
         let ing = self.ing_of(t);
+        let pool = if self.between_waves() { self.ingredient_pool() } else { Vec::new() };
         (0..self.bal.recipes.len())
             .filter(|&r| self.bal.recipes[r].contains(&ing))
-            .map(|r| (r, self.recipe_ingredients(r, sel)))
+            .map(|r| (r, self.recipe_ingredients_in(&pool, r, sel)))
             .collect()
     }
 
@@ -904,7 +909,7 @@ impl Game {
         let mut out = Vec::new();
         for r in 0..self.bal.recipes.len() {
             let first = self.bal.recipes[r][0];
-            if let Some(ings) = pool.iter().filter(|p| p.1 == first).find_map(|p| self.recipe_ingredients(r, p.0)) {
+            if let Some(ings) = pool.iter().filter(|p| p.1 == first).find_map(|p| self.recipe_ingredients_in(&pool, r, p.0)) {
                 out.push((r, ings));
             }
         }
@@ -1302,6 +1307,11 @@ impl Game {
                     c.shred = 0.0;
                 }
             }
+            // Killed by burn or poison this step: it dies below instead of walking on (and
+            // maybe leaking).
+            if c.hp <= 0.0 {
+                continue;
+            }
             // Flyers ignore the maze and go straight between checkpoints.
             let path: &[Cell] = if c.air { &self.map.waypoints } else { &self.route };
             c.age += dt;
@@ -1368,14 +1378,16 @@ impl Game {
             })
             .collect();
         for i in 0..self.grid.len() {
-            let Occ::Tower(t) = &self.grid[i] else { continue };
+            // The cooldown runs down every step and a shot adds a full cooldown to what's left,
+            // so the part of a step it overshot carries over (resetting it would slow every
+            // tower by up to a step per shot). An idle tower banks at most one step.
+            let Occ::Tower(t) = &mut self.grid[i] else { continue };
+            t.cooldown = (t.cooldown - dt).max(-dt);
+            t.flash = (t.flash - dt * 5.0).max(0.0);
             if t.cooldown > 0.0 {
-                if let Occ::Tower(t) = &mut self.grid[i] {
-                    t.cooldown -= dt;
-                    t.flash = (t.flash - dt * 5.0).max(0.0);
-                }
                 continue;
             }
+            let t = self.tower(i).unwrap();
             let tp = self.center(i);
             let s = self.stats(t);
             let mode = t.target;
@@ -1400,7 +1412,7 @@ impl Game {
                     size,
                 });
                 if let Occ::Tower(t) = &mut self.grid[i] {
-                    t.cooldown = s.cooldown;
+                    t.cooldown += s.cooldown;
                     t.flash = 1.0;
                 }
                 self.events.push(Event::Shot);

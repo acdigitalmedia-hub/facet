@@ -125,8 +125,13 @@ impl Save {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
+        // Write a temporary file and rename it over the save, so a crash or power loss
+        // mid-write can't leave a half-written file (which would load as an empty save).
         if let Ok(text) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(p, text);
+            let tmp = p.with_extension("json.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &p);
+            }
         }
     }
 

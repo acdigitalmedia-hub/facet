@@ -67,6 +67,9 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
                 Skill::Proficient => longest_spot(g),
                 Skill::Expert => expert_spot(g),
             };
+            // Every spot near the path may be taken while room is left elsewhere: use that
+            // rather than stalling the round.
+            let spot = spot.or_else(|| (0..g.grid.len()).map(|i| g.cell_of(i)).find(|&c| g.can_place(c).is_ok()));
             match spot {
                 Some(c) => g.place(c),
                 None if g.no_room => g.skip_round(),
@@ -218,10 +221,11 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
         Skill::Expert => loop {
             // Quality first while it's cheap compared to what a special upgrade would add;
             // late on, the best-placed special is worth more than another quality level.
-            let route = g.route.clone();
+            let ctx = Ctx::new(g);
             let best_up = (0..g.grid.len())
-                .filter_map(|i| g.special_upgrade_cost(i).map(|c| (i, c)))
-                .max_by(|a, b| tower_value(g, a.0, &route, &Ctx::new(g)).total_cmp(&tower_value(g, b.0, &route, &Ctx::new(g))));
+                .filter_map(|i| g.special_upgrade_cost(i).map(|c| (i, c, tower_value(g, i, &g.route, &ctx))))
+                .max_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|(i, c, _)| (i, c));
             let luck = g.luck_cost();
             let prefer_up = best_up.is_some_and(|(_, c)| luck.is_none_or(|l| g.wave >= 18 && c <= l * 2));
             if !prefer_up && luck.is_some_and(|c| g.gold >= c) {
@@ -268,7 +272,7 @@ fn amateur_spot(g: &Game, seed: u64) -> Option<Cell> {
         .filter(|(c, r)| near_path(&g.route, *c, 1) || near_path(r, *c, 1))
         .enumerate()
         .map(|(k, (c, r))| {
-            let gain = (r.len() - base) as f32;
+            let gain = r.len() as f32 - base as f32;
             (gain + noise(g, seed, 100 + k as u64) * 12.0, c)
         })
         .collect();
