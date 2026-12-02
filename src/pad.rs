@@ -154,6 +154,7 @@ pub fn board_mode(sim: &Sim, st: &UiState) -> bool {
         && st.page.is_none()
         && !st.book
         && st.confirm_rock.is_none()
+        && st.forge_menu.is_none()
         && (sim.watch.is_some() || !matches!(sim.game.phase, Phase::GameOver | Phase::Victory))
 }
 
@@ -268,11 +269,17 @@ pub fn gamepad(
                 g.selected = Some(ci);
             }
             g.keep(false);
-        } else if let Some(sel) = g.selected {
-            if g.is_rock(sel) {
-                st.confirm_rock = Some(sel);
-            } else {
-                g.upgrade_special(sel);
+        } else {
+            // Like Y: the rock or tower under the cursor, else the selected one (a selection
+            // can be left over from an earlier round, somewhere else on the board).
+            let target = if g.is_rock(ci) || g.tower(ci).is_some() { Some(ci) } else { g.selected };
+            if let Some(sel) = target {
+                g.selected = Some(sel);
+                if g.is_rock(sel) {
+                    st.confirm_rock = Some(sel);
+                } else {
+                    g.upgrade_special(sel);
+                }
             }
         }
     }
@@ -281,14 +288,14 @@ pub fn gamepad(
         // F on the keyboard: forge its ready recipe; otherwise combine it; otherwise, if a
         // recipe is ready somewhere, jump there (a second press forges); otherwise cycle the
         // targeting of the selected tower.
+        // Several things to do with it (two recipes, or a recipe and a combine): ask which.
         let target = if g.tower(ci).is_some() { Some(ci) } else { g.selected };
-        let forge_here = target.and_then(|t| g.recipes_for(t).into_iter().find(|(_, ings)| ings.is_some()).map(|(r, _)| (r, t)));
-        let combine_here = g.phase == Phase::Choose && target.is_some_and(|t| g.tower(t).is_some_and(|tw| tw.fresh) && g.combine_steps(t) > 0);
-        if let Some((r, at)) = forge_here {
-            g.forge(r, at);
-        } else if combine_here {
-            g.selected = target;
-            g.keep(true);
+        let opts = target.map_or(Vec::new(), |t| crate::ui::forge_options(g, t));
+        if let (Some(at), true) = (target, opts.len() > 1) {
+            g.selected = Some(at);
+            st.forge_menu = Some(at);
+        } else if let (Some(at), Some(&o)) = (target, opts.first()) {
+            crate::ui::apply_forge_option(g, at, o);
         } else if let Some((_, at)) = g.ready_forge() {
             g.selected = Some(at);
             cur = (at as i32 % w, at as i32 / w);
@@ -415,6 +422,8 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
             }
         } else if st.confirm_rock.is_some() {
             st.confirm_rock = None;
+        } else if st.forge_menu.is_some() {
+            st.forge_menu = None;
         } else if st.book {
             st.book = false;
         } else if let Some(p) = st.page {

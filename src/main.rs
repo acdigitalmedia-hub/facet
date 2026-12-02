@@ -584,9 +584,14 @@ fn main() {
     // Debug: FACET3D_PLAY=difficulty skips the title; FACET3D_WAVE=n fast-forwards there with the bot.
     if let Some(d) = std::env::var("FACET3D_PLAY").ok().and_then(|v| v.parse().ok()) {
         let length = std::env::var("FACET3D_LEN").ok().and_then(|v| v.parse().ok()).unwrap_or(sim.bal.wave_count());
-        // FACET3D_RACE=expert,mazer races those rivals; FACET3D_LAST=1 makes it Last One Standing.
+        // FACET3D_RACE=expert,mazer races those rivals; FACET3D_MODE=last (Last One Standing)
+        // or race (on the clock), else a Showdown.
         let lineup = std::env::var("FACET3D_RACE").map(|v| race::parse_lineup(&v.split(',').map(String::from).collect::<Vec<_>>())).unwrap_or_default();
-        let contest = if std::env::var_os("FACET3D_LAST").is_some() { Contest::LastStanding } else { Contest::Showdown };
+        let contest = match std::env::var("FACET3D_MODE").as_deref() {
+            Ok("last") => Contest::LastStanding,
+            Ok("race") => Contest::Race,
+            _ => Contest::Showdown,
+        };
         sim.start(map, d, length, Vec::new(), lineup, contest);
         if let Some(n) = std::env::var("FACET3D_WAVE").ok().and_then(|v| v.parse::<u32>().ok()) {
             let Sim { game: g, rivals, .. } = &mut sim;
@@ -758,6 +763,8 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     if esc {
         if st.confirm_rock.is_some() {
             st.confirm_rock = None;
+        } else if st.forge_menu.is_some() {
+            st.forge_menu = None;
         } else if st.page.is_none() && !st.book && sim.watch.is_some() {
             // Watching a rival: back to your own board.
             sim.watch = None;
@@ -770,6 +777,9 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         } else {
             st.page = Some(menus::Page::Pause);
         }
+        return;
+    }
+    if st.forge_menu.is_some() {
         return;
     }
     if let Some(rock) = st.confirm_rock {
@@ -807,11 +817,17 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     }
     // F: forge the selected tower's ready recipe; otherwise select a gem that has one, so a
     // second press forges it there.
+    // With more than one recipe ready for the selected tower, F asks which.
     if input.just_pressed(KeyCode::KeyF)
         && let Some((r, at)) = g.ready_forge()
     {
         if g.selected == Some(at) {
-            g.forge(r, at);
+            let forges = crate::ui::forge_options(g, at).iter().filter(|o| matches!(o, crate::ui::ForgeOpt::Forge(_))).count();
+            if forges > 1 {
+                st.forge_menu = Some(at);
+            } else {
+                g.forge(r, at);
+            }
         } else {
             g.selected = Some(at);
         }
@@ -969,12 +985,17 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
                     }
                 }
             }
+            // A paused Race stops the clock for everyone, so no building while it's stopped.
+            sim.game.hold = sim.game.contest == Contest::Race && !sim.rivals.is_empty() && st.blocking();
             if st.blocking() {
                 return;
             }
             // At 8× a slow frame can owe more steps than one frame should run: drop the excess
             // rather than let it pile up.
-            sim.acc = (sim.acc + real * st.speed as f32).min(STEP * 64.0);
+            // In a Race your building runs at 1x whatever the speed setting: the clock is
+            // shared, and placing gems takes real time, so 8x would burn your time 8x faster.
+            let speed = if race_building(&sim.game, !sim.rivals.is_empty()) { 1 } else { st.speed };
+            sim.acc = (sim.acc + real * speed as f32).min(STEP * 64.0);
             let mut steps = 0;
             while sim.acc >= STEP && steps < 64 {
                 sim.game.step();
@@ -1133,6 +1154,11 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         st.autosaved = Some(wave);
         sim.save_run(st.run_won);
     }
+}
+
+/// A Race in which you're placing gems or choosing (the clock runs at 1x then).
+pub fn race_building(g: &Game, racing: bool) -> bool {
+    racing && g.contest == Contest::Race && matches!(g.phase, Phase::Build | Phase::Choose)
 }
 
 /// "Quit Game": save a run in progress, then exit.

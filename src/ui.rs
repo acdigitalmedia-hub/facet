@@ -121,6 +121,8 @@ pub struct UiState {
     pub watch_req: Option<Option<usize>>,
     /// A rock waiting for removal confirmation.
     pub confirm_rock: Option<usize>,
+    /// The forge menu is open for this tower (two or more things to make of it).
+    pub forge_menu: Option<usize>,
     /// A text field has keyboard focus (so shortcuts are ignored).
     pub typing: bool,
     /// Upcoming waves played against your board (background thread).
@@ -168,6 +170,7 @@ impl Default for UiState {
             start_run: false,
             watch_req: None,
             confirm_rock: None,
+            forge_menu: None,
             typing: false,
             forecast: Default::default(),
             wave_lives: None,
@@ -644,7 +647,7 @@ pub fn interface(
             }
             let ended = matches!(sim.game.phase, Phase::GameOver | Phase::Victory);
             let mut req = None;
-            if st.page.is_none() && st.confirm_rock.is_none() && !st.book {
+            if st.page.is_none() && st.confirm_rock.is_none() && st.forge_menu.is_none() && !st.book {
                 let Sim { game, save, .. } = &mut *sim;
                 if !ended && !watching && menus::tips(ctx, view, game, &mut save.settings, dismiss_tip, &mut clicked) {
                     save.store();
@@ -681,6 +684,18 @@ pub fn interface(
                 }
                 if let Some(w) = st.watch_req.take() {
                     sim.watch = w.filter(|&k| k < sim.rivals.len());
+                }
+            }
+            if let Some(at) = st.forge_menu {
+                let g = &mut sim.game;
+                let opts = forge_options(g, at);
+                if opts.is_empty() {
+                    st.forge_menu = None;
+                } else if let Some(pick) = menus::forge_menu(ctx, view, g, &opts, &mut clicked) {
+                    if let Some(o) = pick {
+                        apply_forge_option(g, at, o);
+                    }
+                    st.forge_menu = None;
                 }
             }
             if let Some(rock) = st.confirm_rock {
@@ -961,6 +976,36 @@ fn length_name(i: usize, n: usize) -> &'static str {
     }
 }
 
+/// Something to make of a tower: forge a recipe, or (a new gem while choosing) combine it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ForgeOpt {
+    Forge(usize),
+    /// Combine, this many qualities up.
+    Combine(usize),
+}
+
+/// What can be made of the tower at `at` right now: every ready recipe, then combining.
+pub(crate) fn forge_options(g: &Game, at: usize) -> Vec<ForgeOpt> {
+    let mut v: Vec<ForgeOpt> = g.recipes_for(at).into_iter().filter(|(_, ings)| ings.is_some()).map(|(r, _)| ForgeOpt::Forge(r)).collect();
+    if g.phase == Phase::Choose && g.tower(at).is_some_and(|t| t.fresh) {
+        let steps = g.combine_steps(at);
+        if steps > 0 {
+            v.push(ForgeOpt::Combine(steps));
+        }
+    }
+    v
+}
+
+pub(crate) fn apply_forge_option(g: &mut Game, at: usize, o: ForgeOpt) {
+    match o {
+        ForgeOpt::Forge(r) => g.forge(r, at),
+        ForgeOpt::Combine(_) => {
+            g.selected = Some(at);
+            g.keep(true);
+        }
+    }
+}
+
 /// A rival skill's colour (names, chips, notices).
 pub(crate) fn skill_color(s: bot::Skill) -> Color32 {
     match s {
@@ -1124,6 +1169,10 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         (true, _) => "Add a rival to race.".to_string(),
         (false, Contest::Showdown) => format!("Everyone plays the same {length} waves, wave for wave. Most lives left at the end wins."),
         (false, Contest::LastStanding) => format!("Play on past wave {length} into endless. The last board standing wins; a tie goes to whoever held that wave longer."),
+        (false, Contest::Race) => format!(
+            "First to clear all {length} waves wins, on one shared clock: building counts, and every life lost adds {}s. Nobody waits for you.",
+            facet_core::game::LIFE_PENALTY
+        ),
     };
     let tint = if lineup.is_empty() { DIM } else { INFO };
     let step = stepper_row(ui, p, row(y), "Mode", contest.name(), tint, &desc, "contest", clicked);
@@ -1736,6 +1785,10 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                     *clicked = true;
                 }
             });
+            if crate::race_building(g, !sim.rivals.is_empty()) {
+                ui.label(RichText::new("Race: building runs at 1×").size(12.5).color(DIM))
+                    .on_hover_text("The race clock is shared, and placing gems takes real time, so while you build it always runs at normal speed. Your speed setting applies to waves.");
+            }
         });
     });
 }
@@ -1750,12 +1803,14 @@ fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool
             let k = if s.player { None } else { sim.rivals.iter().position(|r| r.name == s.name) };
             let state = if s.status.out {
                 format!("Out, wave {}", s.status.wave)
+            } else if let (Contest::Race, Some(time)) = (sim.game.contest, s.status.time) {
+                format!("Done {}", facet_core::game::clock_text(time))
             } else if s.status.won && !sim.game.endless && sim.game.contest != Contest::LastStanding {
                 "Finished".to_string()
             } else if s.status.fighting {
                 format!("Wave {}", s.status.wave)
             } else {
-                format!("Ready for {}", s.status.wave)
+                if sim.game.contest == Contest::Race { format!("Building {}", s.status.wave) } else { format!("Ready for {}", s.status.wave) }
             };
             let key = if s.player { "You" } else { s.name.as_str() };
             // A row flashes red for a moment when that board loses lives.
@@ -1976,13 +2031,13 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
             });
         });
     });
-    let top = callouts(ctx, g, &st.forecast, view, tray.response.rect.min.y - 8.0, t, clicked);
+    let top = callouts(ctx, g, &st.forecast, &mut st.forge_menu, view, tray.response.rect.min.y - 8.0, t, clicked);
     st.tray_top = Some(top);
 }
 
 /// Reminders above the tray for things that are easy to miss: a gem quality upgrade you can
 /// afford before placing this round's gems, and recipes ready to forge. Returns their top.
-fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
+fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, forge_req: &mut Option<usize>, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
     let upgrade = match g.luck_cost() {
         Some(c) if g.phase == Phase::Build && g.placed.is_empty() && g.gold >= c && !g.no_room => Some(c),
         _ => None,
@@ -2025,8 +2080,11 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                         let sel = g.selected.filter(|&i| g.tower(i).is_some());
                         let here = sel.is_some_and(|i| g.recipes_for(i).iter().any(|(_, ings)| ings.is_some()));
                         let combines_here = g.phase == Phase::Choose && sel.is_some_and(|i| g.tower(i).is_some_and(|t| t.fresh) && g.combine_steps(i) > 0);
+                        let choices = sel.map_or(0, |i| forge_options(g, i).len());
                         let how = if !pad::active() {
                             "Forge the pink-ringed gems into a special tower."
+                        } else if here && choices > 1 {
+                            "Press {p:Y} to choose what to make of it."
                         } else if here {
                             "Press {p:Y} to forge it here."
                         } else if combines_here {
@@ -2041,12 +2099,21 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                     {
                         ui.add_space(8.0);
                         let here = g.selected == Some(at);
-                        let label = if here { format!("Forge {}  {{F|}}", g.bal.specials[r].name) } else { "Show me  {F|}".to_string() };
+                        let several = here && forge_options(g, at).iter().filter(|o| matches!(o, ForgeOpt::Forge(_))).count() > 1;
+                        let label = if several {
+                            "Forge…  {F|}".to_string()
+                        } else if here {
+                            format!("Forge {}  {{F|}}", g.bal.specials[r].name)
+                        } else {
+                            "Show me  {F|}".to_string()
+                        };
                         let stroke = Stroke::new(1.5, alpha(RECIPE, 0.9));
                         // Wide enough for the longest special names ("Forge Philosopher's Stone").
                         let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.5), TEXT).size().x + 48.0;
                         if glyph::button(ui, &label, 14.5, V2::new(w.max(150.0), 30.0), true, Some(stroke), None, None).nav_clicked() {
-                            if here {
+                            if several {
+                                *forge_req = Some(at);
+                            } else if here {
                                 g.forge(r, at);
                             } else {
                                 g.selected = Some(at);
@@ -2369,4 +2436,47 @@ fn overlay(
     }
 
     let _ = t;
+}
+
+#[cfg(test)]
+mod forge_tests {
+    use super::*;
+    use facet_core::data::{Balance, Ing, MapDef};
+    use facet_core::game::{Kind, Occ, Tower};
+
+    /// A gem that two ready recipes share offers both (the bug: Y and F took the first), and
+    /// a new pair while choosing offers combining too.
+    #[test]
+    fn every_choice_is_offered() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        // Two recipes made only of gems that share an ingredient.
+        let gems_only = |r: usize| bal.recipes[r].iter().all(|i| matches!(i, Ing::Gem(..)));
+        let (a, b, shared) = (0..bal.recipes.len())
+            .flat_map(|a| (a + 1..bal.recipes.len()).map(move |b| (a, b)))
+            .filter(|&(a, b)| gems_only(a) && gems_only(b))
+            .find_map(|(a, b)| bal.recipes[a].iter().find(|i| bal.recipes[b].contains(i)).map(|&i| (a, b, i)))
+            .expect("two recipes share a gem");
+        let mut g = Game::new(bal.clone(), map, 0);
+        // Put every ingredient of both on free cells (the shared one once).
+        let mut free = (0..g.grid.len()).filter(|&i| matches!(g.grid[i], Occ::Empty)).collect::<Vec<_>>().into_iter();
+        let mut at = None;
+        let mut wanted: Vec<Ing> = bal.recipes[a].clone();
+        for i in &bal.recipes[b] {
+            if *i != shared || !wanted.contains(i) {
+                wanted.push(*i);
+            }
+        }
+        for ing in wanted {
+            let Ing::Gem(gem, rank) = ing else { unreachable!() };
+            let c = free.next().unwrap();
+            g.grid[c] = Occ::Tower(Tower::new(Kind::Gem(gem), rank, false));
+            if ing == shared && at.is_none() {
+                at = Some(c);
+            }
+        }
+        let at = at.unwrap();
+        let opts = forge_options(&g, at);
+        assert!(opts.contains(&ForgeOpt::Forge(a)) && opts.contains(&ForgeOpt::Forge(b)), "{opts:?}");
+    }
 }

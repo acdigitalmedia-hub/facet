@@ -410,6 +410,9 @@ pub struct Game {
     /// How the race is ranked, when racing (rivals get a copy).
     #[serde(default)]
     pub contest: Contest,
+    /// Building is on hold (a paused Race: no planning on a stopped clock).
+    #[serde(skip)]
+    pub hold: bool,
 }
 
 /// What the player did this run, for achievements.
@@ -426,6 +429,30 @@ pub struct RunStats {
     pub wave_time: f32,
     /// Damage dealt by all towers this run (including towers since combined away).
     pub damage: f64,
+    /// Game seconds since the run began (building and waves; not after it's over). Races
+    /// are timed on it.
+    /// (f64: summed 60 times a second for an hour, an f32 would drift by seconds.)
+    pub clock: f64,
+    /// Game seconds spent building and choosing.
+    pub build_time: f64,
+    /// The clock when the run's last wave was cleared.
+    pub finish: Option<f64>,
+}
+
+impl RunStats {
+    /// Race time: the finish plus [`LIFE_PENALTY`] per life lost.
+    pub fn race_time(&self) -> Option<f32> {
+        self.finish.map(|f| f as f32 + self.lives_lost as f32 * LIFE_PENALTY)
+    }
+}
+
+/// Race: seconds added to a finish time for every life lost.
+pub const LIFE_PENALTY: f32 = 5.0;
+
+/// "12:05" (minutes and seconds).
+pub fn clock_text(secs: f32) -> String {
+    let s = secs.max(0.0).round() as u32;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// How a race is ranked (see `race::standings`).
@@ -436,15 +463,19 @@ pub enum Contest {
     Showdown,
     /// Play on into endless until one board is left.
     LastStanding,
+    /// First to clear every wave, on one shared clock (lives lost add time). Nobody waits
+    /// for anybody.
+    Race,
 }
 
 impl Contest {
-    pub const ALL: [Contest; 2] = [Contest::Showdown, Contest::LastStanding];
+    pub const ALL: [Contest; 3] = [Contest::Showdown, Contest::LastStanding, Contest::Race];
 
     pub fn name(self) -> &'static str {
         match self {
             Contest::Showdown => "Showdown",
             Contest::LastStanding => "Last One Standing",
+            Contest::Race => "Race",
         }
     }
 }
@@ -515,6 +546,7 @@ impl Game {
             no_room: false,
             stats: RunStats::default(),
             contest: Contest::default(),
+            hold: false,
             bal,
         };
         g.route = g.route_with(None).expect("waypoints must be connected on an empty map");
@@ -810,6 +842,11 @@ impl Game {
     }
 
     pub fn place(&mut self, c: Cell) {
+        if self.hold {
+            self.flash("Paused: the race clock is stopped");
+            self.events.push(Event::Error);
+            return;
+        }
         if let Err(e) = self.can_place(c) {
             self.flash(e);
             self.events.push(Event::Error);
@@ -862,6 +899,11 @@ impl Game {
     /// Keep the selected fresh gem (optionally upgrading it by combining identical ones).
     /// Every other fresh gem turns to rock and the wave begins.
     pub fn keep(&mut self, combine: bool) {
+        if self.hold {
+            self.flash("Paused: the race clock is stopped");
+            self.events.push(Event::Error);
+            return;
+        }
         let Some(sel) = self.selected else { return };
         if self.phase != Phase::Choose || !self.tower(sel).is_some_and(|t| t.fresh) {
             return;
@@ -1155,6 +1197,19 @@ impl Game {
         }
     }
 
+    /// Runs the run's clock (see [`RunStats::clock`]); `step` does this, and race rivals
+    /// call it while they build without stepping.
+    pub fn tick_clock(&mut self, dt: f32) {
+        match self.phase {
+            Phase::Victory | Phase::GameOver => {}
+            Phase::Build | Phase::Choose => {
+                self.stats.clock += dt as f64;
+                self.stats.build_time += dt as f64;
+            }
+            Phase::Wave => self.stats.clock += dt as f64,
+        }
+    }
+
     fn start_wave(&mut self) {
         self.phase = Phase::Wave;
         self.stats.wave_time = 0.0;
@@ -1246,6 +1301,7 @@ impl Game {
                 self.message = None;
             }
         }
+        self.tick_clock(dt);
         if self.phase != Phase::Wave {
             return;
         }
@@ -1578,6 +1634,7 @@ impl Game {
             self.gold += self.bal.waves.wave_bonus;
             self.wave += 1;
             if self.wave == self.length && !self.endless {
+                self.stats.finish.get_or_insert(self.stats.clock);
                 self.phase = Phase::Victory;
                 self.events.push(Event::Victory);
             } else {

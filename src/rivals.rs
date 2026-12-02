@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use bevy_egui::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Vec2 as V2};
 use facet_core::bot::Skill;
-use facet_core::game::{Contest, Event, Phase};
+use facet_core::game::{Contest, Event, LIFE_PENALTY, Phase, clock_text};
 use facet_core::race::{self, News};
 
 use crate::audio::Audio;
@@ -88,6 +88,7 @@ pub fn update(sim: &mut Sim, race_ui: &mut RaceUi, audio: &mut Audio) {
         }
     }
     let length = g.length;
+    let race = g.contest == Contest::Race;
     for r in &mut sim.rivals {
         let (name, skill) = (r.name.clone(), r.skill);
         let col = skill_color(skill);
@@ -104,7 +105,13 @@ pub fn update(sim: &mut Sim, race_ui: &mut RaceUi, audio: &mut Audio) {
                     race_ui.note(format!("{name} is out on wave {wave}!"), Some(skill), BAD, t);
                     audio.rival_out();
                 }
-                News::Finished => race_ui.note(format!("{name} cleared all {length} waves"), Some(skill), GOOD, t),
+                News::Finished => {
+                    let text = match r.status().time {
+                        Some(time) if race => format!("{name} finished in {}!", clock_text(time)),
+                        _ => format!("{name} cleared all {length} waves"),
+                    };
+                    race_ui.note(text, Some(skill), GOOD, t);
+                }
             }
         }
     }
@@ -150,11 +157,18 @@ pub fn rank_line(ui: &mut egui::Ui, race_ui: &RaceUi, sim: &Sim, t: f32) {
     if flash > 0.0 {
         text.push_str(if race_ui.rank_dir > 0 { "  ▲" } else { "  ▼" });
     }
-    let what = match sim.game.contest {
-        Contest::Showdown => "Showdown",
-        Contest::LastStanding => "Last One Standing",
-    };
+    let what = sim.game.contest.name();
     ui.label(egui::RichText::new(text).family(bold()).size(18.0).color(col)).on_hover_text(format!("Your place in the race ({what})."));
+    if sim.game.contest == Contest::Race {
+        // The race clock: your time so far (or your finish, with the lives penalty).
+        let st = &sim.game.stats;
+        let (shown, tip) = match st.race_time() {
+            Some(t) => (format!("Time {}", clock_text(t)), format!("Your race time: {} plus {}s per life lost.", clock_text(st.finish.map_or(t, |f| f as f32)), LIFE_PENALTY)),
+            None => (format!("Clock {}", clock_text(st.clock as f32)), format!("The race clock. Building counts, and every life lost adds {LIFE_PENALTY}s at the finish.")),
+        };
+        let col = if sim.game.hold { DIM } else { TEXT };
+        ui.label(egui::RichText::new(shown).family(bold()).size(18.0).color(col)).on_hover_text(tip);
+    }
 }
 
 /// Rival notices, top right under the speed buttons.

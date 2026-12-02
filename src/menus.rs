@@ -449,6 +449,55 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
     close
 }
 
+/// What to make of a tower when there's a choice: each ready recipe, or combining. Returns
+/// Some(Some(option)) when one is picked, Some(None) to cancel.
+pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, opts: &[crate::ui::ForgeOpt], clicked: &mut bool) -> Option<Option<crate::ui::ForgeOpt>> {
+    use crate::ui::ForgeOpt;
+    nav::group(ctx, Group::Modal);
+    let mut out = None;
+    egui::Area::new("forge_menu".into())
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_CENTER)
+        .fixed_pos(view.center())
+        .show(ctx, |ui| {
+            frame().show(ui, |ui| {
+                ui.set_width(380.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("What will you make?").family(heading()).size(22.0).color(RECIPE));
+                    small(ui, "This gem can go more than one way.", DIM);
+                });
+                ui.add_space(8.0);
+                for (k, &o) in opts.iter().enumerate() {
+                    let (label, col, desc) = match o {
+                        ForgeOpt::Forge(r) => {
+                            let def = &g.bal.specials[r];
+                            (format!("Forge {}", def.name), c32(g.color(Kind::Special(r))), format!("Damage {:.0} · Range {:.1}", def.damage, def.range))
+                        }
+                        ForgeOpt::Combine(steps) => {
+                            let rank = g.selected.and_then(|i| g.tower(i)).map_or(0, |t| t.rank);
+                            let tier = g.bal.tier_names.get(rank + steps).cloned().unwrap_or_default();
+                            let what = if steps == 2 { "Four of a kind" } else { "Combine" };
+                            (format!("{what} → {tier}"), GOLD, "Keep it as one gem, a quality higher.".to_string())
+                        }
+                    };
+                    let resp = glyph::button(ui, &label, 16.0, V2::new(364.0, 32.0), true, Some(Stroke::new(1.5, alpha(col, 0.8))), None, Some(lerp32(col, Color32::WHITE, 0.25)));
+                    ui.vertical_centered(|ui| small(ui, desc, DIM));
+                    let _ = k;
+                    if resp.nav_clicked() {
+                        out = Some(Some(o));
+                        *clicked = true;
+                    }
+                }
+                ui.add_space(4.0);
+                if glyph::button(ui, "Cancel  {Esc|B}", 15.0, V2::new(364.0, 28.0), true, None, None, None).nav_clicked() {
+                    out = Some(None);
+                    *clicked = true;
+                }
+            });
+        });
+    out
+}
+
 /// The rock-removal confirmation. Returns Some(true) to remove, Some(false) to cancel.
 pub fn confirm_rock(ctx: &egui::Context, view: Rect, cost: u32, can: bool, clicked: &mut bool) -> Option<bool> {
     nav::group(ctx, Group::Modal);
@@ -697,6 +746,16 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     row(ui, "Enemies defeated", g.total_kills.to_string());
                     row(ui, "Total damage", format!("{:.0}", total));
                     row(ui, "Towers standing", towers.len().to_string());
+                    if g.contest == facet_core::game::Contest::Race && !standings.is_empty() {
+                        let st = &g.stats;
+                        let clock = facet_core::game::clock_text;
+                        row(ui, "Time building", clock(st.build_time as f32));
+                        row(ui, "Time in waves", clock((st.clock - st.build_time) as f32));
+                        if let Some(t) = st.race_time() {
+                            let pen = st.lives_lost as f32 * facet_core::game::LIFE_PENALTY;
+                            row(ui, "Race time", if pen > 0.0 { format!("{} (+{pen:.0}s for lives)", clock(t)) } else { clock(t) });
+                        }
+                    }
                 });
                 if !standings.is_empty() {
                     ui.add_space(10.0);
@@ -708,6 +767,8 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         format!("{what}: the others are still playing…")
                     } else if me == 0 && g.contest == facet_core::game::Contest::LastStanding {
                         "Last One Standing: you outlasted them all!".to_string()
+                    } else if me == 0 && g.contest == facet_core::game::Contest::Race {
+                        format!("Race: you won in {}!", g.stats.race_time().map_or("?".into(), facet_core::game::clock_text))
                     } else if me == 0 {
                         format!("{what}: you finished 1st of {}!", standings.len())
                     } else {
@@ -715,7 +776,10 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     };
                     ui.label(RichText::new(head).family(heading()).size(18.0).color(if settled && me == 0 { GOLD } else { INFO }));
                     for (rank, s) in standings.iter().enumerate() {
-                        let how = if s.status.out {
+                        let race_time = if g.contest == facet_core::game::Contest::Race { s.status.time } else { None };
+                        let how = if let Some(time) = race_time {
+                            format!("Finished in {}", facet_core::game::clock_text(time))
+                        } else if s.status.out {
                             // How long the last wave was held: the tiebreak between boards
                             // that fell on the same wave.
                             format!("Out on wave {} (held {:.0}s)", s.status.wave, s.status.survived)

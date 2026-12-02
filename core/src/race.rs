@@ -13,11 +13,16 @@
 //! The field is any lineup of 1–[`MAX_RIVALS`] skills. How it's ranked depends on the
 //! [`Contest`]: a Showdown plays the run's waves, Last One Standing plays on into endless
 //! until one board is left. Rivals report what happens on their boards as [`News`].
+//!
+//! A [`Contest::Race`] has no lockstep: everyone runs on one shared clock (one tick per
+//! player step) and the first to clear every wave wins. Rivals still think in milliseconds,
+//! so they're paced instead: each round they take [`pace`] game seconds to place their gems
+//! and choose, before their wave can start.
 
 use std::thread::JoinHandle;
 
 use crate::bot::{self, Skill};
-use crate::game::{Contest, Game, Kind, Occ, Phase};
+use crate::game::{Contest, Game, Kind, Occ, Phase, STEP};
 
 /// What a rival's board looks like for the scoreboard.
 #[derive(Clone, Copy, Debug, Default)]
@@ -39,6 +44,10 @@ pub struct Status {
     pub damage: f64,
     /// Specials forged this run.
     pub forged: u32,
+    /// Game clock (seconds), and the race time once every wave is cleared (lives lost add
+    /// [`crate::game::LIFE_PENALTY`] each).
+    pub clock: f32,
+    pub time: Option<f32>,
 }
 
 impl Status {
@@ -54,6 +63,8 @@ impl Status {
             survived: g.stats.wave_time,
             damage: g.stats.damage,
             forged: g.stats.forged,
+            clock: g.stats.clock as f32,
+            time: g.stats.race_time(),
         }
     }
 }
@@ -79,6 +90,17 @@ pub const RIVAL_SKILLS: [Skill; 4] = [Skill::Amateur, Skill::Proficient, Skill::
 
 /// Rival names (gems), dealt out per race.
 const NAMES: [&str; 12] = ["Opal", "Garnet", "Jasper", "Onyx", "Beryl", "Quartz", "Agate", "Jade", "Peridot", "Zircon", "Coral", "Iolite"];
+
+/// Race: game seconds a skill takes to place one gem, and to choose its keeper. Rounds vary
+/// by up to a quarter either way.
+pub fn pace(s: Skill) -> (f32, f32) {
+    match s {
+        Skill::Amateur => (6.0, 6.0),
+        Skill::Proficient => (4.5, 4.5),
+        Skill::Expert => (3.5, 4.0),
+        Skill::Mazer => (4.0, 3.5),
+    }
+}
 
 /// What a skill means, in a few words.
 pub fn skill_blurb(s: Skill) -> &'static str {
@@ -113,6 +135,9 @@ pub struct Rival {
     /// Specials on the board when last counted (to name a new forge).
     specials: Vec<String>,
     news: Vec<News>,
+    /// Race: build time when this round began, and clock time owed while thinking.
+    round_from: Option<f64>,
+    owed: f32,
 }
 
 /// Saved form of a rival (for saved runs). Rivals that were thinking are saved as they were
@@ -137,6 +162,8 @@ impl Rival {
             wave_lives: 0,
             specials: Vec::new(),
             news: Vec::new(),
+            round_from: None,
+            owed: 0.0,
         };
         r.refresh();
         r.news.clear();
@@ -225,12 +252,24 @@ impl Rival {
     /// is over). `endless` mirrors the player continuing past the last wave.
     pub fn tick(&mut self, player_wave: u32, player_fighting: bool, free: bool, endless: bool) {
         if let State::Thinking(h) = &self.state {
+            // The clock runs on while it thinks.
+            self.owed += STEP;
             if !h.is_finished() {
                 return;
             }
             self.game_now();
         }
         let State::Ready(g) = &mut self.state else { return };
+        let race = g.contest == Contest::Race;
+        if race {
+            // Building doesn't step the game, so the clock is run here.
+            let dt = std::mem::take(&mut self.owed) + if g.phase == Phase::Wave { 0.0 } else { STEP };
+            g.tick_clock(dt);
+        } else {
+            self.owed = 0.0;
+        }
+        // A race waits for nobody; otherwise rivals keep in step with the player.
+        let go = |g: &Game| race || may_start(g.wave, player_wave, player_fighting, free);
         // Nobody draws an unwatched board, so its events and effects would only pile up. (A
         // watched one's are taken each frame; the cap only matters if frames stop coming.)
         if !self.watched || g.events.len() > 4096 {
@@ -242,9 +281,13 @@ impl Rival {
         match g.phase {
             Phase::Wave => g.step(),
             Phase::Build => {
+                if self.round_from.is_none() {
+                    self.round_from = Some(g.stats.build_time);
+                }
                 if g.no_room && g.placed.is_empty() {
-                    if may_start(g.wave, player_wave, player_fighting, free) {
+                    if go(g) {
                         g.skip_round();
+                        self.round_from = None;
                     }
                 } else {
                     // Build ahead on a background thread; it stops before choosing.
@@ -262,12 +305,15 @@ impl Rival {
                 }
             }
             Phase::Choose => {
-                if may_start(g.wave, player_wave, player_fighting, free) {
+                // In a race, a round takes as long as a player of this skill would need.
+                let waited = g.stats.build_time - self.round_from.unwrap_or(g.stats.build_time);
+                if go(g) && (!race || waited >= round_pace(self.skill, self.seed, g) as f64) {
                     bot::act_as(g, self.skill, self.seed);
+                    self.round_from = None;
                 }
             }
             Phase::Victory => {
-                if endless {
+                if endless && !race {
                     g.continue_endless();
                 }
             }
@@ -290,6 +336,18 @@ impl Rival {
         let skill = Skill::parse(&s.skill).ok_or("unknown rival skill")?;
         Ok(Rival::new(s.name, skill, s.seed, game))
     }
+}
+
+/// Race: how long this round's building takes the rival (its gems placed, then the choice),
+/// varied per round.
+fn round_pace(skill: Skill, seed: u64, g: &Game) -> f32 {
+    let (place, keep) = pace(skill);
+    let mut x = seed ^ (g.wave as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^= x >> 29;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 32;
+    let vary = 0.75 + (x % 1000) as f32 / 1000.0 * 0.5;
+    (g.placed.len() as f32 * place + keep) * vary
 }
 
 /// The names of the specials on a board.
@@ -373,15 +431,22 @@ pub fn standings(player_name: &str, player: &Game, rivals: &[Rival]) -> Vec<Stan
     for r in rivals {
         v.push(Standing { name: r.name.clone(), skill: Some(r.skill), player: false, status: r.status(), playing: !r.finished() });
     }
-    v.sort_by(order);
+    let race = player.contest == Contest::Race;
+    v.sort_by(|a, b| order(a, b, race));
     v
 }
 
-/// Who ranks higher (see [`standings`]).
-fn order(a: &Standing, b: &Standing) -> std::cmp::Ordering {
+/// Who ranks higher (see [`standings`]). In a race, finishers come first, fastest first.
+fn order(a: &Standing, b: &Standing, race: bool) -> std::cmp::Ordering {
     let (x, y) = (&a.status, &b.status);
-    x.out
-        .cmp(&y.out)
+    let done = |s: &Status| race && !s.out && s.time.is_some();
+    done(y)
+        .cmp(&done(x))
+        .then_with(|| match (done(x), x.time, y.time) {
+            (true, Some(p), Some(q)) => p.total_cmp(&q),
+            _ => std::cmp::Ordering::Equal,
+        })
+        .then(x.out.cmp(&y.out))
         .then_with(|| {
             if x.out {
                 y.cleared.cmp(&x.cleared).then(y.survived.total_cmp(&x.survived)).then(y.damage.total_cmp(&x.damage))
@@ -509,11 +574,52 @@ mod tests {
         let mk = |name: &str, status| Standing { name: name.into(), skill: Some(Skill::Expert), player: false, status, playing: false };
         let mut v = vec![mk("a", out(10.0, 900.0)), mk("b", out(25.0, 100.0)), mk("c", out(10.0, 950.0))];
         v.push(mk("d", Status { cleared: 28, wave: 29, lives: 3, ..Default::default() }));
-        v.sort_by(order);
+        v.sort_by(|a, b| order(a, b, false));
         let order: Vec<&str> = v.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(order, ["d", "b", "c", "a"], "still playing first, then by time held, then damage");
         assert_eq!(ordinal(1), "1st");
         assert_eq!(ordinal(12), "12th");
         assert_eq!(ordinal(23), "23rd");
+    }
+
+    /// In a Race nobody waits for the player: a rival builds at its skill's pace on the
+    /// shared clock and finishes on its own, with a race time. A slower skill takes longer
+    /// to build.
+    #[test]
+    fn race_rivals_go_at_their_own_pace() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut player = Game::with_options(bal, map, 0, 20, Vec::new(), Some(11));
+        player.contest = Contest::Race;
+        let mut rivals = field(&player, &[Skill::Expert, Skill::Amateur], 4);
+        // The player never moves (wave 0, building): rivals still race ahead.
+        let mut ticks = 0u64;
+        while rivals.iter().any(|r| !r.finished()) {
+            for r in &mut rivals {
+                r.tick(0, false, false, false);
+                // Think on the spot (in play that takes a frame or two, well inside the pace).
+                r.game_now();
+            }
+            ticks += 1;
+            assert!(ticks < 5_000_000, "race never finished");
+        }
+        for r in &mut rivals {
+            r.game_now();
+        }
+        let (e, a) = (rivals[0].status(), rivals[1].status());
+        let (eg, ag) = (rivals[0].game_now().stats, rivals[1].game_now().stats);
+        assert!(e.time.is_some() && !e.out, "the expert finishes: {e:?}");
+        // Every tick advanced each rival's clock exactly once, until it finished.
+        assert!(eg.clock <= ticks as f64 * STEP as f64 + 0.01, "{} vs {} ticks", eg.clock, ticks);
+        // The expert's rounds: about (5 × 3.5 + 4) s each, give or take a quarter.
+        let per_round = eg.build_time as f32 / 20.0;
+        assert!((16.0..27.0).contains(&per_round), "expert builds {per_round:.1}s a round");
+        if a.time.is_some() || ag.build_time > 0.0 {
+            let rounds = (ag.build_time > 0.0).then(|| ag.build_time as f32 / a.cleared.max(1) as f32).unwrap_or(0.0);
+            assert!(rounds > per_round, "the amateur builds slower ({rounds:.1}s vs {per_round:.1}s)");
+        }
+        let st = standings("You", &player, &rivals);
+        assert!(!st[0].player, "a finisher ranks above a player who never started: {st:?}");
+        assert_eq!(e.time, eg.race_time());
     }
 }

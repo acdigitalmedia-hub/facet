@@ -148,6 +148,7 @@ pub const ALL: &[Achievement] = &[
     m("racer", "Photo Finish", "Finish first in a race against the Expert."),
     h("grand_prix", "Grand Prix", "Finish first in a race against five rivals."),
     m("last_standing", "Last One Standing", "Be the last one standing against three or more rivals."),
+    m("fast_lane", "Fast Lane", "Win a Race against three or more rivals."),
     h("survivor", "Sole Survivor", "Win Last One Standing against five Expert rivals."),
     // Medals
     m("cartographer", "Cartographer", "Win on every built-in map."),
@@ -377,6 +378,9 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
         }
         if r.rivals.len() >= 5 {
             hit.push("grand_prix");
+        }
+        if r.contest == Contest::Race && r.rivals.len() >= 3 {
+            hit.push("fast_lane");
         }
         if r.contest == Contest::LastStanding && r.rivals.len() >= 3 {
             hit.push("last_standing");

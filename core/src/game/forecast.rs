@@ -78,6 +78,7 @@ impl Game {
             no_room: self.no_room,
             stats: self.stats,
             contest: self.contest,
+            hold: false,
         }
     }
 

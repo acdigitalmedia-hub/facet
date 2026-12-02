@@ -218,8 +218,20 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       left wins; same-wave tiebreak by time held (`stats.wave_time`), then damage
       (`stats.damage`). Achievements Last One Standing and Sole Survivor (5 Experts);
       Grand Prix is now "against five rivals"
-- [ ] Next: Race on a shared clock (bots need human-like build pacing; tune from the user's
-      own build times). Later: ghost race vs your best, then Versus (sending enemies)
+- [x] Race (`Contest::Race`): first to clear every wave on one shared clock (`stats.clock`,
+      f64 so it can't drift); +5s per life lost; no lockstep. Rivals paced per round by skill
+      (`race::pace`: place/keep seconds, ±25% per round). Paused race = no building
+      (`Game::hold`). HUD clock, finish notices, results show build vs wave time. Fast Lane
+      achievement. `cargo run --release -p facet-core --example racetime -- 20` times the bots:
+      Normal 20 ≈ Expert 16:08, Mazer 18:08, Proficient 23:37 (7/8), Amateur DNF
+- [x] Fix (playtest): in a Race your building runs at 1× whatever the speed setting (8× had
+      burned the shared clock 8× faster while you placed gems in real time; bots blew past)
+- [x] Fix: controller X acts on the rock/tower under the cursor, like Y (a selection left
+      from an earlier round removed a different rock)
+- [x] Fix: a gem with two ready recipes, or a recipe and a combine, opens a "What will you
+      make?" menu on Y / F (was: always the first recipe; combine unreachable on a controller)
+- [ ] Playtest: is the bots' build pace fair against the user's own building time (shown on
+      the results screen)? Tune `race::pace`. Later: ghost race vs your best, then Versus
 
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
