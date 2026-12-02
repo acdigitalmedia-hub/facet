@@ -55,6 +55,9 @@ struct Nav {
     group: Group,
     items: Vec<Item>,
     focus: Option<Id>,
+    /// Where the focused widget was, so focus can stay nearby if it disappears (a removed
+    /// chip, a button that changed).
+    focus_rect: Option<Rect>,
     /// The focus moved this frame: scroll it into view.
     moved: bool,
     press: bool,
@@ -95,9 +98,12 @@ pub fn begin(ctx: &egui::Context, input: NavInput, on: bool) {
         let cur = match n.focus.and_then(|f| cands.iter().find(|i| i.id == f)) {
             Some(c) => *c,
             None => {
-                n.focus = Some(first.id);
+                // The focused widget is gone: take the one nearest where it was, else the first.
+                let near = n.focus_rect.and_then(|r| cands.iter().min_by(|a, b| a.rect.distance_sq_to_pos(r.center()).total_cmp(&b.rect.distance_sq_to_pos(r.center())))).copied();
+                let c = near.unwrap_or(first);
+                n.focus = Some(c.id);
                 n.moved = true;
-                first
+                c
             }
         };
         if let Some(d) = input.dir {
@@ -111,6 +117,7 @@ pub fn begin(ctx: &egui::Context, input: NavInput, on: bool) {
             }
         }
         n.press = input.press;
+        n.focus_rect = n.focus.and_then(|f| cands.iter().find(|i| i.id == f)).map(|i| i.rect);
     });
 }
 
@@ -141,17 +148,23 @@ fn nearest(from: Rect, d: Dir, cands: &[Item]) -> Option<Id> {
         if along < -2.0 {
             continue;
         }
-        // Must be more in this direction than sideways (measured centre to centre).
+        // Must be more in this direction than sideways (measured centre to centre)...
         let (dc_along, dc_across) = match d {
             Dir::Right => (o.x - c.x, o.y - c.y),
             Dir::Left => (c.x - o.x, o.y - c.y),
             Dir::Down => (o.y - c.y, o.x - c.x),
             Dir::Up => (c.y - o.y, o.x - c.x),
         };
-        if dc_along <= 0.0 || dc_across.abs() > dc_along * 2.5 + 40.0 {
+        // ... unless the two overlap across the move (a row of small chips under a wide row
+        // is right below it, wherever the chips sit).
+        let overlap = match d {
+            Dir::Up | Dir::Down => it.rect.min.x < from.max.x && it.rect.max.x > from.min.x,
+            Dir::Left | Dir::Right => it.rect.min.y < from.max.y && it.rect.max.y > from.min.y,
+        };
+        if dc_along <= 0.0 || (!overlap && dc_across.abs() > dc_along * 2.5 + 40.0) {
             continue;
         }
-        let score = along.max(0.0) + across.abs() * 2.0;
+        let score = along.max(0.0) + across.abs() * if overlap { 0.05 } else { 2.0 };
         if best.is_none_or(|b| score < b.0) {
             best = Some((score, it.id));
         }
@@ -248,5 +261,46 @@ pub fn scroll(ui: &mut egui::Ui) {
     let s = with(ui.ctx(), |n| std::mem::take(&mut n.scroll));
     if s != 0.0 {
         ui.scroll_with_delta(Vec2::new(0.0, s));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_egui::egui::Pos2;
+
+    fn item(n: u64, x0: f32, y0: f32, x1: f32, y1: f32) -> Item {
+        Item { id: Id::new(n), rect: Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), group: Group::Title, kind: Kind::Button }
+    }
+
+    /// The New Run page: a wide row, a row of small chips at its left, another wide row.
+    /// Down from the first row lands on the chips, not past them, and back up again.
+    #[test]
+    fn chips_under_a_wide_row_are_reachable() {
+        let length = item(1, 0.0, 0.0, 860.0, 58.0);
+        let chip = item(2, 150.0, 84.0, 240.0, 110.0);
+        let plus = item(3, 248.0, 84.0, 280.0, 110.0);
+        let mode = item(4, 0.0, 136.0, 860.0, 194.0);
+        let all = [length, chip, plus, mode];
+        // Onto the chip row (whichever chip is nearest the middle).
+        assert!([Some(chip.id), Some(plus.id)].contains(&nearest(length.rect, Dir::Down, &all)));
+        assert_eq!(nearest(chip.rect, Dir::Down, &all), Some(mode.id));
+        assert_eq!(nearest(chip.rect, Dir::Up, &all), Some(length.id));
+        assert_eq!(nearest(chip.rect, Dir::Right, &all), Some(plus.id));
+        assert_eq!(nearest(plus.rect, Dir::Left, &all), Some(chip.id));
+    }
+
+    /// A grid still moves straight down its column.
+    #[test]
+    fn grid_columns() {
+        let a = item(1, 0.0, 0.0, 100.0, 30.0);
+        let b = item(2, 120.0, 0.0, 220.0, 30.0);
+        let c = item(3, 0.0, 40.0, 100.0, 70.0);
+        let d = item(4, 120.0, 40.0, 220.0, 70.0);
+        let all = [a, b, c, d];
+        assert_eq!(nearest(a.rect, Dir::Down, &all), Some(c.id));
+        assert_eq!(nearest(b.rect, Dir::Down, &all), Some(d.id));
+        assert_eq!(nearest(d.rect, Dir::Left, &all), Some(c.id));
+        assert_eq!(nearest(a.rect, Dir::Up, &all), None);
     }
 }
