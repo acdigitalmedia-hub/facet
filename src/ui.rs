@@ -129,6 +129,8 @@ pub struct UiState {
     pub toasts: Vec<(&'static facet_core::trophy::Achievement, Option<f32>)>,
     /// The race result has been checked for achievements.
     pub race_checked: bool,
+    /// Debug: FACET3D_TOAST has been read.
+    pub toast_env_read: bool,
     /// Damage dealt by each tower cell when the current (or last) wave started.
     pub wave_dmg: Vec<(usize, f32)>,
     /// The bare map's route length, by map name (see `Game::bare_route_len`).
@@ -167,6 +169,7 @@ impl Default for UiState {
             wave_lives: None,
             toasts: Vec::new(),
             race_checked: false,
+            toast_env_read: false,
             wave_dmg: Vec::new(),
             bare_len: None,
             fonts_set: false,
@@ -186,7 +189,7 @@ impl UiState {
         let fonts = self.fonts_set;
         let routes = std::mem::take(&mut self.title_routes);
         let toasts = std::mem::take(&mut self.toasts);
-        *self = UiState { speed: keep_speed, fonts_set: fonts, title_routes: routes, toasts, ..default() };
+        *self = UiState { speed: keep_speed, fonts_set: fonts, title_routes: routes, toasts, toast_env_read: self.toast_env_read, ..default() };
     }
 
     /// Reacts to simulation events with banners, shake and red flashes.
@@ -457,13 +460,18 @@ pub struct UiOut {
 
 #[allow(clippy::too_many_arguments)]
 /// Settings page with the save's music/sound switches; saves when closed.
-fn settings_page(ctx: &egui::Context, area: Rect, sim: &mut Sim, clicked: &mut bool) -> bool {
+fn settings_page(ctx: &egui::Context, area: Rect, sim: &mut Sim, st: &mut UiState, clicked: &mut bool) -> bool {
+    let debug = sim.debug;
     let save = &mut sim.save;
     let (mut music, mut sfx) = (save.music, save.sfx);
     let close = menus::settings(ctx, area, &mut save.settings, &mut music, &mut sfx, clicked);
     save.music = music;
     save.sfx = sfx;
     if close {
+        if save.settings.classic_music && !debug {
+            let new = facet_core::trophy::grant(save, &["nostalgia"], &crate::today());
+            st.toasts.extend(new.into_iter().map(|a| (a, None)));
+        }
         save.store();
     }
     close
@@ -582,7 +590,7 @@ pub fn interface(
             }
             match st.page {
                 Some(Page::Settings) => {
-                    if settings_page(ctx, screen, &mut sim, &mut clicked) {
+                    if settings_page(ctx, screen, &mut sim, &mut st, &mut clicked) {
                         st.page = None;
                     }
                 }
@@ -619,7 +627,6 @@ pub fn interface(
             if st.book {
                 book(ctx, &sim.game, view, t, &mut st.book, &mut clicked);
             }
-            toasts(ctx, &mut st, view, t);
             let (bars, floats) = (sim.save.settings.health_bars, sim.save.settings.floating_text);
             if let (Ok((cam, ct)), Some(g)) = (cams.single(), sim.shown()) {
                 overlay(ctx, g, &st, view, t, cam, ct, &|x, z| sim.scene.ground(x, z), bars, floats, sim.watch.is_none());
@@ -688,7 +695,7 @@ pub fn interface(
                     }
                 }
                 Some(Page::Settings) => {
-                    if settings_page(ctx, view, &mut sim, &mut clicked) {
+                    if settings_page(ctx, view, &mut sim, &mut st, &mut clicked) {
                         st.page = Some(Page::Pause);
                     }
                 }
@@ -705,6 +712,17 @@ pub fn interface(
                 handle_request(&mut sim, &mut st, r);
             }
         }
+    }
+    // Debug: FACET3D_TOAST=id,id,... shows those achievement notices (nothing is unlocked).
+    if !st.toast_env_read {
+        st.toast_env_read = true;
+        if let Ok(v) = std::env::var("FACET3D_TOAST") {
+            st.toasts.extend(v.split(',').filter_map(|id| facet_core::trophy::find(id.trim())).map(|a| (a, None)));
+        }
+    }
+    if sim.screen != Screen::Editor {
+        let area = if sim.screen == Screen::Playing { Rect::from_min_max(screen.min, Pos2::new(screen.max.x - PANEL_W, screen.max.y)) } else { screen };
+        toasts(ctx, &mut st, &mut audio, area, t);
     }
     if sim.screen == Screen::Editor {
         let dt = time.delta_secs();
@@ -1383,36 +1401,150 @@ pub(crate) fn medal_icon(p: &egui::Painter, c: Pos2, r: f32, m: Option<facet_cor
     }
 }
 
-/// Achievement unlock cards, top centre, one after another.
-pub(crate) fn toasts(ctx: &egui::Context, st: &mut UiState, area: Rect, t: f32) {
-    const SHOW: f32 = 4.5;
-    st.toasts.retain(|(_, at)| at.is_none_or(|a| t - a < SHOW));
-    let Some((_, at)) = st.toasts.first_mut() else { return };
+/// The colour of an achievement tier (bronze, silver, gold).
+pub(crate) fn tier_color(tier: facet_core::trophy::Tier) -> Color32 {
+    use facet_core::trophy::{Medal, Tier};
+    medal_color(match tier {
+        Tier::Easy => Medal::Bronze,
+        Tier::Medium => Medal::Silver,
+        Tier::Hard => Medal::Gold,
+    })
+}
+
+/// An achievement badge: a trophy cup on a coin of the tier's colour, or an empty ring when
+/// locked. `scale` (0..) lets the toast pop it in.
+pub(crate) fn trophy_icon(p: &egui::Painter, c: Pos2, r: f32, tier: Option<facet_core::trophy::Tier>) {
+    let Some(tier) = tier else {
+        p.circle_stroke(c, r * 0.85, Stroke::new(1.2, alpha(DIM, 0.45)));
+        let cup = alpha(DIM, 0.35);
+        cup_shape(p, c, r, cup);
+        return;
+    };
+    let col = tier_color(tier);
+    p.circle_filled(c, r, lerp32(col, Color32::BLACK, 0.45));
+    p.circle_filled(c, r * 0.86, lerp32(col, Color32::BLACK, 0.12));
+    p.circle_stroke(c, r * 0.86, Stroke::new((r * 0.07).max(1.0), lerp32(col, Color32::WHITE, 0.4)));
+    cup_shape(p, c, r, lerp32(col, Color32::from_rgb(30, 22, 10), 0.72));
+}
+
+/// A trophy cup silhouette inside a badge of radius `r`.
+fn cup_shape(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
+    let s = r / 20.0;
+    let at = |x: f32, y: f32| Pos2::new(c.x + x * s, c.y + y * s);
+    // Bowl: a wide top tapering to the stem.
+    let bowl = vec![at(-9.0, -10.0), at(9.0, -10.0), at(8.0, -3.0), at(4.5, 2.0), at(0.0, 3.5), at(-4.5, 2.0), at(-8.0, -3.0)];
+    p.add(egui::Shape::convex_polygon(bowl, col, Stroke::NONE));
+    // Handles.
+    let w = Stroke::new(2.2 * s, col);
+    p.circle_stroke(at(-9.0, -5.5), 3.6 * s, w);
+    p.circle_stroke(at(9.0, -5.5), 3.6 * s, w);
+    // Stem and base.
+    p.rect_filled(Rect::from_min_max(at(-1.6, 3.0), at(1.6, 8.0)), 0.0, col);
+    p.rect_filled(Rect::from_min_max(at(-6.0, 8.0), at(6.0, 11.0)), CornerRadius::same((1.5 * s) as u8), col);
+}
+
+/// Achievement unlock notices, top centre, one after another: the badge pops in, the banner
+/// slides open beside it, then it all folds away. Rare (hard) ones stay longer and shimmer.
+pub(crate) fn toasts(ctx: &egui::Context, st: &mut UiState, audio: &mut crate::audio::Audio, area: Rect, t: f32) {
+    use facet_core::trophy::Tier;
+    let show = |a: &facet_core::trophy::Achievement| if a.tier == Tier::Hard { 7.0 } else { 5.5 };
+    st.toasts.retain(|(a, at)| at.is_none_or(|s| t - s < show(a)));
+    let more = st.toasts.len().saturating_sub(1);
+    let Some((a, at)) = st.toasts.first_mut() else { return };
+    let a: &facet_core::trophy::Achievement = a;
+    if at.is_none() {
+        audio.achievement(a.tier);
+    }
     let start = *at.get_or_insert(t);
-    let age = t - start;
-    let fade = (age / 0.3).min(1.0).min((SHOW - age) / 0.4).clamp(0.0, 1.0);
-    let more = st.toasts.len() - 1;
-    let a = st.toasts[0].0;
-    egui::Area::new("toast".into()).order(egui::Order::Tooltip).interactable(false).pivot(Align2::CENTER_TOP).fixed_pos(Pos2::new(area.center().x, area.min.y + 70.0 - (1.0 - fade) * 20.0)).show(ctx, |ui| {
-        ui.set_opacity(fade);
-        egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(14, 12, 10, 240))
-            .inner_margin(Margin::symmetric(16, 9))
-            .stroke(Stroke::new(1.8, GOLD))
-            .corner_radius(CornerRadius::same(5))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(V2::new(34.0, 34.0), Sense::hover());
-                    medal_icon(ui.painter(), r.center(), 15.0, Some(facet_core::trophy::Medal::Gold));
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Achievement unlocked").size(12.5).color(DIM));
-                        ui.label(RichText::new(a.name).family(heading()).size(20.0).color(GOLD));
-                        let more = if more > 0 { format!("  (+{more} more)") } else { String::new() };
-                        ui.label(RichText::new(format!("{}{more}", a.desc)).size(13.5).color(TEXT));
-                    });
-                });
-            });
-    });
+    let (age, total) = (t - start, show(a));
+    let left = total - age;
+    let ease = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        1.0 - (1.0 - x).powi(3)
+    };
+    // Badge: pops in with a little overshoot, shrinks away at the end.
+    let pop = if age < 0.35 {
+        let x = age / 0.35;
+        (x * 1.15).min(1.15) - ((x - 0.75).max(0.0) * 0.6)
+    } else {
+        1.0
+    } * ease(left / 0.3);
+    // Banner: opens after the pop, folds before the badge goes.
+    let open = ease((age - 0.25) / 0.45).min(ease((left - 0.3) / 0.45));
+    let text_a = ((age - 0.45) / 0.3).clamp(0.0, 1.0).min(((left - 0.55) / 0.25).clamp(0.0, 1.0));
+
+    let rare = a.tier == Tier::Hard;
+    let col = tier_color(a.tier);
+    let head = if rare { "Rare achievement unlocked" } else { "Achievement unlocked" };
+    let more = if more > 0 { format!("   +{more} more") } else { String::new() };
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("toast")));
+    let g_head = painter.layout_no_wrap(head.to_string(), FontId::proportional(13.0), col);
+    let g_more = painter.layout_no_wrap(more, FontId::proportional(12.5), DIM);
+    let g_name = painter.layout_no_wrap(a.name.to_string(), FontId::new(21.0, heading()), if rare { GOLD } else { TEXT });
+    let g_desc = painter.layout_no_wrap(a.desc.to_string(), FontId::proportional(14.0), lerp32(TEXT, DIM, 0.25));
+
+    let h = 78.0;
+    let badge = h - 12.0;
+    let text_w = (g_head.size().x + g_more.size().x).max(g_name.size().x).max(g_desc.size().x);
+    let full_w = (h + text_w + 30.0).clamp(400.0, area.width() - 40.0);
+    let w = h + (full_w - h) * open;
+    let top = area.min.y + 64.0;
+    let x0 = area.center().x - full_w / 2.0;
+    let pill = Rect::from_min_size(Pos2::new(x0, top), V2::new(w, h));
+    let round = CornerRadius::same((h / 2.0) as u8);
+    if open > 0.0 {
+        if rare {
+            // A warm glow around rare banners.
+            for k in 1..=4 {
+                let g = k as f32 * 3.0;
+                painter.rect_filled(pill.expand(g), CornerRadius::same((h / 2.0 + g) as u8), alpha(col, 0.07 * open));
+            }
+        }
+        painter.rect_filled(pill, round, Color32::from_rgba_unmultiplied(16, 14, 12, (240.0 * open.max(0.6)) as u8));
+        painter.rect_stroke(pill, round, Stroke::new(if rare { 2.2 } else { 1.6 }, alpha(col, 0.9)), egui::StrokeKind::Inside);
+        let clip = painter.with_clip_rect(pill.shrink(2.0));
+        if rare {
+            // A band of light sweeping across, twice.
+            let sweep = ((age - 0.7) / 1.4) % 1.0;
+            if age > 0.7 && age < 3.5 {
+                let x = pill.min.x + sweep * (pill.width() + 120.0) - 60.0;
+                for k in 0..8 {
+                    let dx = k as f32 * 6.0;
+                    let a = 0.1 * (1.0 - (k as f32 - 3.5).abs() / 4.0);
+                    clip.line_segment([Pos2::new(x + dx, pill.max.y), Pos2::new(x + dx + 30.0, pill.min.y)], Stroke::new(6.0, alpha(Color32::WHITE, a)));
+                }
+            }
+        }
+        if text_a > 0.0 {
+            let tx = pill.min.x + h + 10.0;
+            let mut y = pill.min.y + 9.0;
+            let fade = |c: Color32| alpha(c, text_a);
+            clip.galley_with_override_text_color(Pos2::new(tx, y), g_head.clone(), fade(col));
+            clip.galley_with_override_text_color(Pos2::new(tx + g_head.size().x, y), g_more, fade(DIM));
+            y += g_head.size().y + 1.0;
+            clip.galley_with_override_text_color(Pos2::new(tx, y), g_name.clone(), fade(if rare { GOLD } else { TEXT }));
+            y += g_name.size().y;
+            clip.galley_with_override_text_color(Pos2::new(tx, y), g_desc, fade(lerp32(TEXT, DIM, 0.25)));
+        }
+    }
+    // The badge sits over the banner's left end.
+    let c = Pos2::new(x0 + h / 2.0, top + h / 2.0);
+    if pop > 0.01 {
+        let r = badge / 2.0 * pop;
+        if rare {
+            // Sparkles circling the badge.
+            for k in 0..6 {
+                let ang = age * 1.6 + k as f32 * std::f32::consts::TAU / 6.0;
+                let d = r * 1.25;
+                let p = Pos2::new(c.x + ang.cos() * d, c.y + ang.sin() * d);
+                let tw = 0.5 + 0.5 * (age * 7.0 + k as f32).sin();
+                painter.circle_filled(p, 1.6 + 1.4 * tw, alpha(Color32::from_rgb(255, 240, 190), 0.8 * tw * pop.min(1.0)));
+            }
+        }
+        painter.circle_filled(c, r + 3.0, Color32::from_rgba_unmultiplied(16, 14, 12, 240));
+        trophy_icon(&painter, c, r, Some(a.tier));
+    }
+    ctx.request_repaint();
 }
 
 /// The forecast's verdict in a few words, and its colour.
@@ -1514,12 +1646,12 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
         card.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for (label, sp) in [("1×", 1u32), ("2×", 2), ("4×", 4)] {
+                for (k, (label, sp)) in [("1×", 1u32), ("2×", 2), ("4×", 4), ("8×", 8)].into_iter().enumerate() {
                     let on = st.speed == sp && !st.paused;
                     let b = egui::Button::new(RichText::new(label).size(15.0).color(if on { GOLD } else { TEXT }))
                         .min_size(V2::new(40.0, 28.0))
                         .fill(if on { Color32::from_rgb(70, 58, 36) } else { STONE });
-                    let tip = format!("Game speed {label}  {{{}|LeftRight}}", sp.min(3));
+                    let tip = format!("Game speed {label}  {{{}|LeftRight}}", k + 1);
                     if ui.add(b).on_hover_ui(|ui| glyph::rich(ui, &tip, 14.0, TEXT)).nav_clicked() {
                         st.speed = sp;
                         st.paused = false;

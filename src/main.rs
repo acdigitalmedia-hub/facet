@@ -771,7 +771,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     if st.page.is_some() {
         return;
     }
-    for (key, sp) in [(KeyCode::Digit1, 1), (KeyCode::Digit2, 2), (KeyCode::Digit3, 4)] {
+    for (key, sp) in [(KeyCode::Digit1, 1), (KeyCode::Digit2, 2), (KeyCode::Digit3, 4), (KeyCode::Digit4, 8)] {
         if input.just_pressed(key) {
             st.speed = sp;
         }
@@ -959,9 +959,11 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
             if st.blocking() {
                 return;
             }
-            sim.acc += real * st.speed as f32;
+            // At 8× a slow frame can owe more steps than one frame should run: drop the excess
+            // rather than let it pile up.
+            sim.acc = (sim.acc + real * st.speed as f32).min(STEP * 64.0);
             let mut steps = 0;
-            while sim.acc >= STEP && steps < 32 {
+            while sim.acc >= STEP && steps < 64 {
                 sim.game.step();
                 sim.acc -= STEP;
                 steps += 1;
@@ -1036,8 +1038,6 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
                 }
             }
         }
-        // Only the board on screen hands its events to the renderer, which drains them.
-        sim.game.events.clear();
     }
     let key = sim.run_key();
     // What happened this frame that achievements care about.
@@ -1063,18 +1063,28 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         st.wave_dmg = sim.game.grid.iter().enumerate().filter_map(|(i, o)| if let Occ::Tower(t) = o { Some((i, t.damage_dealt)) } else { None }).collect();
     }
     // A finished race: did the player beat a field with the Expert in it?
-    let mut beat_expert = false;
+    let (mut beat_expert, mut beat_field) = (false, false);
     let over = matches!(sim.game.phase, Phase::GameOver | Phase::Victory) || st.run_won;
     if !st.race_checked && over && !sim.rivals.is_empty() && sim.rivals.iter().all(|r| r.finished()) && matches!(sim.game.phase, Phase::GameOver | Phase::Victory) {
         st.race_checked = true;
         trigger = true;
         let standings = race::standings("You", &sim.game, &sim.rivals);
-        beat_expert = standings.first().is_some_and(|s| s.player) && sim.rivals.iter().any(|r| r.skill == bot::Skill::Expert);
+        let first = standings.first().is_some_and(|s| s.player);
+        let has = |k: bot::Skill| sim.rivals.iter().any(|r| r.skill == k);
+        beat_expert = first && has(bot::Skill::Expert);
+        beat_field = first && bot::Skill::ALL.iter().all(|&k| has(k));
     }
     let builtin = sim.test_map.is_none() && sim.maps.iter().any(|m| !m.custom && m.name == sim.game.map.name);
+    let custom_map = sim.test_map.is_none() && sim.daily.is_none() && sim.maps.iter().any(|m| m.custom && m.name == sim.game.map.name);
+    // Clutch, All In and the like look at this frame's events.
+    trigger |= !sim.game.events.is_empty();
     let daily = sim.daily.is_some();
     let Sim { game: g, save, maps, .. } = &mut *sim;
     if !debug {
+        // Lifetime counts, saved once a wave (a lost run is saved just below).
+        if trophy::tally(save, &g.events) {
+            save.store();
+        }
         if g.phase == Phase::Victory && !st.run_won {
             st.run_won = true;
             st.new_best = save.record_win(&key, g.lives, g.wave);
@@ -1085,7 +1095,7 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         }
         if trigger {
             let names: Vec<&str> = maps.iter().filter(|m| !m.custom).map(|m| m.name.as_str()).collect();
-            let facts = trophy::Facts { game: g, won: st.run_won, daily, builtin_map: builtin, clean_wave, beat_expert };
+            let facts = trophy::Facts { game: g, won: st.run_won, daily, builtin_map: builtin, clean_wave, beat_expert, beat_field, custom_map, speed: st.speed };
             let new = trophy::check(save, &facts, &names, &today());
             if !new.is_empty() {
                 save.store();
@@ -1093,6 +1103,12 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
             }
         }
     }
+    // Watching a rival: only the board on screen hands its events to the renderer, which
+    // drains them, so your own are dropped here (achievements have seen them).
+    if sim.watch.is_some() {
+        sim.game.events.clear();
+    }
+    let g = &sim.game;
     // Saved runs: save at the start of every round; drop the save once the run is over.
     let (resumable, round_start, wave) = (run::resumable(g), g.phase == Phase::Build && g.placed.is_empty() && g.wave > 0, g.wave);
     if !resumable {

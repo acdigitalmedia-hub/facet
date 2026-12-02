@@ -5,15 +5,16 @@
 //! a win without losing a life. Records from before medals existed count.
 //!
 //! **Achievements** are unlocked by [`check`], called by the client when something happens in
-//! a run (never in debug runs or editor playtests). What's been unlocked, and the specials
-//! ever forged (for Collector), live in the save.
+//! a run (never in debug runs or editor playtests). What's been unlocked, the specials ever
+//! forged (for Collector) and lifetime counts (kills, bosses, ...) live in the save. Each
+//! achievement has a [`Tier`]: the client gives harder ones a bigger fanfare.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::data::Balance;
-use crate::game::{Game, Kind, Occ, Phase};
+use crate::game::{Event, Game, Kind, Occ, Phase};
 use crate::save::{Save, record_key};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -60,43 +61,107 @@ pub struct Trophies {
     pub unlocked: BTreeMap<String, String>,
     /// Names of the specials ever forged.
     pub forged: BTreeSet<String>,
+    /// Lifetime counts across all runs (see the `COUNT_*` keys).
+    pub counts: BTreeMap<String, u64>,
+}
+
+pub const COUNT_KILLS: &str = "kills";
+pub const COUNT_BOSSES: &str = "bosses";
+pub const COUNT_COMBINES: &str = "combines";
+pub const COUNT_ROCKS: &str = "rocks";
+pub const COUNT_WAVES: &str = "waves";
+
+/// How hard an achievement is. Hard ones are announced as rare, with more fanfare.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Tier {
+    Easy,
+    Medium,
+    Hard,
 }
 
 pub struct Achievement {
     pub id: &'static str,
     pub name: &'static str,
     pub desc: &'static str,
+    pub tier: Tier,
 }
 
-const fn a(id: &'static str, name: &'static str, desc: &'static str) -> Achievement {
-    Achievement { id, name, desc }
+const fn e(id: &'static str, name: &'static str, desc: &'static str) -> Achievement {
+    Achievement { id, name, desc, tier: Tier::Easy }
+}
+const fn m(id: &'static str, name: &'static str, desc: &'static str) -> Achievement {
+    Achievement { id, name, desc, tier: Tier::Medium }
+}
+const fn h(id: &'static str, name: &'static str, desc: &'static str) -> Achievement {
+    Achievement { id, name, desc, tier: Tier::Hard }
 }
 
 pub const ALL: &[Achievement] = &[
-    a("first_win", "First Light", "Win a run."),
-    a("flawless", "Flawless", "Win a run without losing a life."),
-    a("hard", "Hardened", "Win on Hard."),
-    a("nightmare", "Nightmare's End", "Win on Nightmare."),
-    a("long", "The Long Road", "Win a 40-wave run."),
-    a("forge", "Forged in Fire", "Forge a special tower."),
-    a("ascend", "Ascended", "Forge an ascended special tower (one made from other specials)."),
-    a("collector", "Collector", "Forge every special tower at least once."),
-    a("radiant", "Radiant", "Own a gem of the highest quality."),
-    a("four", "Four of a Kind", "Combine four matching gems at once."),
-    a("winding", "Winding Road", "Stretch the enemies' path to 3× its shortest length."),
-    a("labyrinth", "Labyrinth", "Stretch the enemies' path to 4× its shortest length."),
-    a("stone", "Set in Stone", "Win without removing a rock."),
-    a("purist", "Purist", "Win without forging a special tower."),
-    a("dragon", "Dragonslayer", "Clear the Elder Dragon's wave without losing a life."),
-    a("leviathan", "Leviathan's Bane", "Clear the Leviathan's wave without losing a life."),
-    a("hoard", "Dragon's Hoard", "Hold 750 gold at once."),
-    a("beyond", "Beyond the End", "Clear 50 waves in one run (endless counts)."),
-    a("mutated", "Twisted Rules", "Win with a mutator on."),
-    a("daily", "Daily Ritual", "Win a daily challenge."),
-    a("racer", "Photo Finish", "Finish first in a race against the Expert."),
-    a("cartographer", "Cartographer", "Win on every built-in map."),
-    a("gold_medal", "Gold Standard", "Earn a gold medal."),
-    a("golden_atlas", "Golden Atlas", "Earn a gold medal on every built-in map."),
+    // Winning
+    e("first_win", "First Light", "Win a run."),
+    m("flawless", "Flawless", "Win a run without losing a life."),
+    m("hard", "Hardened", "Win on Hard."),
+    h("nightmare", "Nightmare's End", "Win on Nightmare."),
+    h("unbreakable", "Unbreakable", "Win on Nightmare without losing a life."),
+    m("long", "The Long Road", "Win a 40-wave run."),
+    h("by_a_thread", "By a Thread", "Win a run with exactly 1 life left."),
+    m("stone", "Set in Stone", "Win without removing a rock."),
+    m("purist", "Purist", "Win without forging a special tower."),
+    h("minimalist", "Less Is More", "Win with 10 or fewer towers on the board."),
+    m("team_effort", "Team Effort", "Win with no single tower dealing more than a quarter of the damage."),
+    h("one_gem_army", "One-Gem Army", "Win a 40-wave run where one tower dealt over 60% of the damage."),
+    e("mutated", "Twisted Rules", "Win with a mutator on."),
+    h("rule_breaker", "Rule Breaker", "Win with three or more mutators on."),
+    m("architect", "Architect", "Win on a map you made in the editor."),
+    // Towers
+    e("forge", "Forged in Fire", "Forge a special tower."),
+    m("ascend", "Ascended", "Forge an ascended special tower (one made from other specials)."),
+    h("collector", "Collector", "Forge every special tower at least once."),
+    m("radiant", "Radiant", "Own a gem of the highest quality."),
+    e("fine_taste", "Fine Taste", "Raise gem quality to its highest level."),
+    e("four", "Four of a Kind", "Combine four matching gems at once."),
+    m("sharpshooter", "Sharpshooter", "Have one tower defeat 150 enemies in a run."),
+    // The maze
+    e("winding", "Winding Road", "Stretch the enemies' path to 3× its shortest length."),
+    m("labyrinth", "Labyrinth", "Stretch the enemies' path to 4× its shortest length."),
+    e("clutch", "Clutch", "Defeat an enemy a single step from your gate."),
+    // Waves
+    m("dragon", "Dragonslayer", "Clear the Elder Dragon's wave without losing a life."),
+    m("leviathan", "Leviathan's Bane", "Clear the Leviathan's wave without losing a life."),
+    m("gremlins", "Gremlin Wrangler", "Clear a Gremlins wave without losing a life."),
+    h("spirit_ward", "Spirit Ward", "Clear the Phantoms wave without losing a life."),
+    m("beyond", "Beyond the End", "Clear 50 waves in one run (endless counts)."),
+    h("endless_night", "Endless Night", "Clear 75 waves in one run."),
+    e("fast_forward", "Fast Forward", "Clear a wave at 8× speed."),
+    // Gold
+    e("hoard", "Dragon's Hoard", "Hold 750 gold at once."),
+    e("all_in", "All In", "Start a boss wave with less than 10 gold to your name."),
+    // Over many runs
+    e("quarry", "Quarryman", "Remove 50 rocks across all your runs."),
+    m("gem_cutter", "Gem Cutter", "Combine gems 25 times across all your runs."),
+    m("exterminator", "Exterminator", "Defeat 5,000 enemies across all your runs."),
+    m("giant_slayer", "Giant Slayer", "Defeat 25 bosses across all your runs."),
+    m("veteran", "Veteran", "Clear 250 waves across all your runs."),
+    // Modes
+    e("daily", "Daily Ritual", "Win a daily challenge."),
+    m("devotee", "Devotee", "Win 7 daily challenges."),
+    m("racer", "Photo Finish", "Finish first in a race against the Expert."),
+    h("grand_prix", "Grand Prix", "Finish first in a race against every bot at once."),
+    // Medals
+    m("cartographer", "Cartographer", "Win on every built-in map."),
+    m("gold_medal", "Gold Standard", "Earn a gold medal."),
+    h("golden_atlas", "Golden Atlas", "Earn a gold medal on every built-in map."),
+    // Odds and ends
+    e("nostalgia", "Old Favorites", "Switch to the classic soundtrack."),
+];
+
+/// Lifetime counters behind the "across all your runs" achievements: (id, count key, goal).
+const LIFETIME: [(&str, &str, u64); 5] = [
+    ("quarry", COUNT_ROCKS, 50),
+    ("gem_cutter", COUNT_COMBINES, 25),
+    ("exterminator", COUNT_KILLS, 5000),
+    ("giant_slayer", COUNT_BOSSES, 25),
+    ("veteran", COUNT_WAVES, 250),
 ];
 
 pub fn find(id: &str) -> Option<&'static Achievement> {
@@ -115,6 +180,46 @@ pub struct Facts<'a> {
     pub clean_wave: Option<u32>,
     /// Finished first in a settled race that had an Expert rival.
     pub beat_expert: bool,
+    /// ... against one rival of every skill.
+    pub beat_field: bool,
+    /// Played on one of the player's own maps (not an editor playtest).
+    pub custom_map: bool,
+    /// The game speed (1, 2, 4 or 8).
+    pub speed: u32,
+}
+
+/// Adds this frame's events to the lifetime counts. Returns true if a wave was cleared.
+pub fn tally(save: &mut Save, events: &[Event]) -> bool {
+    let mut cleared = false;
+    let c = &mut save.trophies.counts;
+    let mut add = |k: &str| *c.entry(k.to_string()).or_default() += 1;
+    for e in events {
+        match e {
+            Event::Death { boss, .. } => {
+                add(COUNT_KILLS);
+                if *boss {
+                    add(COUNT_BOSSES);
+                }
+            }
+            Event::Combine { .. } => add(COUNT_COMBINES),
+            Event::RockRemoved { .. } => add(COUNT_ROCKS),
+            Event::WaveClear | Event::Victory => {
+                add(COUNT_WAVES);
+                cleared = true;
+            }
+            _ => {}
+        }
+    }
+    cleared
+}
+
+/// Unlocks achievements by id that the client decides on (such as Old Favorites).
+pub fn grant(save: &mut Save, ids: &[&str], today: &str) -> Vec<&'static Achievement> {
+    unlock(save, ids.to_vec(), today)
+}
+
+fn daily_wins(save: &Save) -> u32 {
+    save.records.iter().filter(|(k, r)| k.starts_with("Daily ") && r.wins > 0).count() as u32
 }
 
 /// Progress towards a counted achievement: (have, need). None for one-off achievements.
@@ -123,7 +228,8 @@ pub fn progress(id: &str, save: &Save, bal: &Balance, builtin_maps: &[&str]) -> 
         "collector" => Some((bal.specials.iter().filter(|s| save.trophies.forged.contains(&s.name)).count() as u32, bal.specials.len() as u32)),
         "cartographer" => Some((builtin_maps.iter().filter(|m| best_medal(save, bal, m).is_some() || won_with_mutators(save, m)).count() as u32, builtin_maps.len() as u32)),
         "golden_atlas" => Some((builtin_maps.iter().filter(|m| best_medal(save, bal, m) == Some(Medal::Gold)).count() as u32, builtin_maps.len() as u32)),
-        _ => None,
+        "devotee" => Some((daily_wins(save).min(7), 7)),
+        _ => LIFETIME.iter().find(|l| l.0 == id).map(|&(_, key, goal)| (save.trophies.counts.get(key).copied().unwrap_or(0).min(goal) as u32, goal as u32)),
     }
 }
 
@@ -148,6 +254,33 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
     let mut hit: Vec<&str> = Vec::new();
     let towers = || g.grid.iter().filter_map(|o| if let Occ::Tower(t) = o { Some(t) } else { None });
     let won = f.won;
+    // Things that are judged at the moment of victory (endless play afterwards doesn't count).
+    if g.phase == Phase::Victory {
+        let nightmare = bal.difficulties[g.diff].name == "Nightmare";
+        if nightmare && g.stats.lives_lost == 0 {
+            hit.push("unbreakable");
+        }
+        if g.lives == 1 {
+            hit.push("by_a_thread");
+        }
+        if towers().count() <= 10 {
+            hit.push("minimalist");
+        }
+        let total: f32 = towers().map(|t| t.damage_dealt).sum();
+        let top = towers().map(|t| t.damage_dealt).fold(0.0, f32::max);
+        if total > 0.0 && top <= total * 0.25 {
+            hit.push("team_effort");
+        }
+        if total > 0.0 && top > total * 0.6 && g.length >= 40 {
+            hit.push("one_gem_army");
+        }
+        if g.mutators.len() >= 3 {
+            hit.push("rule_breaker");
+        }
+        if f.custom_map {
+            hit.push("architect");
+        }
+    }
     if won {
         hit.push("first_win");
         if g.stats.lives_lost == 0 {
@@ -187,6 +320,21 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
     if g.stats.four_kinds > 0 {
         hit.push("four");
     }
+    if g.luck_cost().is_none() {
+        hit.push("fine_taste");
+    }
+    if towers().any(|t| t.kills >= 150) {
+        hit.push("sharpshooter");
+    }
+    let exit = g.map.waypoints.last().map(|w| (w.0 as f32 + 0.5, w.1 as f32 + 0.5));
+    for e in &g.events {
+        match e {
+            Event::Death { pos, .. } if exit.is_some_and(|(x, y)| (pos.x - x).hypot(pos.y - y) < 1.0) => hit.push("clutch"),
+            Event::WaveStart { boss: true, .. } if g.gold < 10 => hit.push("all_in"),
+            Event::WaveClear | Event::Victory if f.speed >= 8 => hit.push("fast_forward"),
+            _ => {}
+        }
+    }
     if f.builtin_map && matches!(g.phase, Phase::Build | Phase::Choose | Phase::Wave) {
         let bare = g.bare_route_len().max(1) as f32;
         let ratio = g.route.len() as f32 / bare;
@@ -201,6 +349,8 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
         match g.wave_info(w).name.as_str() {
             "Elder Dragon" => hit.push("dragon"),
             "Leviathan" => hit.push("leviathan"),
+            "Gremlins" => hit.push("gremlins"),
+            "Phantoms" => hit.push("spirit_ward"),
             _ => {}
         }
     }
@@ -210,8 +360,14 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
     if g.wave >= 50 {
         hit.push("beyond");
     }
+    if g.wave >= 75 {
+        hit.push("endless_night");
+    }
     if f.beat_expert {
         hit.push("racer");
+    }
+    if f.beat_field {
+        hit.push("grand_prix");
     }
     let mut new = unlock(save, hit, today);
     new.extend(check_records(save, bal, builtin_maps, today));
@@ -250,7 +406,7 @@ pub fn check_records(save: &mut Save, bal: &Balance, builtin_maps: &[&str], toda
         hit.push("gold_medal");
         hit.push("flawless");
     }
-    for id in ["collector", "cartographer", "golden_atlas"] {
+    for id in ["collector", "cartographer", "golden_atlas", "devotee"].into_iter().chain(LIFETIME.iter().map(|l| l.0)) {
         if progress(id, save, bal, builtin_maps).is_some_and(|(have, need)| need > 0 && have >= need) {
             hit.push(id);
         }
@@ -299,5 +455,28 @@ mod tests {
         assert!(!new.contains(&"golden_atlas"));
         // Nothing unlocks twice.
         assert!(check_records(&mut save, &bal, &maps, "2026-01-02").is_empty());
+    }
+
+    #[test]
+    fn lifetime_counts_and_tiers() {
+        let (bal, _) = Balance::load();
+        let mut save = Save::default();
+        let death = |boss| Event::Death { pos: crate::game::GVec2::ZERO, color: crate::color::GOLD, boss };
+        assert!(!tally(&mut save, &[death(false), death(true)]));
+        assert!(tally(&mut save, &[Event::WaveClear]));
+        assert_eq!(save.trophies.counts[COUNT_KILLS], 2);
+        assert_eq!(save.trophies.counts[COUNT_BOSSES], 1);
+        assert_eq!(progress("giant_slayer", &save, &bal, &[]), Some((1, 25)));
+        save.trophies.counts.insert(COUNT_BOSSES.into(), 30);
+        let new: Vec<&str> = check_records(&mut save, &bal, &[], "2026-01-01").iter().map(|a| a.id).collect();
+        assert_eq!(new, ["giant_slayer"]);
+        assert_eq!(progress("giant_slayer", &save, &bal, &[]), Some((25, 25)));
+        // Ids are unique, and every tier is used.
+        let ids: BTreeSet<&str> = ALL.iter().map(|a| a.id).collect();
+        assert_eq!(ids.len(), ALL.len());
+        for t in [Tier::Easy, Tier::Medium, Tier::Hard] {
+            assert!(ALL.iter().any(|a| a.tier == t));
+        }
+        assert_eq!(grant(&mut save, &["nostalgia"], "2026-01-01").len(), 1);
     }
 }

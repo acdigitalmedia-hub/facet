@@ -158,6 +158,8 @@ enum Sfx {
     Error,
     Rock,
     Click,
+    /// Achievement unlocked, by tier: a pop, a chime, a fanfare.
+    Achievement(facet_core::trophy::Tier),
 }
 
 /// What music should be playing.
@@ -267,6 +269,28 @@ impl Audio {
             notes(&[(69.0, 0.0), (73.0, 0.15), (76.0, 0.3), (81.0, 0.45), (85.0, 0.6), (88.0, 0.75), (93.0, 0.9)], 1.8, 2.5),
         );
         synth(Sfx::Defeat, notes(&[(69.0, 0.0), (65.0, 0.3), (62.0, 0.6), (57.0, 0.9)], 1.6, 2.5));
+        {
+            use facet_core::trophy::Tier;
+            // A soft "pop" under every unlock.
+            let pop = || add(sweep(220.0, 90.0, 0.18, 14.0, sine), noise(0.05, 60.0, 0.5).into_iter().map(|s| s * 0.3).collect());
+            synth(Sfx::Achievement(Tier::Easy), add(pop(), notes(&[(79.0, 0.03), (84.0, 0.12)], 1.1, 4.0)));
+            let mut medium = add(pop(), notes(&[(76.0, 0.03), (79.0, 0.10), (84.0, 0.17), (88.0, 0.26)], 1.4, 3.2));
+            mix(&mut medium, &bell(midi(96.0), 1.2, 3.0), 0.3, 0.18, false);
+            synth(Sfx::Achievement(Tier::Medium), medium);
+            // Rare: a swell, a quick run up, and a ringing chord with sparkles on top.
+            let mut rare = vec![0.0; len(3.2)];
+            mix(&mut rare, &sweep(70.0, 140.0, 0.5, 2.0, sine), 0.0, 0.6, false);
+            mix(&mut rare, &pop(), 0.0, 1.0, false);
+            mix(&mut rare, &notes(&[(72.0, 0.0), (76.0, 0.06), (79.0, 0.12), (84.0, 0.18), (88.0, 0.24), (91.0, 0.30)], 1.0, 4.0), 0.05, 0.9, false);
+            for (n, at) in [(84.0, 0.42), (88.0, 0.42), (91.0, 0.42), (96.0, 0.42)] {
+                mix(&mut rare, &bell(midi(n), 2.6, 1.6), at, 0.32, false);
+            }
+            for (k, n) in [100.0, 103.0, 98.0, 105.0, 101.0].iter().enumerate() {
+                mix(&mut rare, &bell(midi(*n), 0.6, 7.0), 0.55 + k as f32 * 0.11, 0.12, false);
+            }
+            mix(&mut rare, &noise(1.6, 2.2, 0.95).into_iter().map(|s| s * 0.05).collect::<Vec<_>>(), 0.4, 1.0, false);
+            synth(Sfx::Achievement(Tier::Hard), rare);
+        }
 
         let mut rec = |id: Sfx, files: &[&str]| {
             for f in files {
@@ -323,6 +347,11 @@ impl Audio {
         }
         self.last.insert(id, self.now);
         self.queue.push((id, volume));
+    }
+
+    /// The unlock sound for an achievement of this tier.
+    pub fn achievement(&mut self, tier: facet_core::trophy::Tier) {
+        self.play(Sfx::Achievement(tier), if tier == facet_core::trophy::Tier::Hard { 0.85 } else { 0.7 }, 0.4);
     }
 
     pub fn click(&mut self) {

@@ -296,7 +296,7 @@ const KEYS: &[(&str, &str)] = &[
     ("{k:U}", "Upgrade gem quality"),
     ("{k:X}  {k:L}", "Remove the selected rock / upgrade the selected special"),
     ("{k:B}", "Recipe book"),
-    ("{k:1}{k:2}{k:3}  {k:Space}", "Game speed / pause"),
+    ("{k:1}{k:2}{k:3}{k:4}  {k:Space}", "Game speed (1×–8×) / pause"),
     ("{k:Esc}", "Deselect, back, menu"),
     ("{k:WASD}  {k:Q}{k:E}", "Pan / rotate the camera (or middle- / right-drag)"),
     ("Scroll", "Zoom"),
@@ -417,11 +417,16 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
                 for a in trophy::ALL {
                     let when = save.trophies.unlocked.get(a.id);
                     ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(V2::new(30.0, 38.0), Sense::hover());
-                        crate::ui::medal_icon(ui.painter(), r.center(), 11.0, when.map(|_| Medal::Gold));
+                        let (r, _) = ui.allocate_exact_size(V2::new(34.0, 40.0), Sense::hover());
+                        crate::ui::trophy_icon(ui.painter(), r.center(), 14.0, when.map(|_| a.tier));
                         ui.vertical(|ui| {
                             ui.set_width(520.0);
-                            ui.label(RichText::new(a.name).family(bold()).size(15.5).color(if when.is_some() { GOLD } else { TEXT }));
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(a.name).family(bold()).size(15.5).color(if when.is_some() { GOLD } else { TEXT }));
+                                if a.tier == trophy::Tier::Hard {
+                                    ui.label(RichText::new("Rare").size(12.0).color(alpha(crate::ui::tier_color(a.tier), if when.is_some() { 1.0 } else { 0.6 })));
+                                }
+                            });
                             ui.label(RichText::new(a.desc).size(13.5).color(if when.is_some() { TEXT } else { DIM }));
                         });
                         let right = match (when, trophy::progress(a.id, save, bal, &builtin)) {

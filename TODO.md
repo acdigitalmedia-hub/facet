@@ -197,6 +197,17 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [ ] Playtest: are the achievements fun targets? anything feel too easy or impossible
       (Hoard 750 gold, Labyrinth 4×)?
 
+## 21. Achievements, Xbox-style; 8× speed (2026-12-02)
+- [x] Tiers (easy / medium / hard): bronze, silver, gold badges; a pop, a chime, a rare fanfare
+- [x] Notice: badge pops in, banner slides open wide enough for the whole text, rare ones glow,
+      shimmer and stay longer; shown on the title screen too
+- [x] 23 more achievements (47): By a Thread, Less Is More, Team Effort, One-Gem Army, Clutch,
+      All In, Spirit Ward, Grand Prix, Old Favorites, lifetime counts (kills, bosses, combines,
+      rocks, waves) in `Trophies::counts`, saved once a wave
+- [x] 8× speed (key 4, D-pad); step cap raised to 64 a frame. Sim steps cost ~2 µs even late
+      (`cargo run --release -p facet-core --example steptime`), so slowdowns are render-side
+- [ ] Playtest: thresholds (Exterminator 5,000, Sharpshooter 150, Less Is More ≤ 10 towers)
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

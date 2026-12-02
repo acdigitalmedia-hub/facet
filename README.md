@@ -39,7 +39,8 @@ of every round. Next time the title screen asks whether to continue it.
 
 **Trophies:** winning a run without mutators earns a medal for that map, difficulty and run
 length (bronze: a win, silver: half your lives or more left, gold: no lives lost). There are
-24 achievements too. Both are on the title screen under **Trophies**.
+47 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
+sound), some counted across all your runs. Both are on the title screen under **Trophies**.
 
 **Targeting:** select a tower to set what it shoots at: First, Last, Strongest or Weakest.
 
@@ -50,7 +51,7 @@ Difficulties: Normal, Hard, Nightmare; Endless after a win; a daily challenge (s
 everyone that day) and run mutators on the title screen.
 
 Controls: click to place / select · `Tab`/`Shift+Tab` next / previous tower · `T` targeting · `K` keep · `C` combine · `F` forge a ready recipe · `U` quality · `X` remove rock ·
-`L` upgrade special · `B` recipe book · `1`/`2`/`3` speed · `Space` pause · `M`/`N` music/sound ·
+`L` upgrade special · `B` recipe book · `1`/`2`/`3`/`4` speed (1×–8×) · `Space` pause · `M`/`N` music/sound ·
 `WASD` or arrows pan · `Q`/`E` or right-drag rotate · scroll zoom · middle-drag pan ·
 `Home` reset view · `V` top-down view · `F11` fullscreen · `Esc` menu.
 
@@ -110,7 +111,7 @@ runs the rules tests and a headless bot through 6 games as a balance check
 
 Debug helpers (debug runs never write records): `FACET3D_MAP=n`, `FACET3D_PLAY=difficulty`
 (skip the title), `FACET3D_WAVE=n` (bot fast-forwards to wave n; `FACET3D_INTO=1` stops mid-wave, `FACET3D_PLACE=n` places n gems),
-`FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_EDITOR=1`, `FACET_ASSETS=path` (assets folder),
+`FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_TOAST=id,id` (preview achievement notices), `FACET3D_EDITOR=1`, `FACET_ASSETS=path` (assets folder),
 `FACET3D_SIZE=1280x800` (window size), `FACET3D_UISCALE=1.3`, `FACET3D_PADLOG=1` (print controller buttons), `FACET3D_FAKE_VERSION=0.0.1` (pretend to be old, to test
 updating; `FACET3D_UPDATE=1` also installs without asking), `FACET3D_NOUPDATE=1` (skip the check), `FACET3D_RUNSAVE=1` (debug runs normally leave the saved
 run alone; this lets them save and load it), `FACET3D_RESUME=1` (continue the saved run at once), `FACET3D_UPDATE_API=url` (read the release JSON from elsewhere), `FACET3D_PAD=1` (controller hints

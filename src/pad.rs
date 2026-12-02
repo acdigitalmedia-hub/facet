@@ -235,8 +235,8 @@ pub fn gamepad(
                 rig.top = !rig.top;
                 rig.target = Some(view_preset(w as f32, h as f32, rig.top));
             }
-            (-1, 0) => st.speed = match st.speed { 4 => 2, _ => 1 },
-            (1, 0) => st.speed = match st.speed { 1 => 2, _ => 4 },
+            (-1, 0) => st.speed = (st.speed / 2).max(1),
+            (1, 0) => st.speed = (st.speed * 2).min(8),
             _ => {}
         }
     }
@@ -370,8 +370,8 @@ fn watching(sim: &mut Sim, st: &mut UiState, rig: &mut CamRig, pressed: impl Fn(
                 rig.top = !rig.top;
                 rig.target = Some(view_preset(w, h, rig.top));
             }
-            (-1, 0) => st.speed = match st.speed { 4 => 2, _ => 1 },
-            (1, 0) => st.speed = match st.speed { 1 => 2, _ => 4 },
+            (-1, 0) => st.speed = (st.speed / 2).max(1),
+            (1, 0) => st.speed = (st.speed * 2).min(8),
             _ => {}
         }
     }
