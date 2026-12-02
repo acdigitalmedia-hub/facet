@@ -1225,11 +1225,38 @@ impl Game {
                 })
                 .filter_map(|(i, ing)| if let Ing::Gem(_, rank) = ing { Some((*i, rank - tier)) } else { None })
                 .min_by_key(|&(_, steps)| steps);
-            if let Some((i, steps)) = best {
+            if let Some((i, steps)) = best
+                && self.recut_worth_it(r, missing, i)
+            {
                 out.push((r, i, steps));
             }
         }
         out
+    }
+
+    /// Is forging recipe `r` worth recutting the gem at `cut` for? Only if the special (with a
+    /// quarter on top for its splash, slows, poison and the like) deals at least what its
+    /// ingredients deal now, counting the recut gem at its present, higher quality. Early
+    /// specials aren't worth a Brilliant gem.
+    fn recut_worth_it(&self, r: usize, missing: Ing, cut: usize) -> bool {
+        let gem_dps = |g: usize, tier: usize| {
+            let d = &self.bal.gems[g];
+            d.damage * self.bal.tier_damage_mult[tier] / d.cooldown.max(0.01)
+        };
+        let mut given_up = 0.0;
+        for ing in &self.bal.recipes[r] {
+            match *ing {
+                Ing::Gem(g, tier) if *ing == missing => {
+                    let rank = self.tower(cut).map_or(tier, |t| t.rank);
+                    given_up += gem_dps(g, rank);
+                }
+                Ing::Gem(g, tier) => given_up += gem_dps(g, tier),
+                // A special used as an ingredient: count it at its base.
+                Ing::Special(sp) => given_up += self.bal.specials[sp].damage / self.bal.specials[sp].cooldown.max(0.01),
+            }
+        }
+        let sp = &self.bal.specials[r];
+        sp.damage / sp.cooldown.max(0.01) * 1.25 >= given_up
     }
 
     /// What upgrading the tower at `i` costs: refining a gem or levelling a special.
@@ -2132,19 +2159,27 @@ mod tests {
         let mut at = 0;
         for (k, ing) in bal.recipes[r].iter().enumerate() {
             let Ing::Gem(gem, tier) = *ing else { unreachable!() };
-            // The Rough one is owned two qualities too high.
-            let rank = if k == low { tier + 2 } else { tier };
+            // The Rough one is owned a quality too high.
+            let rank = if k == low { tier + 1 } else { tier };
             g.grid[free[k]] = Occ::Tower(Tower::new(Kind::Gem(gem), rank, false));
             if k == low {
                 at = free[k];
             }
         }
         assert!(g.available_recipes().iter().all(|(x, _)| *x != r));
-        assert_eq!(g.recut_paths(), vec![(r, at, 2)]);
+        assert_eq!(g.recut_paths(), vec![(r, at, 1)]);
+        // Brilliant instead: a far stronger gem than an early special is worth. Not suggested
+        // (still possible by hand).
+        if let Occ::Tower(t) = &mut g.grid[at] {
+            t.rank = 3;
+        }
+        assert!(g.recut_paths().is_empty(), "not worth a Brilliant gem");
+        if let Occ::Tower(t) = &mut g.grid[at] {
+            t.rank = 1;
+        }
         g.gold = 100;
         g.recut(at);
-        g.recut(at);
-        assert_eq!(g.gold, 100 - 2 * bal.recut_cost);
+        assert_eq!(g.gold, 100 - bal.recut_cost);
         assert!(g.available_recipes().iter().any(|(x, _)| *x == r), "ready after two recuts");
         assert!(g.recut_paths().iter().all(|p| p.0 != r));
         assert_eq!(g.recut_cost(at), None, "Rough is as low as it goes");

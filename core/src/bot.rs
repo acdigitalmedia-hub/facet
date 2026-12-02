@@ -119,13 +119,28 @@ fn wave_powers(g: &mut Game) {
     let progress = |c: &crate::game::Creep| if c.air { 1.0 - c.pos.distance(exit) / span } else { c.traveled / route };
     // Lives about to be lost: enemies on the last stretch with most of their health left.
     let at_risk: i32 = g.creeps.iter().filter(|c| c.hp > c.max_hp * 0.4 && progress(c) > 0.85).map(|c| c.lives).sum();
+    // Early gold builds the board (quality first): powers wait until quality is maxed, unless
+    // a boss is about to get out and that would end the run.
+    let run_ending = g.creeps.iter().any(|c| c.boss && progress(c) > 0.85 && c.lives >= g.lives);
+    if g.luck_cost().is_some() && !run_ending {
+        return;
+    }
+    // Worth gold only when it's a real share of the lives left.
+    let threshold = (g.lives / 4).max(3);
     let mut want = Vec::new();
-    if at_risk >= 3 {
-        want.extend([Power::Frost, Power::Starfall]);
+    if at_risk >= threshold {
+        want.push(Power::Frost);
+        // Starfall clears ordinary enemies but only dents a boss: only for a crowd.
+        let crowd = g.starfall_spot().map_or(0, |p| {
+            g.creeps.iter().filter(|c| !c.boss && c.pos.distance(p) <= crate::game::STARFALL_RADIUS && progress(c) > 0.7).count()
+        });
+        if crowd >= 3 {
+            want.push(Power::Starfall);
+        }
     }
     let flyers: Vec<_> = g.creeps.iter().filter(|c| c.air && c.hp > c.max_hp * 0.5).collect();
     let flying_risk: i32 = flyers.iter().filter(|c| progress(c) > 0.6).map(|c| c.lives).sum();
-    if flying_risk >= 3 {
+    if flying_risk >= threshold {
         want.push(Power::Skyhook);
     }
     if g.creeps.iter().any(|c| c.invisible && !c.visible() && progress(c) > 0.6) {
@@ -342,8 +357,10 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
 
 /// Refines the affordable gem with the biggest damage number. Returns false if none.
 fn refine_hardest_hitting(g: &mut Game) -> bool {
+    // With gold to spare: never so much that the next special level waits longer.
+    let next_special = (0..g.grid.len()).filter_map(|i| g.special_upgrade_cost(i)).min().unwrap_or(0);
     let best = (0..g.grid.len())
-        .filter(|&i| g.refine_cost(i).is_some_and(|c| g.gold >= c))
+        .filter(|&i| g.refine_cost(i).is_some_and(|c| g.gold >= c + next_special))
         .max_by(|&a, &b| g.stats(g.tower(a).unwrap()).damage.total_cmp(&g.stats(g.tower(b).unwrap()).damage));
     match best {
         Some(i) => {

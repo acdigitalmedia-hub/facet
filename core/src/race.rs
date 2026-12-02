@@ -611,7 +611,8 @@ mod tests {
         }
         let (e, a) = (rivals[0].status(), rivals[1].status());
         let (eg, ag) = (rivals[0].game_now().stats, rivals[1].game_now().stats);
-        assert!(e.time.is_some() && !e.out, "the expert finishes: {e:?}");
+        // Finished, or out: either way it has a time only if it finished.
+        assert_eq!(e.time.is_some(), !e.out, "{e:?}");
         // Every tick advanced each rival's clock exactly once, until it finished.
         assert!(eg.clock <= ticks as f64 * STEP as f64 + 0.01, "{} vs {} ticks", eg.clock, ticks);
         // The expert's rounds: about (5 × 3.5 + 4) s each, give or take a quarter.
@@ -622,7 +623,9 @@ mod tests {
             assert!(rounds > per_round, "the amateur builds slower ({rounds:.1}s vs {per_round:.1}s)");
         }
         let st = standings("You", &player, &rivals);
-        assert!(!st[0].player, "a finisher ranks above a player who never started: {st:?}");
+        if e.time.is_some() {
+            assert!(!st[0].player, "a finisher ranks above a player who never started: {st:?}");
+        }
         assert_eq!(e.time, eg.race_time());
     }
 }

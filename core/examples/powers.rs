@@ -7,7 +7,9 @@ fn main() {
     let (bal, _) = Balance::load();
     let (maps, _) = MapDef::load_all();
     for map in maps.iter().filter(|m| !m.custom) {
-        let mut g = Game::with_options(bal.clone(), map.clone(), 0, 40, vec![], Some(3));
+        let diff = std::env::var("DIFF").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let len = std::env::var("LEN").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+        let mut g = Game::with_options(bal.clone(), map.clone(), diff, len, vec![], Some(3));
         let mut used: Vec<(u32, Power, u32)> = Vec::new();
         let mut blocked_gold = 0;
         loop {

@@ -106,9 +106,9 @@ impl Game {
             return false;
         }
         self.gold -= self.power_price(p);
-        if let Some(u) = self.powers_used.get_mut(p.index()) {
-            *u = true;
-        }
+        // (A run saved mid-wave by an older version has no list yet.)
+        self.powers_used.resize(Power::ALL.len(), false);
+        self.powers_used[p.index()] = true;
         self.stats.powers += 1;
         let col = p.color();
         let mut at = None;

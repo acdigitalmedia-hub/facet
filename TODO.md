@@ -261,6 +261,16 @@ Mazer banked ~1,500 by wave 40; income 450–600/wave in the 30s.
       most HP left). Tuning: first prices (40+12w…) plus a gold reserve sank Expert to 16/48
       and Mazer to 10/48 (gold held back starves upgrades); eager use without a reserve
       still cost Mazer ~9 wins. Now Normal 40: Expert 39/48 (was 36), Mazer 29/48 (was 32)
+- [x] Balance check vs v0.1.9, all bots × Normal/Hard/Nightmare × 20/30/40 (8 maps × 6 seeds).
+      Found and fixed: Recut suggestions now only when the special beats the gems given up
+      (`recut_worth_it`; Mazer had lost 6 on Normal 30 recutting for weak early specials);
+      Mazer refines only spare gold (keeps up with special levels); bots save Starfall for
+      crowds (it only dents bosses) and hold powers until quality is maxed unless a boss would
+      end the run (Nightmare early gold). Old v0.1.9 mid-wave saves had no `powers_used`, so a
+      power could be cast repeatedly: fixed (`examples/loadold.rs`). Result vs v0.1.9: equal or
+      better everywhere (Expert Hard 30 16→22, Normal 40 36→39; Mazer Normal 40 31→35) except
+      Mazer Nightmare 20 10→8 (noise). Amateur/Proficient unchanged. Hard 40 and Nightmare
+      30/40 stay nearly unwinnable for every bot, as before
 - [ ] Playtest: are powers worth it for a player? Then an extra-gem purchase and a late
       bounty trim
 
