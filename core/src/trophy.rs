@@ -146,7 +146,9 @@ pub const ALL: &[Achievement] = &[
     e("daily", "Daily Ritual", "Win a daily challenge."),
     m("devotee", "Devotee", "Win 7 daily challenges."),
     m("racer", "Photo Finish", "Finish first in a race against the Expert."),
-    h("grand_prix", "Grand Prix", "Finish first in a race against every bot at once."),
+    h("grand_prix", "Grand Prix", "Finish first in a race against five rivals."),
+    m("last_standing", "Last One Standing", "Be the last one standing against three or more rivals."),
+    h("survivor", "Sole Survivor", "Win Last One Standing against five Expert rivals."),
     // Medals
     m("cartographer", "Cartographer", "Win on every built-in map."),
     m("gold_medal", "Gold Standard", "Earn a gold medal."),
@@ -178,14 +180,18 @@ pub struct Facts<'a> {
     pub builtin_map: bool,
     /// A wave (0-based) just cleared without losing a life.
     pub clean_wave: Option<u32>,
-    /// Finished first in a settled race that had an Expert rival.
-    pub beat_expert: bool,
-    /// ... against one rival of every skill.
-    pub beat_field: bool,
+    /// Came first in a race that just settled.
+    pub race_won: Option<RaceWin>,
     /// Played on one of the player's own maps (not an editor playtest).
     pub custom_map: bool,
     /// The game speed (1, 2, 4 or 8).
     pub speed: u32,
+}
+
+/// A race the player won.
+pub struct RaceWin {
+    pub contest: crate::game::Contest,
+    pub rivals: Vec<crate::bot::Skill>,
 }
 
 /// Adds this frame's events to the lifetime counts. Returns true if a wave was cleared.
@@ -363,11 +369,21 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
     if g.wave >= 75 {
         hit.push("endless_night");
     }
-    if f.beat_expert {
-        hit.push("racer");
-    }
-    if f.beat_field {
-        hit.push("grand_prix");
+    if let Some(r) = &f.race_won {
+        use crate::bot::Skill;
+        use crate::game::Contest;
+        if r.rivals.contains(&Skill::Expert) {
+            hit.push("racer");
+        }
+        if r.rivals.len() >= 5 {
+            hit.push("grand_prix");
+        }
+        if r.contest == Contest::LastStanding && r.rivals.len() >= 3 {
+            hit.push("last_standing");
+        }
+        if r.contest == Contest::LastStanding && r.rivals.len() >= 5 && r.rivals.iter().all(|&s| s == Skill::Expert) {
+            hit.push("survivor");
+        }
     }
     let mut new = unlock(save, hit, today);
     new.extend(check_records(save, bal, builtin_maps, today));

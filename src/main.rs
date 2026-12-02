@@ -13,6 +13,7 @@ mod menus;
 mod mesh;
 mod nav;
 mod forecast;
+mod rivals;
 mod glyph;
 mod pad;
 mod run;
@@ -35,7 +36,8 @@ use bevy::render::render_resource::BlendState;
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 use facet_core::data::{Balance, MapDef};
 use facet_core::game::{Event, Game, Mutator, Occ, Phase, STEP};
-use facet_core::race::{self, Field, Rival};
+use facet_core::game::Contest;
+use facet_core::race::{self, Rival};
 use facet_core::save::Save;
 use facet_core::{bot, rng, trophy};
 
@@ -189,25 +191,25 @@ impl Sim {
     pub fn start_new(&mut self) {
         let s = &self.save.settings;
         let (diff, muts) = (s.run_diff.min(self.bal.difficulties.len() - 1), s.run_mutators.clone());
-        let field = Field::ALL.get(s.run_race).copied().unwrap_or(Field::Off);
-        self.start(self.map, diff, self.run_length(), muts, field);
+        let (lineup, contest) = (race::parse_lineup(&s.run_rivals), s.run_contest);
+        self.start(self.map, diff, self.run_length(), muts, lineup, contest);
     }
 
-    /// The race opponents of the run in progress.
-    pub fn race_field(&self) -> Field {
-        let skills: Vec<_> = self.rivals.iter().map(|r| r.skill).collect();
-        Field::ALL.into_iter().find(|f| f.skills() == skills).unwrap_or(Field::Off)
+    /// The race rivals' skills in the run in progress.
+    pub fn lineup(&self) -> Vec<bot::Skill> {
+        self.rivals.iter().map(|r| r.skill).collect()
     }
 
-    pub fn start(&mut self, map: usize, diff: usize, length: u32, mutators: Vec<Mutator>, field: Field) {
+    pub fn start(&mut self, map: usize, diff: usize, length: u32, mutators: Vec<Mutator>, lineup: Vec<bot::Skill>, contest: Contest) {
         self.discard_saved_run();
         Self::seed();
         self.test_map = None;
         self.map = map;
         // A race shares one gem seed between everyone.
-        let seed = (field != Field::Off).then(|| rng::gen_range(1u64, u64::MAX));
+        let seed = (!lineup.is_empty()).then(|| rng::gen_range(1u64, u64::MAX));
         self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, length, mutators, seed);
-        self.rivals = race::field(&self.game, &field.skills(), seed.unwrap_or(0));
+        self.game.contest = if lineup.is_empty() { Contest::Showdown } else { contest };
+        self.rivals = race::field(&self.game, &lineup, seed.unwrap_or(0));
         self.daily = None;
         self.screen = Screen::Playing;
         self.acc = 0.0;
@@ -237,8 +239,8 @@ impl Sim {
         } else if self.daily.is_some() {
             self.start_daily();
         } else {
-            let (field, g) = (self.race_field(), &self.game);
-            self.start(self.map, g.diff, g.length, g.mutators.clone(), field);
+            let (lineup, g) = (self.lineup(), &self.game);
+            self.start(self.map, g.diff, g.length, g.mutators.clone(), lineup, g.contest);
         }
     }
 
@@ -512,7 +514,14 @@ fn main() {
     if let Some(e) = &data_err {
         eprintln!("data: {e}");
     }
-    let save = Save::load();
+    let mut save = Save::load();
+    // Lineups replaced the fixed race fields: move an old choice over.
+    if save.settings.run_race > 0 && save.settings.run_rivals.is_empty() {
+        use bot::Skill::*;
+        let skills: &[bot::Skill] = match save.settings.run_race { 1 => &[Amateur], 2 => &[Proficient], 3 => &[Expert], _ => &[Amateur, Proficient, Expert] };
+        save.settings.run_rivals = skills.iter().map(|s| s.name().to_string()).collect();
+    }
+    save.settings.run_race = 0;
     let map = std::env::var("FACET3D_MAP").ok().and_then(|v| v.parse().ok()).unwrap_or(0usize).min(maps.len() - 1);
     let game = Game::new(bal.clone(), maps[map].clone(), 0);
     let mut sim = Sim {
@@ -575,8 +584,10 @@ fn main() {
     // Debug: FACET3D_PLAY=difficulty skips the title; FACET3D_WAVE=n fast-forwards there with the bot.
     if let Some(d) = std::env::var("FACET3D_PLAY").ok().and_then(|v| v.parse().ok()) {
         let length = std::env::var("FACET3D_LEN").ok().and_then(|v| v.parse().ok()).unwrap_or(sim.bal.wave_count());
-        let field = std::env::var("FACET3D_RACE").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|k| Field::ALL.get(k).copied()).unwrap_or(Field::Off);
-        sim.start(map, d, length, Vec::new(), field);
+        // FACET3D_RACE=expert,mazer races those rivals; FACET3D_LAST=1 makes it Last One Standing.
+        let lineup = std::env::var("FACET3D_RACE").map(|v| race::parse_lineup(&v.split(',').map(String::from).collect::<Vec<_>>())).unwrap_or_default();
+        let contest = if std::env::var_os("FACET3D_LAST").is_some() { Contest::LastStanding } else { Contest::Showdown };
+        sim.start(map, d, length, Vec::new(), lineup, contest);
         if let Some(n) = std::env::var("FACET3D_WAVE").ok().and_then(|v| v.parse::<u32>().ok()) {
             let Sim { game: g, rivals, .. } = &mut sim;
             // FACET3D_SKILL=expert: which bot plays the fast-forward (proficient by default).
@@ -947,12 +958,14 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
             // The player's run is over: play the rest of the race out at full speed (a few
             // milliseconds a frame) so the standings fill in.
             let g = &sim.game;
-            if !sim.rivals.is_empty() && (g.phase == Phase::GameOver || (g.phase == Phase::Victory && !g.endless)) {
+            // Last One Standing goes on past the last wave for everyone.
+            let last = g.contest == Contest::LastStanding;
+            if !sim.rivals.is_empty() && (g.phase == Phase::GameOver || (g.phase == Phase::Victory && !g.endless && !last)) {
                 let t0 = std::time::Instant::now();
                 // A watched rival plays on at the normal speed below, to be followed.
                 while t0.elapsed().as_secs_f32() < 0.006 && sim.rivals.iter().any(|r| !r.finished() && !r.watched) {
                     for r in sim.rivals.iter_mut().filter(|r| !r.watched) {
-                        r.tick(0, false, true, false);
+                        r.tick(0, false, true, last);
                     }
                 }
             }
@@ -968,7 +981,8 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
                 sim.acc -= STEP;
                 steps += 1;
                 let g = &sim.game;
-                let (wave, fighting, endless) = (g.wave, g.phase == Phase::Wave, g.endless);
+                let last = g.contest == Contest::LastStanding;
+                let (wave, fighting, endless) = (g.wave, g.phase == Phase::Wave, g.endless || last);
                 let free = matches!(g.phase, Phase::GameOver) || (g.phase == Phase::Victory && !endless);
                 for r in &mut sim.rivals {
                     r.tick(wave, fighting, free, endless);
@@ -1062,17 +1076,18 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     if sim.game.events.iter().any(|e| matches!(e, Event::WaveStart { .. })) {
         st.wave_dmg = sim.game.grid.iter().enumerate().filter_map(|(i, o)| if let Occ::Tower(t) = o { Some((i, t.damage_dealt)) } else { None }).collect();
     }
-    // A finished race: did the player beat a field with the Expert in it?
-    let (mut beat_expert, mut beat_field) = (false, false);
-    let over = matches!(sim.game.phase, Phase::GameOver | Phase::Victory) || st.run_won;
-    if !st.race_checked && over && !sim.rivals.is_empty() && sim.rivals.iter().all(|r| r.finished()) && matches!(sim.game.phase, Phase::GameOver | Phase::Victory) {
+    // A settled race: did the player come first, and against whom? A Showdown settles once
+    // everyone's done; Last One Standing as soon as only one board is left.
+    let mut race_won = None;
+    let last = sim.game.contest == Contest::LastStanding;
+    let done = matches!(sim.game.phase, Phase::GameOver | Phase::Victory) || last;
+    if !st.race_checked && done && !sim.rivals.is_empty() && sim.rivals.iter().all(|r| r.finished()) {
         st.race_checked = true;
         trigger = true;
         let standings = race::standings("You", &sim.game, &sim.rivals);
-        let first = standings.first().is_some_and(|s| s.player);
-        let has = |k: bot::Skill| sim.rivals.iter().any(|r| r.skill == k);
-        beat_expert = first && has(bot::Skill::Expert);
-        beat_field = first && bot::Skill::ALL.iter().all(|&k| has(k));
+        if standings.first().is_some_and(|s| s.player) {
+            race_won = Some(trophy::RaceWin { contest: sim.game.contest, rivals: sim.lineup() });
+        }
     }
     let builtin = sim.test_map.is_none() && sim.maps.iter().any(|m| !m.custom && m.name == sim.game.map.name);
     let custom_map = sim.test_map.is_none() && sim.daily.is_none() && sim.maps.iter().any(|m| m.custom && m.name == sim.game.map.name);
@@ -1095,7 +1110,7 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         }
         if trigger {
             let names: Vec<&str> = maps.iter().filter(|m| !m.custom).map(|m| m.name.as_str()).collect();
-            let facts = trophy::Facts { game: g, won: st.run_won, daily, builtin_map: builtin, clean_wave, beat_expert, beat_field, custom_map, speed: st.speed };
+            let facts = trophy::Facts { game: g, won: st.run_won, daily, builtin_map: builtin, clean_wave, race_won, custom_map, speed: st.speed };
             let new = trophy::check(save, &facts, &names, &today());
             if !new.is_empty() {
                 save.store();
@@ -1103,6 +1118,7 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
             }
         }
     }
+    crate::rivals::update(&mut sim, &mut st.race, &mut audio);
     // Watching a rival: only the board on screen hands its events to the renderer, which
     // drains them, so your own are dropped here (achievements have seen them).
     if sim.watch.is_some() {

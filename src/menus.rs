@@ -702,18 +702,23 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     ui.add_space(10.0);
                     let me = standings.iter().position(|s| s.player).unwrap_or(0);
                     let settled = standings.iter().all(|s| !s.playing || s.player);
-                    let place = ["1st", "2nd", "3rd", "4th"].get(me).copied().unwrap_or("last");
+                    let place = facet_core::race::ordinal(me + 1);
+                    let what = g.contest.name();
                     let head = if !settled {
-                        "Race: the others are still playing…".to_string()
+                        format!("{what}: the others are still playing…")
+                    } else if me == 0 && g.contest == facet_core::game::Contest::LastStanding {
+                        "Last One Standing: you outlasted them all!".to_string()
                     } else if me == 0 {
-                        format!("Race: you finished 1st of {}!", standings.len())
+                        format!("{what}: you finished 1st of {}!", standings.len())
                     } else {
-                        format!("Race: you finished {place} of {}", standings.len())
+                        format!("{what}: you finished {place} of {}", standings.len())
                     };
                     ui.label(RichText::new(head).family(heading()).size(18.0).color(if settled && me == 0 { GOLD } else { INFO }));
                     for (rank, s) in standings.iter().enumerate() {
                         let how = if s.status.out {
-                            format!("Out on wave {}", s.status.wave)
+                            // How long the last wave was held: the tiebreak between boards
+                            // that fell on the same wave.
+                            format!("Out on wave {} (held {:.0}s)", s.status.wave, s.status.survived)
                         } else if s.status.won && s.playing {
                             format!("Endless, wave {}", s.status.wave)
                         } else if s.status.won {
@@ -724,7 +729,10 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         let col = if s.player { GOLD } else { TEXT };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("{}.", rank + 1)).size(15.0).color(DIM));
-                            ui.label(RichText::new(&s.name).size(15.0).family(bold()).color(col));
+                            ui.label(RichText::new(&s.name).size(15.0).family(bold()).color(s.skill.map_or(col, crate::ui::skill_color)));
+                            if let Some(sk) = s.skill {
+                                ui.label(RichText::new(sk.name()).size(12.0).color(DIM));
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if !s.player {
                                     let b = egui::Button::new(RichText::new("Watch").size(13.0).color(INFO)).min_size(V2::new(58.0, 22.0));

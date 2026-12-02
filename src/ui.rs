@@ -13,7 +13,9 @@ use facet_core::color::Color as CColor;
 use facet_core::data::{Balance, Ing, MapDef};
 use facet_core::game::{rgb, Event, FxKind, Game, Kind, Mutator, Phase, Stats, Target, Tower};
 use facet_core::path::{full_route, Cell};
-use facet_core::race::{self, Field};
+use facet_core::game::Contest;
+use facet_core::bot;
+use facet_core::race;
 
 use crate::audio::Audio;
 use crate::menus::{self, Page, Request};
@@ -129,6 +131,8 @@ pub struct UiState {
     pub toasts: Vec<(&'static facet_core::trophy::Achievement, Option<f32>)>,
     /// The race result has been checked for achievements.
     pub race_checked: bool,
+    /// Race: your place, rival notices and wave results.
+    pub race: crate::rivals::RaceUi,
     /// Debug: FACET3D_TOAST has been read.
     pub toast_env_read: bool,
     /// Damage dealt by each tower cell when the current (or last) wave started.
@@ -169,6 +173,7 @@ impl Default for UiState {
             wave_lives: None,
             toasts: Vec::new(),
             race_checked: false,
+            race: Default::default(),
             toast_env_read: false,
             wave_dmg: Vec::new(),
             bare_len: None,
@@ -584,6 +589,10 @@ pub fn interface(
                 sim.forget_saved_run();
                 sim.resume_prompt = false;
             }
+            // Debug: FACET3D_NEWRUN=1 opens the New Run page.
+            if std::env::var_os("FACET3D_NEWRUN").is_some() && !st.new_run && !st.start_run && t < 3.0 {
+                st.new_run = true;
+            }
             // Debug: FACET3D_TROPHIES=1 opens the Trophies page.
             if std::env::var_os("FACET3D_TROPHIES").is_some() && st.page.is_none() && !st.start_run && t < 3.0 {
                 st.page = Some(Page::Trophies);
@@ -613,6 +622,8 @@ pub fn interface(
             let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - PANEL_W, screen.max.y));
             panel(ctx, &mut sim, &mut st, &mut audio, screen, t, &mut clicked);
             hud(ctx, &sim, &mut st, view, &mut clicked);
+            crate::rivals::notes(ctx, &mut st.race, view, t);
+            crate::rivals::wave_strip(ctx, &mut st.race, &sim, view, t);
             let ended = matches!(sim.game.phase, Phase::GameOver | Phase::Victory);
             let watching = sim.watch.is_some();
             if watching {
@@ -950,6 +961,16 @@ fn length_name(i: usize, n: usize) -> &'static str {
     }
 }
 
+/// A rival skill's colour (names, chips, notices).
+pub(crate) fn skill_color(s: bot::Skill) -> Color32 {
+    match s {
+        bot::Skill::Amateur => Color32::from_rgb(130, 200, 120),
+        bot::Skill::Proficient => Color32::from_rgb(110, 170, 235),
+        bot::Skill::Expert => Color32::from_rgb(235, 110, 95),
+        bot::Skill::Mazer => Color32::from_rgb(200, 150, 240),
+    }
+}
+
 /// The New Run page: map, difficulty, length and mutators, then Start.
 #[allow(clippy::too_many_arguments)]
 fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiState, screen: Rect, compact: bool, t: f32, out: &mut UiOut, clicked: &mut bool) {
@@ -1049,18 +1070,66 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     }
     y += rh + gap;
 
-    let fields = Field::ALL;
-    let fi = sim.save.settings.run_race.min(fields.len() - 1);
-    let field = fields[fi];
-    let desc = match field {
-        Field::Off => "Play alone.".to_string(),
-        Field::One(s) => format!("An {} rival plays the same map and the same gems on its own board, wave for wave with you.", s.name().to_lowercase()),
-        Field::All => "Three rivals (amateur, proficient, expert) play the same map and gems, wave for wave with you.".to_string(),
+    // Rivals: one chip per slot (click cycles its skill), then add / remove.
+    let r = row(y);
+    p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 225));
+    p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, "Rivals", FontId::new(17.0, heading()), DIM);
+    let mut lineup = race::parse_lineup(&sim.save.settings.run_rivals);
+    let mut changed = false;
+    let mut x = r.min.x + 150.0;
+    let chip = |ui: &mut egui::Ui, x: f32, text: &str, fill: Color32, color: Color32| {
+        let cw = ui.ctx().fonts_mut(|f| f.layout_no_wrap(text.into(), FontId::proportional(14.0), TEXT).size().x) + 24.0;
+        let cr = Rect::from_min_size(Pos2::new(x, r.center().y - 13.0), V2::new(cw, 26.0));
+        let b = egui::Button::new(RichText::new(text).size(14.0).color(color)).fill(fill).corner_radius(CornerRadius::same(13));
+        (ui.put(cr, b), cw)
     };
-    let tint = if field == Field::Off { DIM } else { INFO };
-    let step = stepper_row(ui, p, row(y), "Race", field.name(), tint, &desc, "race", clicked);
+    for k in 0..lineup.len() {
+        let sk = lineup[k];
+        let (resp, cw) = chip(ui, x, sk.name(), lerp32(skill_color(sk), Color32::BLACK, 0.55), lerp32(skill_color(sk), Color32::WHITE, 0.35));
+        let tip = format!("{}: {}. Click for another skill.", sk.name(), race::skill_blurb(sk));
+        if resp.on_hover_text(tip).nav_clicked() {
+            let i = race::RIVAL_SKILLS.iter().position(|&s| s == sk).unwrap_or(0);
+            lineup[k] = race::RIVAL_SKILLS[(i + 1) % race::RIVAL_SKILLS.len()];
+            changed = true;
+        }
+        x += cw + 8.0;
+    }
+    let plain = Color32::from_rgba_unmultiplied(30, 27, 24, 230);
+    if lineup.len() < race::MAX_RIVALS {
+        let label = if lineup.is_empty() { "+ Add a rival" } else { "+" };
+        let (resp, cw) = chip(ui, x, label, plain, GOLD);
+        if resp.on_hover_text("Add a rival").nav_clicked() {
+            lineup.push(lineup.last().copied().unwrap_or(bot::Skill::Proficient));
+            changed = true;
+        }
+        x += cw + 8.0;
+    }
+    if !lineup.is_empty() {
+        let (resp, _) = chip(ui, x, "−", plain, TEXT);
+        if resp.on_hover_text("Remove the last rival").nav_clicked() {
+            lineup.pop();
+            changed = true;
+        }
+    } else {
+        p.text(Pos2::new(x + 6.0, r.center().y), Align2::LEFT_CENTER, "Play alone, or race up to 5 bots on the same map and gems.", FontId::proportional(13.5), DIM);
+    }
+    if changed {
+        sim.save.settings.run_rivals = lineup.iter().map(|s| s.name().to_string()).collect();
+        *clicked = true;
+    }
+    y += rh + gap;
+
+    let contest = sim.save.settings.run_contest;
+    let desc = match (lineup.is_empty(), contest) {
+        (true, _) => "Add a rival to race.".to_string(),
+        (false, Contest::Showdown) => format!("Everyone plays the same {length} waves, wave for wave. Most lives left at the end wins."),
+        (false, Contest::LastStanding) => format!("Play on past wave {length} into endless. The last board standing wins; a tie goes to whoever held that wave longer."),
+    };
+    let tint = if lineup.is_empty() { DIM } else { INFO };
+    let step = stepper_row(ui, p, row(y), "Mode", contest.name(), tint, &desc, "contest", clicked);
     if step != 0 {
-        sim.save.settings.run_race = (fi as i32 + step).rem_euclid(fields.len() as i32) as usize;
+        let i = Contest::ALL.iter().position(|&c| c == contest).unwrap_or(0) as i32;
+        sim.save.settings.run_contest = Contest::ALL[(i + step).rem_euclid(Contest::ALL.len() as i32) as usize];
     }
     y += rh + gap;
 
@@ -1600,6 +1669,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 let lives_col = if g.lives <= 5 { BAD } else { TEXT };
                 ui.label(RichText::new(format!("{} lives", g.lives)).family(bold()).size(18.0).color(lives_col));
                 ui.label(RichText::new(format!("{} gold", g.gold)).family(bold()).size(18.0).color(GOLD));
+                crate::rivals::rank_line(ui, &st.race, sim, sim.time);
             });
             let bare = match &st.bare_len {
                 Some((name, n)) if *name == g.map.name => *n,
@@ -1680,25 +1750,35 @@ fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool
             let k = if s.player { None } else { sim.rivals.iter().position(|r| r.name == s.name) };
             let state = if s.status.out {
                 format!("Out, wave {}", s.status.wave)
-            } else if s.status.won && !sim.game.endless {
+            } else if s.status.won && !sim.game.endless && sim.game.contest != Contest::LastStanding {
                 "Finished".to_string()
             } else if s.status.fighting {
                 format!("Wave {}", s.status.wave)
             } else {
                 format!("Ready for {}", s.status.wave)
             };
-            let col = if s.player { GOLD } else if s.status.out { alpha(DIM, 0.8) } else { TEXT };
+            let key = if s.player { "You" } else { s.name.as_str() };
+            // A row flashes red for a moment when that board loses lives.
+            let hurt = st.race.flash.get(key).map_or(0.0, |&at| (1.0 - (sim.time - at) / 2.0).max(0.0));
+            let base = if s.player { GOLD } else if s.status.out { alpha(DIM, 0.8) } else { TEXT };
+            let col = lerp32(base, BAD, hurt);
             let peeking = k.is_some() && sim.watch == k;
             ui.label(RichText::new(format!("{}.", rank + 1)).size(14.0).color(DIM));
-            let name = RichText::new(&s.name).size(14.0).family(bold()).color(if peeking { INFO } else { col });
+            let name_col = match s.skill {
+                _ if peeking => INFO,
+                Some(sk) if !s.status.out => lerp32(skill_color(sk), BAD, hurt),
+                _ => col,
+            };
+            let name = RichText::new(&s.name).size(14.0).family(bold()).color(name_col);
             let watching = sim.watch.is_some();
             let resp = ui.add(egui::Label::new(if peeking { name.underline() } else { name }).sense(if k.is_some() || watching { Sense::click() } else { Sense::hover() }));
             ui.label(RichText::new(format!("{} lives", s.status.lives)).size(14.0).color(col));
             ui.label(RichText::new(state).size(13.0).color(DIM));
             ui.end_row();
             if let Some(k) = k {
-                let tip = if peeking { "Back to your board  {Esc|B}" } else { "Watch this board  {O|L3}" };
-                let resp = resp.on_hover_ui(|ui| glyph::rich(ui, tip, 14.0, TEXT));
+                let skill = s.skill.map(|sk| format!("{} ({})\n", sk.name(), race::skill_blurb(sk))).unwrap_or_default();
+                let tip = format!("{skill}{}", if peeking { "Back to your board  {Esc|B}" } else { "Watch this board  {O|L3}" });
+                let resp = resp.on_hover_ui(|ui| glyph::rich(ui, &tip, 14.0, TEXT));
                 if resp.clicked() {
                     st.watch_req = Some(if peeking { None } else { Some(k) });
                     *clicked = true;

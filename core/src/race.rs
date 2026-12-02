@@ -9,11 +9,15 @@
 //!
 //! When the player's run ends, the rest of the field is played out at full speed so the
 //! final standings are known.
+//!
+//! The field is any lineup of 1–[`MAX_RIVALS`] skills. How it's ranked depends on the
+//! [`Contest`]: a Showdown plays the run's waves, Last One Standing plays on into endless
+//! until one board is left. Rivals report what happens on their boards as [`News`].
 
 use std::thread::JoinHandle;
 
 use crate::bot::{self, Skill};
-use crate::game::{Game, Phase};
+use crate::game::{Contest, Game, Kind, Occ, Phase};
 
 /// What a rival's board looks like for the scoreboard.
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,6 +33,61 @@ pub struct Status {
     pub out: bool,
     /// Cleared every wave of the run.
     pub won: bool,
+    /// Seconds into the current wave; for a board that's out, how long it held its last wave.
+    pub survived: f32,
+    /// Damage dealt this run.
+    pub damage: f64,
+    /// Specials forged this run.
+    pub forged: u32,
+}
+
+impl Status {
+    pub fn of(g: &Game) -> Status {
+        Status {
+            cleared: g.wave,
+            wave: g.wave + 1,
+            lives: g.lives.max(0),
+            kills: g.total_kills,
+            fighting: g.phase == Phase::Wave,
+            out: g.phase == Phase::GameOver,
+            won: g.phase == Phase::Victory || g.endless,
+            survived: g.stats.wave_time,
+            damage: g.stats.damage,
+            forged: g.stats.forged,
+        }
+    }
+}
+
+/// Something worth telling the player about a rival's board.
+#[derive(Clone, Debug, PartialEq)]
+pub enum News {
+    /// Forged a special tower (its name).
+    Forged(String),
+    /// Finished a wave (0-based), losing this many lives on it.
+    WaveDone { wave: u32, lost: i32 },
+    /// Ran out of lives on this wave (1-based).
+    Out { wave: u32 },
+    /// Cleared every wave of the run.
+    Finished,
+}
+
+/// The most rivals in one race.
+pub const MAX_RIVALS: usize = 5;
+
+/// Skills offered as rivals, in the order the New Run page cycles through them.
+pub const RIVAL_SKILLS: [Skill; 4] = [Skill::Amateur, Skill::Proficient, Skill::Expert, Skill::Mazer];
+
+/// Rival names (gems), dealt out per race.
+const NAMES: [&str; 12] = ["Opal", "Garnet", "Jasper", "Onyx", "Beryl", "Quartz", "Agate", "Jade", "Peridot", "Zircon", "Coral", "Iolite"];
+
+/// What a skill means, in a few words.
+pub fn skill_blurb(s: Skill) -> &'static str {
+    match s {
+        Skill::Amateur => "learning the ropes",
+        Skill::Proficient => "solid and steady",
+        Skill::Expert => "plans for every wave",
+        Skill::Mazer => "maze first, biggest damage",
+    }
 }
 
 enum State {
@@ -49,6 +108,11 @@ pub struct Rival {
     pub watched: bool,
     state: State,
     status: Status,
+    /// Lives when the current wave started.
+    wave_lives: i32,
+    /// Specials on the board when last counted (to name a new forge).
+    specials: Vec<String>,
+    news: Vec<News>,
 }
 
 /// Saved form of a rival (for saved runs). Rivals that were thinking are saved as they were
@@ -63,9 +127,29 @@ pub struct RivalSave {
 
 impl Rival {
     pub fn new(name: impl Into<String>, skill: Skill, seed: u64, game: Game) -> Rival {
-        let mut r = Rival { name: name.into(), skill, seed, watched: false, state: State::Ready(Box::new(game)), status: Status::default() };
+        let mut r = Rival {
+            name: name.into(),
+            skill,
+            seed,
+            watched: false,
+            state: State::Ready(Box::new(game)),
+            status: Status::default(),
+            wave_lives: 0,
+            specials: Vec::new(),
+            news: Vec::new(),
+        };
         r.refresh();
+        r.news.clear();
+        if let Some((lives, sp)) = r.game().map(|g| (g.lives, specials(g))) {
+            r.wave_lives = lives;
+            r.specials = sp;
+        }
         r
+    }
+
+    /// What happened on this board since the last call.
+    pub fn take_news(&mut self) -> Vec<News> {
+        std::mem::take(&mut self.news)
     }
 
     pub fn status(&self) -> Status {
@@ -102,22 +186,38 @@ impl Rival {
     }
 
     pub fn finished(&self) -> bool {
-        self.status.out || (self.status.won && self.game().is_some_and(|g| !g.endless))
+        // In Last One Standing only running out ends a board.
+        self.status.out || (self.status.won && self.game().is_some_and(|g| !g.endless && g.contest != Contest::LastStanding))
     }
 
     fn refresh(&mut self) {
-        if let State::Ready(g) = &self.state {
-            let won = g.phase == Phase::Victory || g.endless;
-            self.status = Status {
-                cleared: g.wave,
-                wave: g.wave + 1,
-                lives: g.lives.max(0),
-                kills: g.total_kills,
-                fighting: g.phase == Phase::Wave,
-                out: g.phase == Phase::GameOver,
-                won,
-            };
+        let State::Ready(g) = &self.state else { return };
+        let (old, new) = (self.status, Status::of(g));
+        if new.fighting && !old.fighting {
+            self.wave_lives = g.lives;
         }
+        if old.fighting && !new.fighting {
+            self.news.push(News::WaveDone { wave: old.cleared, lost: self.wave_lives - g.lives.max(0) });
+        }
+        if new.forged > old.forged {
+            let now = specials(g);
+            let mut before = std::mem::take(&mut self.specials);
+            for n in &now {
+                if let Some(k) = before.iter().position(|b| b == n) {
+                    before.swap_remove(k);
+                } else {
+                    self.news.push(News::Forged(n.clone()));
+                }
+            }
+            self.specials = now;
+        }
+        if new.out && !old.out {
+            self.news.push(News::Out { wave: new.wave });
+        }
+        if g.phase == Phase::Victory && !g.endless && !(old.won) {
+            self.news.push(News::Finished);
+        }
+        self.status = new;
     }
 
     /// One simulation tick. `player_wave` is the player's current (0-based) wave and
@@ -192,40 +292,36 @@ impl Rival {
     }
 }
 
+/// The names of the specials on a board.
+fn specials(g: &Game) -> Vec<String> {
+    g.grid
+        .iter()
+        .filter_map(|o| match o {
+            Occ::Tower(t) => match t.kind {
+                Kind::Special(r) => Some(g.bal.specials[r].name.clone()),
+                Kind::Gem(_) => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// May a rival on `wave` start it now?
 fn may_start(wave: u32, player_wave: u32, player_fighting: bool, free: bool) -> bool {
     free || wave < player_wave || (wave == player_wave && player_fighting)
 }
 
-/// The opponents offered on the New Run page.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Field {
-    Off,
-    One(Skill),
-    /// One of each skill.
-    All,
+/// Reads a lineup saved as skill names (unknown names are dropped).
+pub fn parse_lineup(names: &[String]) -> Vec<Skill> {
+    names.iter().filter_map(|n| Skill::parse(n)).filter(|s| RIVAL_SKILLS.contains(s)).take(MAX_RIVALS).collect()
 }
 
-impl Field {
-    pub const ALL: [Field; 5] = [Field::Off, Field::One(Skill::Amateur), Field::One(Skill::Proficient), Field::One(Skill::Expert), Field::All];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Field::Off => "Off",
-            Field::One(Skill::Amateur) => "vs Amateur",
-            Field::One(Skill::Proficient) => "vs Proficient",
-            Field::One(Skill::Expert) => "vs Expert",
-            Field::One(Skill::Mazer) => "vs Mazer",
-            Field::All => "vs All Three",
-        }
-    }
-
-    pub fn skills(self) -> Vec<Skill> {
-        match self {
-            Field::Off => Vec::new(),
-            Field::One(s) => vec![s],
-            Field::All => Skill::ALL.to_vec(),
-        }
+/// A lineup in a few words ("vs Expert", "vs 3 rivals").
+pub fn lineup_name(skills: &[Skill]) -> String {
+    match skills {
+        [] => "Off".into(),
+        [s] => format!("vs {}", s.name()),
+        _ => format!("vs {} rivals", skills.len()),
     }
 }
 
@@ -233,13 +329,22 @@ impl Field {
 /// map, difficulty, length, mutators and gem seed).
 pub fn field(start: &Game, skills: &[Skill], seed: u64) -> Vec<Rival> {
     let text = serde_json::to_string(start).expect("game serializes");
+    // Deal out names: a seeded shuffle, so each race has a different cast.
+    let mut names = NAMES.to_vec();
+    let mut x = seed | 1;
+    for i in (1..names.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        names.swap(i, (x % (i as u64 + 1)) as usize);
+    }
     skills
         .iter()
         .enumerate()
         .map(|(k, &s)| {
             let mut g: Game = serde_json::from_str(&text).expect("game deserializes");
             g.bal = start.bal.clone();
-            Rival::new(s.name(), s, seed.wrapping_add(k as u64 * 0x9E37_79B9), g)
+            Rival::new(names[k], s, seed.wrapping_add(k as u64 * 0x9E37_79B9), g)
         })
         .collect()
 }
@@ -248,6 +353,8 @@ pub fn field(start: &Game, skills: &[Skill], seed: u64) -> Vec<Rival> {
 #[derive(Clone, Debug)]
 pub struct Standing {
     pub name: String,
+    /// The rival's skill (None for the player).
+    pub skill: Option<Skill>,
     pub player: bool,
     pub status: Status,
     /// Still playing (the standings aren't final).
@@ -256,29 +363,50 @@ pub struct Standing {
 
 /// Everyone ranked. Players still in the race come first, by lives, then waves cleared (a
 /// long maze makes a wave take longer, so a rival can briefly trail by a wave without doing
-/// worse). Players who ran out of lives follow, by how far they got.
+/// worse). Players who ran out of lives follow, by how far they got; two who fell on the
+/// same wave are split by who held it longer, then by damage dealt.
 pub fn standings(player_name: &str, player: &Game, rivals: &[Rival]) -> Vec<Standing> {
-    let p = Status {
-        cleared: player.wave,
-        wave: player.wave + 1,
-        lives: player.lives.max(0),
-        kills: player.total_kills,
-        fighting: player.phase == Phase::Wave,
-        out: player.phase == Phase::GameOver,
-        won: player.phase == Phase::Victory || player.endless,
-    };
-    let mut v: Vec<Standing> = vec![Standing { name: player_name.into(), player: true, status: p, playing: !p.out && !p.won }];
+    let p = Status::of(player);
+    // In Last One Standing nobody is done until they're out.
+    let last = player.contest == Contest::LastStanding;
+    let mut v: Vec<Standing> = vec![Standing { name: player_name.into(), skill: None, player: true, status: p, playing: !p.out && (last || !p.won) }];
     for r in rivals {
-        v.push(Standing { name: r.name.clone(), player: false, status: r.status(), playing: !r.finished() });
+        v.push(Standing { name: r.name.clone(), skill: Some(r.skill), player: false, status: r.status(), playing: !r.finished() });
     }
-    v.sort_by(|a, b| {
-        a.status
-            .out
-            .cmp(&b.status.out)
-            .then_with(|| if a.status.out { b.status.cleared.cmp(&a.status.cleared) } else { b.status.lives.cmp(&a.status.lives).then(b.status.cleared.cmp(&a.status.cleared)) })
-            .then(b.player.cmp(&a.player))
-    });
+    v.sort_by(order);
     v
+}
+
+/// Who ranks higher (see [`standings`]).
+fn order(a: &Standing, b: &Standing) -> std::cmp::Ordering {
+    let (x, y) = (&a.status, &b.status);
+    x.out
+        .cmp(&y.out)
+        .then_with(|| {
+            if x.out {
+                y.cleared.cmp(&x.cleared).then(y.survived.total_cmp(&x.survived)).then(y.damage.total_cmp(&x.damage))
+            } else {
+                y.lives.cmp(&x.lives).then(y.cleared.cmp(&x.cleared))
+            }
+        })
+        .then(b.player.cmp(&a.player))
+}
+
+/// The player's place (1-based) and the field size.
+pub fn rank(rows: &[Standing]) -> (usize, usize) {
+    (rows.iter().position(|s| s.player).map_or(0, |k| k + 1), rows.len())
+}
+
+/// "1st", "2nd", ...
+pub fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 #[cfg(test)]
@@ -342,5 +470,50 @@ mod tests {
         // On Nightmare the amateur runs out of lives; anyone still in the race ranks above.
         assert!(st[1].status.out && !st[1].player, "{st:?}");
         assert!(st[0].player);
+    }
+
+    /// Played out in Last One Standing, rivals go on past the last wave (endless) until
+    /// they're out, and report their waves, forges and the end on the way.
+    #[test]
+    fn last_standing_plays_into_endless_with_news() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut player = Game::with_options(bal, map, 0, 20, Vec::new(), Some(7));
+        player.contest = Contest::LastStanding;
+        let mut rivals = field(&player, &[Skill::Proficient], 2);
+        assert_eq!(rivals[0].game_now().contest, Contest::LastStanding);
+        let mut news = Vec::new();
+        let mut ticks = 0;
+        while !rivals[0].finished() {
+            rivals[0].tick(0, false, true, true);
+            rivals[0].game_now();
+            news.extend(rivals[0].take_news());
+            ticks += 1;
+            assert!(ticks < 20_000_000, "rival never finished");
+        }
+        let st = rivals[0].status();
+        assert!(st.out, "only running out ends it");
+        assert!(st.cleared > 20, "should have gone on into endless, out on {}", st.wave);
+        let waves = news.iter().filter(|n| matches!(n, News::WaveDone { .. })).count() as u32;
+        assert_eq!(waves, st.cleared + 1, "one report per wave played, the last one lost");
+        assert!(news.iter().any(|n| matches!(n, News::Forged(_))), "a proficient rival forges something: {news:?}");
+        assert!(news.contains(&News::Finished));
+        assert_eq!(news.last(), Some(&News::Out { wave: st.wave }));
+    }
+
+    /// Two boards out on the same wave: the one that held it longer ranks higher, then the
+    /// one that dealt more damage.
+    #[test]
+    fn tiebreak_on_the_same_wave() {
+        let out = |survived: f32, damage: f64| Status { cleared: 30, wave: 31, out: true, survived, damage, ..Default::default() };
+        let mk = |name: &str, status| Standing { name: name.into(), skill: Some(Skill::Expert), player: false, status, playing: false };
+        let mut v = vec![mk("a", out(10.0, 900.0)), mk("b", out(25.0, 100.0)), mk("c", out(10.0, 950.0))];
+        v.push(mk("d", Status { cleared: 28, wave: 29, lives: 3, ..Default::default() }));
+        v.sort_by(order);
+        let order: Vec<&str> = v.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(order, ["d", "b", "c", "a"], "still playing first, then by time held, then damage");
+        assert_eq!(ordinal(1), "1st");
+        assert_eq!(ordinal(12), "12th");
+        assert_eq!(ordinal(23), "23rd");
     }
 }

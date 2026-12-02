@@ -158,6 +158,10 @@ enum Sfx {
     Error,
     Rock,
     Click,
+    /// Race: your place went up / down; a rival ran out of lives.
+    RankUp,
+    RankDown,
+    RivalOut,
     /// Achievement unlocked, by tier: a pop, a chime, a fanfare.
     Achievement(facet_core::trophy::Tier),
 }
@@ -269,6 +273,9 @@ impl Audio {
             notes(&[(69.0, 0.0), (73.0, 0.15), (76.0, 0.3), (81.0, 0.45), (85.0, 0.6), (88.0, 0.75), (93.0, 0.9)], 1.8, 2.5),
         );
         synth(Sfx::Defeat, notes(&[(69.0, 0.0), (65.0, 0.3), (62.0, 0.6), (57.0, 0.9)], 1.6, 2.5));
+        synth(Sfx::RankUp, notes(&[(76.0, 0.0), (83.0, 0.08)], 0.7, 5.0));
+        synth(Sfx::RankDown, notes(&[(71.0, 0.0), (64.0, 0.1)], 0.7, 5.0));
+        synth(Sfx::RivalOut, add(sweep(160.0, 50.0, 0.7, 4.0, sine), notes(&[(57.0, 0.05), (52.0, 0.25)], 1.0, 3.0)));
         {
             use facet_core::trophy::Tier;
             // A soft "pop" under every unlock.
@@ -352,6 +359,21 @@ impl Audio {
     /// The unlock sound for an achievement of this tier.
     pub fn achievement(&mut self, tier: facet_core::trophy::Tier) {
         self.play(Sfx::Achievement(tier), if tier == facet_core::trophy::Tier::Hard { 0.85 } else { 0.7 }, 0.4);
+    }
+
+    /// Race: your place changed.
+    pub fn rank(&mut self, up: bool) {
+        self.play(if up { Sfx::RankUp } else { Sfx::RankDown }, 0.55, 0.5);
+    }
+
+    /// Race: a rival is out.
+    pub fn rival_out(&mut self) {
+        self.play(Sfx::RivalOut, 0.6, 0.3);
+    }
+
+    /// A short victory fanfare (Last One Standing won).
+    pub fn fanfare(&mut self) {
+        self.play(Sfx::Victory, 0.8, 0.0);
     }
 
     pub fn click(&mut self) {

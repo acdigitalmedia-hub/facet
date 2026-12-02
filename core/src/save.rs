@@ -52,8 +52,12 @@ pub struct Settings {
     pub run_diff: usize,
     pub run_length: u32,
     pub run_mutators: Vec<crate::game::Mutator>,
-    /// Race opponents (index into `race::Field::ALL`; 0 = no race).
+    /// Race opponents from before lineups (1–3: one of that skill, 4: one of each). Moved
+    /// into `run_rivals` when the save loads.
     pub run_race: usize,
+    /// Race rivals, as skill names (empty: no race).
+    pub run_rivals: Vec<String>,
+    pub run_contest: crate::game::Contest,
 }
 
 impl Default for Settings {
@@ -75,6 +79,8 @@ impl Default for Settings {
             run_length: 0,
             run_mutators: Vec::new(),
             run_race: 0,
+            run_rivals: Vec::new(),
+            run_contest: crate::game::Contest::Showdown,
         }
     }
 }

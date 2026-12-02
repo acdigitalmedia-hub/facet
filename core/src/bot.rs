@@ -30,7 +30,7 @@ pub enum Skill {
     /// Plays like a maze-first human: builds the maze like the expert, but keeps whichever new
     /// gem shows the biggest damage number, forges any recipe the moment it's ready, buys gem
     /// quality as soon as it can and upgrades the hardest-hitting special. No planning for what
-    /// later waves need. Bench-only (not offered as a race rival): `--skill mazer`.
+    /// later waves need. Offered as a race rival; on the bench it's `--skill mazer`.
     Mazer,
 }
 

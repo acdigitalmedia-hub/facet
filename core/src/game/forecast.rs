@@ -77,6 +77,7 @@ impl Game {
             next_id: self.next_id,
             no_room: self.no_room,
             stats: self.stats,
+            contest: self.contest,
         }
     }
 

@@ -208,6 +208,19 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       (`cargo run --release -p facet-core --example steptime`), so slowdowns are render-side
 - [ ] Playtest: thresholds (Exterminator 5,000, Sharpshooter 150, Less Is More ≤ 10 towers)
 
+## 22. Racing: rival presence, lineups, Last One Standing (2026-12-02)
+- [x] Lineup of 1–5 rivals, each Amateur / Proficient / Expert / Mazer (chips on the New Run
+      page; old "vs …" choice migrated). Rivals get gem names (Opal, Jasper, …) and skill colours
+- [x] Presence: your place on the HUD ("2nd of 4", flashes ▲/▼ with a sound), rival notices
+      (forged X, out on wave N, cleared all waves), results strip after each wave, scoreboard
+      rows flash red when a board loses lives. No rival forecast (user said no)
+- [x] Last One Standing (`Contest` on `Game`): on into endless past the last wave; last board
+      left wins; same-wave tiebreak by time held (`stats.wave_time`), then damage
+      (`stats.damage`). Achievements Last One Standing and Sole Survivor (5 Experts);
+      Grand Prix is now "against five rivals"
+- [ ] Next: Race on a shared clock (bots need human-like build pacing; tune from the user's
+      own build times). Later: ghost race vs your best, then Versus (sending enemies)
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

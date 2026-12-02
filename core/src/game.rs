@@ -407,6 +407,9 @@ pub struct Game {
     /// Counts for achievements (saved with the run).
     #[serde(default)]
     pub stats: RunStats,
+    /// How the race is ranked, when racing (rivals get a copy).
+    #[serde(default)]
+    pub contest: Contest,
 }
 
 /// What the player did this run, for achievements.
@@ -419,6 +422,31 @@ pub struct RunStats {
     pub four_kinds: u32,
     /// Lives lost so far.
     pub lives_lost: i32,
+    /// Seconds into the current wave (on a lost run: how long the last wave was held).
+    pub wave_time: f32,
+    /// Damage dealt by all towers this run (including towers since combined away).
+    pub damage: f64,
+}
+
+/// How a race is ranked (see `race::standings`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub enum Contest {
+    /// Play the run's waves; most lives at the end wins.
+    #[default]
+    Showdown,
+    /// Play on into endless until one board is left.
+    LastStanding,
+}
+
+impl Contest {
+    pub const ALL: [Contest; 2] = [Contest::Showdown, Contest::LastStanding];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Contest::Showdown => "Showdown",
+            Contest::LastStanding => "Last One Standing",
+        }
+    }
 }
 
 fn default_sim_state() -> u64 {
@@ -486,6 +514,7 @@ impl Game {
             next_id: 1,
             no_room: false,
             stats: RunStats::default(),
+            contest: Contest::default(),
             bal,
         };
         g.route = g.route_with(None).expect("waypoints must be connected on an empty map");
@@ -1128,6 +1157,7 @@ impl Game {
 
     fn start_wave(&mut self) {
         self.phase = Phase::Wave;
+        self.stats.wave_time = 0.0;
         self.selected = self.selected.filter(|&i| self.tower(i).is_some());
         let info = self.wave_info(self.wave);
         self.spawn_left = info.count;
@@ -1219,6 +1249,7 @@ impl Game {
         if self.phase != Phase::Wave {
             return;
         }
+        self.stats.wave_time += dt;
 
         // Spawning
         if self.spawn_left > 0 {
@@ -1319,6 +1350,7 @@ impl Game {
                 let d = c.poison_dps * dt;
                 c.hp -= d;
                 c.last_hit = Some(c.poison_src);
+                self.stats.damage += d as f64;
                 if let Occ::Tower(t) = &mut self.grid[c.poison_src] {
                     t.damage_dealt += d;
                 }
@@ -1580,6 +1612,7 @@ impl Game {
         c.struck = true;
         c.flash = 0.08;
         c.last_hit = Some(src);
+        self.stats.damage += d as f64;
         if let Occ::Tower(t) = &mut self.grid[src] {
             t.damage_dealt += d;
         }
