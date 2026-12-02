@@ -123,6 +123,8 @@ pub struct UiState {
     pub confirm_rock: Option<usize>,
     /// A choice menu is open for this tower: what to forge (false), or refine / recut (true).
     pub forge_menu: Option<(usize, bool)>,
+    /// The emergency powers menu is open (controller, during a wave).
+    pub powers_menu: bool,
     /// A text field has keyboard focus (so shortcuts are ignored).
     pub typing: bool,
     /// Upcoming waves played against your board (background thread).
@@ -171,6 +173,7 @@ impl Default for UiState {
             watch_req: None,
             confirm_rock: None,
             forge_menu: None,
+            powers_menu: false,
             typing: false,
             forecast: Default::default(),
             wave_lives: None,
@@ -634,6 +637,7 @@ pub fn interface(
             }
             if !ended && !watching && st.page.is_none() && !st.book {
                 tray(ctx, &mut sim.game, &mut st, view, t, &mut clicked);
+                power_bar(ctx, &mut sim.game, view, &mut clicked);
             } else {
                 st.tray_hover = None;
                 st.tray_top = None;
@@ -684,6 +688,16 @@ pub fn interface(
                 }
                 if let Some(w) = st.watch_req.take() {
                     sim.watch = w.filter(|&k| k < sim.rivals.len());
+                }
+            }
+            if st.powers_menu {
+                if sim.game.phase != Phase::Wave {
+                    st.powers_menu = false;
+                } else if let Some(pick) = menus::powers_menu(ctx, view, &sim.game, &mut clicked) {
+                    if let Some(p) = pick {
+                        sim.game.use_power(p);
+                    }
+                    st.powers_menu = false;
                 }
             }
             if let Some((at, cut)) = st.forge_menu {
@@ -1702,7 +1716,13 @@ fn forecast_advice(g: &Game, f: &facet_core::game::Forecast) -> Option<String> {
     use facet_core::game::Gap;
     let wi = g.wave_info(f.wave);
     let pct = |x: f32| (x * 100.0).round() as i32;
-    Some(match f.gap? {
+    // In a pinch, during the wave, the matching emergency power.
+    let power = match f.gap? {
+        Gap::Detection { .. } => " In a pinch: Revealing Light during the wave.",
+        Gap::AirReach { .. } | Gap::AirDamage => " In a pinch: Skyhook during the wave.",
+        Gap::Damage => " In a pinch: Frost or Starfall during the wave.",
+    };
+    let text = match f.gap? {
         Gap::Detection { seen } if wi.air => format!(
             "They slip by unseen: detectors watch only {}% of their flight line (dashed). Put an Amethyst or Obsidian Eye near it.",
             pct(seen)
@@ -1719,7 +1739,8 @@ fn forecast_advice(g: &Game, f: &facet_core::game::Forecast) -> Option<String> {
         Gap::Damage if wi.armor >= 6.0 => "Heavy armor blunts small hits: Amethyst, Obsidian Eye and poison ignore it.".into(),
         Gap::Damage if wi.boss => "Not enough damage yet. Set your best towers to Strongest so they all focus the boss.".into(),
         Gap::Damage => "Not enough damage yet: stronger gems, quality upgrades or a special will help.".into(),
-    })
+    };
+    Some(format!("{text}{power}"))
 }
 
 /// Top of the board view: wave, lives and gold on the left; game speed on the right.
@@ -2054,6 +2075,51 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
     });
     let top = callouts(ctx, g, &st.forecast, &mut st.forge_menu, view, tray.response.rect.min.y - 8.0, t, clicked);
     st.tray_top = Some(top);
+}
+
+/// Emergency powers, bottom centre during a wave: name, price and key; greyed out (with the
+/// reason) when they can't be used.
+fn power_bar(ctx: &egui::Context, g: &mut Game, view: Rect, clicked: &mut bool) {
+    use facet_core::game::Power;
+    if g.phase != Phase::Wave {
+        return;
+    }
+    let padded = pad::active();
+    egui::Area::new("power_bar".into()).pivot(Align2::CENTER_BOTTOM).fixed_pos(Pos2::new(view.center().x, view.max.y - 14.0)).show(ctx, |ui| {
+        egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(12, 11, 10, 215))
+            .inner_margin(Margin::symmetric(10, 7))
+            .stroke(Stroke::new(1.0, alpha(GOLD, 0.35)))
+            .corner_radius(CornerRadius::same(5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if padded {
+                        glyph::rich(ui, "{p:Y} Powers", 14.0, DIM);
+                    }
+                    for (k, p) in Power::ALL.into_iter().enumerate() {
+                        let blocked = g.power_blocked(p);
+                        let used = g.powers_used.get(k).copied().unwrap_or(false);
+                        let col = c32(p.color());
+                        let price = g.power_price(p);
+                        let key = if padded { String::new() } else { format!("  {{{}|}}", k + 5) };
+                        let label = if used { format!("{} (used)", p.name()) } else { format!("{} · {price}{key}", p.name()) };
+                        let can = blocked.is_none();
+                        let stroke = Stroke::new(1.3, alpha(col, if can { 0.9 } else { 0.25 }));
+                        let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.0), TEXT).size().x + 30.0;
+                        let resp = glyph::button(ui, &label, 14.0, V2::new(w, 30.0), can, Some(stroke), None, Some(if can { lerp32(col, Color32::WHITE, 0.35) } else { DIM }));
+                        let tip = match blocked {
+                            Some(why) => format!("{}\n{}\n{why}.", p.name(), p.desc()),
+                            None => format!("{} ({price} gold)\n{}", p.name(), p.desc()),
+                        };
+                        if resp.on_hover_text(tip).clicked() && can {
+                            g.use_power(p);
+                            *clicked = true;
+                        }
+                    }
+                });
+            });
+    });
 }
 
 /// Reminders above the tray for things that are easy to miss: a gem quality upgrade you can

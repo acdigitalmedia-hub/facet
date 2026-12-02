@@ -155,6 +155,7 @@ pub fn board_mode(sim: &Sim, st: &UiState) -> bool {
         && !st.book
         && st.confirm_rock.is_none()
         && st.forge_menu.is_none()
+        && !st.powers_menu
         && (sim.watch.is_some() || !matches!(sim.game.phase, Phase::GameOver | Phase::Victory))
 }
 
@@ -292,10 +293,14 @@ pub fn gamepad(
         // F on the keyboard: forge its ready recipe; otherwise combine it; otherwise, if a
         // recipe is ready somewhere, jump there (a second press forges); otherwise cycle the
         // targeting of the selected tower.
+        // During a wave, Y opens the emergency powers.
+        let wave = g.phase == Phase::Wave;
         // Several things to do with it (two recipes, or a recipe and a combine): ask which.
         let target = if g.tower(ci).is_some() { Some(ci) } else { g.selected };
         let opts = target.map_or(Vec::new(), |t| crate::ui::forge_options(g, t));
-        if let (Some(at), true) = (target, opts.len() > 1) {
+        if wave {
+            st.powers_menu = true;
+        } else if let (Some(at), true) = (target, opts.len() > 1) {
             g.selected = Some(at);
             st.forge_menu = Some((at, false));
         } else if let (Some(at), Some(&o)) = (target, opts.first()) {
@@ -437,6 +442,8 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
             st.confirm_rock = None;
         } else if st.forge_menu.is_some() {
             st.forge_menu = None;
+        } else if st.powers_menu {
+            st.powers_menu = false;
         } else if st.book {
             st.book = false;
         } else if let Some(p) = st.page {

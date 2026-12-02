@@ -250,8 +250,18 @@ Mazer banked ~1,500 by wave 40; income 450–600/wave in the 30s.
       Recipes, a "Recut for X" card above the tray (Y goes there, Y again recuts), Shift+L,
       controller X on a gem asks Refine or Recut. Mazer recuts for recipes (32/48 unchanged);
       the Expert doesn't (it cost it 36 → 33). Achievement Against the Grain
-- [ ] Next: emergency powers (Starfall, Frost, Revealing Light, Skyhook; priced by wave) for
-      the bank that still swells around waves 32–36; then an extra-gem purchase and a late
+- [x] Emergency powers (`core/src/game/powers.rs`): Starfall (auto-aimed at the thickest
+      crowd nearest the gate, 3× the wave's HP through armor/shields), Frost (all ½ speed 6s),
+      Revealing Light (rest of wave), Skyhook (flyers ½ speed, ×2 damage 8s, incl. arrivals).
+      Once per wave each; `power_costs` base + per_wave × wave (20+5w, 15+4w, 10+3w, 15+4w).
+      Bar at the bottom during waves, keys 5–8, controller Y during a wave opens a menu (Y no
+      longer cycles targeting mid-wave). Forecast advice names the matching power. Full
+      Arsenal achievement. `cargo run --release -p facet-core --example powers -- expert`
+- [x] Bots: Expert/Mazer use powers only when ≥3 lives are about to go (enemies past 85% with
+      most HP left). Tuning: first prices (40+12w…) plus a gold reserve sank Expert to 16/48
+      and Mazer to 10/48 (gold held back starves upgrades); eager use without a reserve
+      still cost Mazer ~9 wins. Now Normal 40: Expert 39/48 (was 36), Mazer 29/48 (was 32)
+- [ ] Playtest: are powers worth it for a player? Then an extra-gem purchase and a late
       bounty trim
 
 ## Done

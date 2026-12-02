@@ -218,6 +218,12 @@
     1500
   ],
   "recut_cost": 25,
+  "power_costs": [
+    { "base": 20, "per_wave": 5 },
+    { "base": 15, "per_wave": 4 },
+    { "base": 10, "per_wave": 3 },
+    { "base": 15, "per_wave": 4 }
+  ],
   "refine_costs": [
     60,
     150,

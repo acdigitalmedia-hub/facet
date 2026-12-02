@@ -514,6 +514,41 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, opts: &[crate::ui::
     out
 }
 
+/// The emergency powers, for the controller (Y during a wave). Returns Some(Some(power)) when
+/// one is picked, Some(None) to close.
+pub fn powers_menu(ctx: &egui::Context, view: Rect, g: &Game, clicked: &mut bool) -> Option<Option<facet_core::game::Power>> {
+    use facet_core::game::Power;
+    nav::group(ctx, Group::Modal);
+    let mut out = None;
+    egui::Area::new("powers_menu".into()).order(egui::Order::Foreground).pivot(Align2::CENTER_CENTER).fixed_pos(view.center()).show(ctx, |ui| {
+        frame().show(ui, |ui| {
+            ui.set_width(400.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Emergency Powers").family(heading()).size(22.0).color(GOLD));
+                small(ui, format!("Each once per wave. You have {} gold.", g.gold), DIM);
+            });
+            ui.add_space(8.0);
+            for p in Power::ALL {
+                let blocked = g.power_blocked(p);
+                let col = c32(p.color());
+                let label = format!("{} ({} gold)", p.name(), g.power_price(p));
+                let resp = glyph::button(ui, &label, 16.0, V2::new(384.0, 32.0), blocked.is_none(), Some(Stroke::new(1.5, alpha(col, 0.8))), None, Some(lerp32(col, Color32::WHITE, 0.3)));
+                ui.vertical_centered(|ui| small(ui, blocked.map_or(p.desc().to_string(), |why| format!("{why}.")), if blocked.is_some() { DIM } else { TEXT }));
+                if resp.nav_clicked() {
+                    out = Some(Some(p));
+                    *clicked = true;
+                }
+            }
+            ui.add_space(4.0);
+            if glyph::button(ui, "Close  {Esc|B}", 15.0, V2::new(384.0, 28.0), true, None, None, None).nav_clicked() {
+                out = Some(None);
+                *clicked = true;
+            }
+        });
+    });
+    out
+}
+
 /// The rock-removal confirmation. Returns Some(true) to remove, Some(false) to cancel.
 pub fn confirm_rock(ctx: &egui::Context, view: Rect, cost: u32, can: bool, clicked: &mut bool) -> Option<bool> {
     nav::group(ctx, Group::Modal);

@@ -279,7 +279,10 @@ impl Rival {
             g.fx.clear();
         }
         match g.phase {
-            Phase::Wave => g.step(),
+            Phase::Wave => {
+                bot::act_as(g, self.skill, self.seed);
+                g.step();
+            }
             Phase::Build => {
                 if self.round_from.is_none() {
                     self.round_from = Some(g.stats.build_time);

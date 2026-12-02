@@ -49,7 +49,7 @@ and knockouts pop up on the right, and each wave ends with everyone's results.
 
 **Trophies:** winning a run without mutators earns a medal for that map, difficulty and run
 length (bronze: a win, silver: half your lives or more left, gold: no lives lost). There are
-53 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
+54 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
 sound), some counted across all your runs. Both are on the title screen under **Trophies**.
 
 **Spending gold:** besides gem quality, select a gem from an earlier round and **Refine** it
@@ -57,6 +57,11 @@ one quality up where it stands, or level up a special tower; levels 4 and 5 are 
 dearer and adding a little less each (`L` / controller `X`, or the button in the side panel).
 **Recut** takes a gem one quality down (25 gold, `Shift+L`, or `X` then pick), for recipes
 that need a low quality once those stop turning up; the game points out recipes a recut away.
+
+**Emergency powers:** during a wave, spend gold on Starfall (strikes the thickest crowd nearest
+your gate), Frost (everything at half speed), Revealing Light (invisible enemies seen) or
+Skyhook (flyers slowed and taking double damage). Each once per wave, priced by the wave
+(keys `5`–`8`, the bar at the bottom, or controller `Y` during a wave).
 
 **Targeting:** select a tower to set what it shoots at: First, Last, Strongest or Weakest.
 

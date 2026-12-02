@@ -11,7 +11,9 @@ use crate::data::{Balance, Ing, MapDef, TowerDef};
 use crate::path::{full_route, Cell};
 
 mod forecast;
+mod powers;
 pub use forecast::{Forecast, Gap};
+pub use powers::{HOOK_DAMAGE, HOOK_SECS, Power, STARFALL_RADIUS};
 
 pub const STEP: f32 = 1.0 / 60.0;
 pub const AURA_RANGE: f32 = 3.0;
@@ -132,6 +134,8 @@ pub enum Event {
     RockRemoved { pos: Vec2 },
     /// A puff of magic: an enemy blinked away, rose again or was summoned.
     Puff { pos: Vec2, color: Color },
+    /// An emergency power was used (Starfall's spot, for the others none).
+    Power { power: Power, pos: Option<Vec2> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
@@ -280,6 +284,9 @@ pub struct Creep {
     pub since_hit: f32,
     pub sprint: f32,
     pub immune: bool,
+    /// Skyhook: seconds of extra damage left.
+    #[serde(default)]
+    pub hooked: f32,
     /// Revive fraction left (0 once it has risen again).
     #[serde(default)]
     pub revive: f32,
@@ -413,6 +420,15 @@ pub struct Game {
     /// Building is on hold (a paused Race: no planning on a stopped clock).
     #[serde(skip)]
     pub hold: bool,
+    /// Emergency powers used this wave (by `Power::index`).
+    #[serde(default)]
+    pub powers_used: Vec<bool>,
+    /// Revealing Light is on for this wave.
+    #[serde(default)]
+    pub light: bool,
+    /// Skyhook: seconds left in which arriving flyers get hooked too.
+    #[serde(default)]
+    pub hook_t: f32,
 }
 
 /// What the player did this run, for achievements.
@@ -434,6 +450,8 @@ pub struct RunStats {
     pub recut: u32,
     /// Recuts that made a recipe ready.
     pub recut_ready: u32,
+    /// Emergency powers used.
+    pub powers: u32,
     /// Game seconds since the run began (building and waves; not after it's over). Races
     /// are timed on it.
     /// (f64: summed 60 times a second for an hour, an f32 would drift by seconds.)
@@ -552,6 +570,9 @@ impl Game {
             stats: RunStats::default(),
             contest: Contest::default(),
             hold: false,
+            powers_used: Vec::new(),
+            light: false,
+            hook_t: 0.0,
             bal,
         };
         g.route = g.route_with(None).expect("waypoints must be connected on an empty map");
@@ -1330,6 +1351,9 @@ impl Game {
     fn start_wave(&mut self) {
         self.phase = Phase::Wave;
         self.stats.wave_time = 0.0;
+        self.powers_used = vec![false; Power::ALL.len()];
+        self.light = false;
+        self.hook_t = 0.0;
         self.selected = self.selected.filter(|&i| self.tower(i).is_some());
         let info = self.wave_info(self.wave);
         self.spawn_left = info.count;
@@ -1390,8 +1414,20 @@ impl Game {
             summon_t: k.summon_every * 0.5,
             summoned: 0,
             rally: k.rally,
+            hooked: 0.0,
         });
         self.next_id += 1;
+        // A Skyhook still active catches newly arrived flyers too.
+        if self.hook_t > 0.0
+            && let Some(c) = self.creeps.last_mut()
+            && c.air
+        {
+            c.hooked = self.hook_t;
+            if !c.unslowable && !c.immune {
+                c.slow = c.slow.max(0.5);
+                c.slow_t = c.slow_t.max(self.hook_t);
+            }
+        }
     }
 
     /// After winning, keep playing endless waves.
@@ -1423,6 +1459,10 @@ impl Game {
             return;
         }
         self.stats.wave_time += dt;
+        self.hook_t = (self.hook_t - dt).max(0.0);
+        for c in &mut self.creeps {
+            c.hooked = (c.hooked - dt).max(0.0);
+        }
 
         // Spawning
         if self.spawn_left > 0 {
@@ -1453,7 +1493,7 @@ impl Game {
                 continue;
             }
             let seen = detectors.iter().any(|(p, r)| p.distance(c.pos) <= *r) || tower_spots.iter().any(|p| p.distance(c.pos) <= SEE_NEAR);
-            c.revealed = if seen { REVEAL_LINGER } else { (c.revealed - dt).max(0.0) };
+            c.revealed = if seen || self.light { REVEAL_LINGER } else { (c.revealed - dt).max(0.0) };
         }
 
         // Menders heal their neighbours. Heals don't stack (a pack of menders heals no faster
@@ -1778,7 +1818,8 @@ impl Game {
         } else {
             2.0 - 0.94f32.powf(-armor)
         };
-        let d = dmg * mult;
+        // Skyhooked flyers take extra damage.
+        let d = dmg * mult * if c.hooked > 0.0 { HOOK_DAMAGE } else { 1.0 };
         let absorbed = d.min(c.shield);
         c.shield -= absorbed;
         c.hp -= d - absorbed;

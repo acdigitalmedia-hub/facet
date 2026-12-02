@@ -765,6 +765,8 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
             st.confirm_rock = None;
         } else if st.forge_menu.is_some() {
             st.forge_menu = None;
+        } else if st.powers_menu {
+            st.powers_menu = false;
         } else if st.page.is_none() && !st.book && sim.watch.is_some() {
             // Watching a rival: back to your own board.
             sim.watch = None;
@@ -779,7 +781,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         }
         return;
     }
-    if st.forge_menu.is_some() {
+    if st.forge_menu.is_some() || st.powers_menu {
         return;
     }
     if let Some(rock) = st.confirm_rock {
@@ -814,6 +816,12 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     let g = &mut sim.game;
     if input.just_pressed(KeyCode::KeyU) {
         g.buy_luck();
+    }
+    // 5–8: emergency powers (during a wave).
+    for (key, p) in [KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8].into_iter().zip(facet_core::game::Power::ALL) {
+        if input.just_pressed(key) {
+            g.use_power(p);
+        }
     }
     // F: forge the selected tower's ready recipe; otherwise select a gem that has one, so a
     // second press forges it there.

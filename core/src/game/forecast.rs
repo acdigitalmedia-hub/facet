@@ -79,6 +79,9 @@ impl Game {
             stats: self.stats,
             contest: self.contest,
             hold: false,
+            powers_used: self.powers_used.clone(),
+            light: self.light,
+            hook_t: self.hook_t,
         }
     }
 

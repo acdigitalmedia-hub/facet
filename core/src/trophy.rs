@@ -139,6 +139,7 @@ pub const ALL: &[Achievement] = &[
     // Gold
     e("hoard", "Dragon's Hoard", "Hold 750 gold at once."),
     e("all_in", "All In", "Start a boss wave with less than 10 gold to your name."),
+    m("arsenal", "Full Arsenal", "Use all four emergency powers in one wave."),
     // Over many runs
     e("quarry", "Quarryman", "Remove 50 rocks across all your runs."),
     m("gem_cutter", "Gem Cutter", "Combine gems 25 times across all your runs."),
@@ -335,6 +336,9 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
     }
     if towers().any(|t| t.kills >= 150) {
         hit.push("sharpshooter");
+    }
+    if g.powers_used.len() == 4 && g.powers_used.iter().all(|&u| u) {
+        hit.push("arsenal");
     }
     if g.stats.refined > 0 {
         hit.push("polished");

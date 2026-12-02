@@ -92,7 +92,49 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
             }
             true
         }
+        // During a wave the stronger bots reach for emergency powers when it gets close; the
+        // caller keeps stepping either way.
+        Phase::Wave => {
+            if matches!(skill, Skill::Expert | Skill::Mazer) {
+                wave_powers(g);
+            }
+            false
+        }
         _ => false,
+    }
+}
+
+/// Emergency powers, when enemies are about to get through: Frost and Starfall when several
+/// (or a boss) are near the gate, Skyhook when flyers are well on their way, Revealing Light
+/// when unseen enemies are getting far.
+fn wave_powers(g: &mut Game) {
+    use crate::game::Power;
+    if g.creeps.is_empty() {
+        return;
+    }
+    let route = g.route.len().max(1) as f32;
+    let at = |w: (i32, i32)| glam::Vec2::new(w.0 as f32 + 0.5, w.1 as f32 + 0.5);
+    let (start, exit) = (at(g.map.waypoints[0]), at(*g.map.waypoints.last().unwrap()));
+    let span = start.distance(exit).max(1.0);
+    let progress = |c: &crate::game::Creep| if c.air { 1.0 - c.pos.distance(exit) / span } else { c.traveled / route };
+    // Lives about to be lost: enemies on the last stretch with most of their health left.
+    let at_risk: i32 = g.creeps.iter().filter(|c| c.hp > c.max_hp * 0.4 && progress(c) > 0.85).map(|c| c.lives).sum();
+    let mut want = Vec::new();
+    if at_risk >= 3 {
+        want.extend([Power::Frost, Power::Starfall]);
+    }
+    let flyers: Vec<_> = g.creeps.iter().filter(|c| c.air && c.hp > c.max_hp * 0.5).collect();
+    let flying_risk: i32 = flyers.iter().filter(|c| progress(c) > 0.6).map(|c| c.lives).sum();
+    if flying_risk >= 3 {
+        want.push(Power::Skyhook);
+    }
+    if g.creeps.iter().any(|c| c.invisible && !c.visible() && progress(c) > 0.6) {
+        want.push(Power::Light);
+    }
+    for p in want {
+        if g.power_blocked(p).is_none() {
+            g.use_power(p);
+        }
     }
 }
 

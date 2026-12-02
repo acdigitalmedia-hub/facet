@@ -353,6 +353,10 @@ pub struct Balance {
     pub tier_damage_mult: Vec<f32>,
     pub range_per_rank: f32,
     pub luck_costs: Vec<u32>,
+    /// Emergency powers (Starfall, Frost, Revealing Light, Skyhook, in that order): the price
+    /// is `base + per_wave × wave number`.
+    #[serde(default = "default_power_costs")]
+    pub power_costs: Vec<PowerCost>,
     pub luck_odds: Vec<Vec<u32>>,
     pub gems: Vec<TowerDef>,
     pub specials: Vec<TowerDef>,
@@ -530,4 +534,14 @@ mod erased {
 
 fn default_recut_cost() -> u32 {
     25
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct PowerCost {
+    pub base: u32,
+    pub per_wave: u32,
+}
+
+fn default_power_costs() -> Vec<PowerCost> {
+    [(20, 5), (15, 4), (10, 3), (15, 4)].into_iter().map(|(base, per_wave)| PowerCost { base, per_wave }).collect()
 }

@@ -158,6 +158,8 @@ enum Sfx {
     Error,
     Rock,
     Click,
+    /// An emergency power.
+    Power(facet_core::game::Power),
     /// Race: your place went up / down; a rival ran out of lives.
     RankUp,
     RankDown,
@@ -273,6 +275,20 @@ impl Audio {
             notes(&[(69.0, 0.0), (73.0, 0.15), (76.0, 0.3), (81.0, 0.45), (85.0, 0.6), (88.0, 0.75), (93.0, 0.9)], 1.8, 2.5),
         );
         synth(Sfx::Defeat, notes(&[(69.0, 0.0), (65.0, 0.3), (62.0, 0.6), (57.0, 0.9)], 1.6, 2.5));
+        {
+            use facet_core::game::Power;
+            // Starfall: a falling whistle, then the impact.
+            let mut star = vec![0.0; len(1.6)];
+            mix(&mut star, &sweep(2400.0, 500.0, 0.55, 1.5, tri).into_iter().map(|s| s * 0.35).collect::<Vec<_>>(), 0.0, 1.0, false);
+            mix(&mut star, &add(noise(1.0, 3.5, 0.1), sweep(110.0, 35.0, 1.0, 2.8, sine)), 0.5, 1.0, false);
+            synth(Sfx::Power(Power::Starfall), star);
+            // Frost: a crackle of high glassy notes.
+            synth(Sfx::Power(Power::Frost), add(notes(&[(96.0, 0.0), (100.0, 0.04), (103.0, 0.08), (108.0, 0.12), (103.0, 0.2)], 1.0, 4.5), noise(0.6, 6.0, 0.9).into_iter().map(|s| s * 0.12).collect()));
+            // Revealing Light: a bright chord swelling.
+            synth(Sfx::Power(Power::Light), notes(&[(76.0, 0.0), (80.0, 0.05), (83.0, 0.1), (88.0, 0.15), (92.0, 0.25)], 1.8, 1.8));
+            // Skyhook: a whoosh pulling down, and a thud.
+            synth(Sfx::Power(Power::Skyhook), add(sweep(900.0, 120.0, 0.6, 2.0, square).into_iter().map(|s| s * 0.4).collect(), sweep(90.0, 40.0, 0.5, 6.0, sine)));
+        }
         synth(Sfx::RankUp, notes(&[(76.0, 0.0), (83.0, 0.08)], 0.7, 5.0));
         synth(Sfx::RankDown, notes(&[(71.0, 0.0), (64.0, 0.1)], 0.7, 5.0));
         synth(Sfx::RivalOut, add(sweep(160.0, 50.0, 0.7, 4.0, sine), notes(&[(57.0, 0.05), (52.0, 0.25)], 1.0, 3.0)));
@@ -416,6 +432,7 @@ impl Audio {
             Event::RockRemoved { .. } => self.play(Sfx::Rock, 0.7, 0.0),
             Event::Puff { .. } => self.play(Sfx::Zap, 0.25, 0.2),
             Event::Impact { .. } => {}
+            Event::Power { power, .. } => self.play(Sfx::Power(*power), 0.9, 0.0),
         }
     }
 }

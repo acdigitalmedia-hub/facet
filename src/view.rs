@@ -868,6 +868,22 @@ pub fn sync(
             Event::Splash { pos, color, radius } => {
                 shockwave(commands, gfx, mats, ground_at(pos), color, radius, 0.35);
             }
+            Event::Power { power: facet_core::game::Power::Starfall, pos: Some(pos) } => {
+                // Falling stars: pillars of light around the spot, then the blast.
+                let color = facet_core::game::Power::Starfall.color();
+                let r = facet_core::game::STARFALL_RADIUS;
+                for k in 0..7 {
+                    let a = k as f32 * 2.4;
+                    let d = if k == 0 { 0.0 } else { r * 0.55 };
+                    let p = ground_at(pos + facet_core::game::GVec2::new(a.cos() * d, a.sin() * d));
+                    pillar(commands, gfx, mats, p, color, 0.7);
+                }
+                let base = ground_at(pos);
+                let m = gfx.mat(mats, color, 2, 12.0);
+                burst(commands, gfx, m, base + Vec3::Y * 0.4, 50, 5.0, 0.08, time);
+                smoke(commands, gfx, mats, base, 8, 0.5, time);
+                shockwave(commands, gfx, mats, base, color, r, 0.6);
+            }
             Event::Place { pos, .. } | Event::RockRemoved { pos } => {
                 let base = ground_at(pos) + Vec3::Y * 0.1;
                 let dust = gfx.mat(mats, CColor::new(0.6, 0.55, 0.45, 1.0), 1, 0.0);
