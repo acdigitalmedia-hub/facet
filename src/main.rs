@@ -855,6 +855,7 @@ fn apply_settings(
     audio.music_on = sim.save.music;
     audio.sfx_on = sim.save.sfx;
     audio.music_gain = s.music_volume;
+    audio.classic = s.classic_music;
     audio.sfx_gain = s.sfx_volume;
     if let Ok(mut w) = windows.single_mut() {
         // Under gamescope the window always fills the screen, so take its real size.

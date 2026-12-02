@@ -203,6 +203,8 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] 3D: Bevy prototype → full port (egui UI, title, panel, recipe book, overlays)
 - [x] Camera reset / top-down views; fixed road + live path dots; steady health bars
 - [x] CC0 creature models (Quaternius), Kenney SFX, Junkala music with crossfades, effects pass
+- [x] New, calmer soundtrack (Settings → Soundtrack, Classic kept): editor, final-wave and late-wave
+      music, victory/defeat stings and results loops
 - [x] Crossroads 4th checkpoint; smoothed roads and path dots
 
 ## Notes

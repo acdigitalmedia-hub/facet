@@ -114,6 +114,18 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                     nav::slider(&r, &mut s.music_volume);
                 });
                 ui.end_row();
+                label(ui, "Soundtrack");
+                ui.horizontal(|ui| {
+                    for (classic, name) in [(false, "New"), (true, "Classic")] {
+                        if ui.selectable_label(s.classic_music == classic, RichText::new(name).size(15.0)).nav_clicked() {
+                            s.classic_music = classic;
+                            *clicked = true;
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("New: calmer tracks, with victory, defeat, final-wave and late-wave music. Classic: the original soundtrack.");
+                ui.end_row();
                 label(ui, "Sound effects");
                 ui.horizontal(|ui| {
                     let r = ui.checkbox(sfx, "");

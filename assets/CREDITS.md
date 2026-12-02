@@ -10,7 +10,10 @@ Everything here is CC0 (public domain). No attribution is required, but credit i
   (shared texture atlas split out of each glTF).
 - **Sound effects** – Kenney "Impact Sounds", "Interface Sounds" and "RPG Audio" (CC0),
   https://kenney.nl. License files are in `sfx/`.
-- **Music** – Juhani Junkala (SubspaceAudio), CC0, https://opengameart.org/users/subspaceaudio:
+- **Music (new soundtrack, `music/new/`)** – made for Facet with an AI music generator from prompts
+  written for the game, then cut into seamless loops and short stings with `scripts/music/`.
+- **Music (classic soundtrack, Settings → Soundtrack → Classic)** – Juhani Junkala (SubspaceAudio), CC0,
+  https://opengameart.org/users/subspaceaudio:
   - `title.ogg` – JRPG Theme [Loop Ready]
   - `build_meadow.ogg` – Grasslands; `build_marsh.ogg` – Prairie Nights (JRPG Pack #1 Exploration)
   - `build_autumn.ogg` – A Place I Call Home; `build_snow.ogg` – Innocence (JRPG Pack #4 Calm)

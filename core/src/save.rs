@@ -30,6 +30,8 @@ pub enum Quality {
 pub struct Settings {
     /// 0..1
     pub music_volume: f32,
+    /// Play the original soundtrack instead of the new one.
+    pub classic_music: bool,
     /// 0..1
     pub sfx_volume: f32,
     pub fullscreen: bool,
@@ -58,6 +60,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             music_volume: 0.8,
+            classic_music: false,
             sfx_volume: 0.8,
             fullscreen: false,
             quality: Quality::High,

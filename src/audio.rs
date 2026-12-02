@@ -1,4 +1,4 @@
-//! Sound: recorded CC0 effects (Kenney) and music (Juhani Junkala) from `assets/`, plus a few
+//! Sound: recorded CC0 effects (Kenney) and music from `assets/`, plus a few
 //! synthesized effects (shots, zaps, gongs, fanfares) that are generated at startup.
 
 use std::f32::consts::TAU;
@@ -164,19 +164,39 @@ enum Sfx {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Mood {
     Title,
+    Editor,
     Build(String),
+    /// A regular wave (0-based number).
     Wave(u32),
     Boss,
+    /// The last wave of the run (`boss` if it has one).
+    Final { wave: u32, boss: bool },
+    /// The run is over; the theme is the map's, for the classic soundtrack.
+    End { won: bool, theme: String },
 }
 
+/// Victory/defeat stings in the new soundtrack: file and length in seconds. The results music
+/// waits until the sting has nearly rung out.
+const STINGS: [(&str, f32); 2] = [("victory_sting", 8.4), ("defeat_sting", 9.8)];
+
 impl Mood {
-    fn track(&self) -> String {
-        match self {
-            Mood::Title => "title".into(),
-            Mood::Build(theme) => format!("build_{theme}"),
-            Mood::Wave(n) => if n % 2 == 0 { "wave1".into() } else { "wave2".into() },
-            Mood::Boss => "boss".into(),
-        }
+    /// The track file (without folder or extension) for this mood in the chosen soundtrack.
+    /// The classic soundtrack has fewer tracks and plays what it always did.
+    fn track(&self, classic: bool) -> String {
+        let wave = |n: u32| if n % 2 == 0 { "wave1" } else { "wave2" };
+        let name = match (self, classic) {
+            (Mood::Title, _) | (Mood::Editor, true) => "title".into(),
+            (Mood::Editor, false) => "editor".into(),
+            (Mood::Build(theme), _) | (Mood::End { theme, .. }, true) => format!("build_{theme}"),
+            // Long runs: from wave 21 the late theme takes every other wave.
+            (Mood::Wave(n), false) if *n >= 20 && n % 2 == 0 => "wave_late".into(),
+            (Mood::Wave(n), _) => wave(*n).into(),
+            (Mood::Boss, _) | (Mood::Final { boss: true, .. }, true) => "boss".into(),
+            (Mood::Final { wave: n, .. }, true) => wave(*n).into(),
+            (Mood::Final { .. }, false) => "final_wave".into(),
+            (Mood::End { won, .. }, false) => if *won { "victory" } else { "defeat" }.into(),
+        };
+        if classic { format!("music/{name}.ogg") } else { format!("music/new/{name}.ogg") }
     }
 }
 
@@ -192,6 +212,11 @@ pub struct Audio {
     tracks: HashMap<String, Handle<AudioSource>>,
     pub music_on: bool,
     pub sfx_on: bool,
+    /// Play the original soundtrack instead of the new one.
+    pub classic: bool,
+    /// A victory/defeat sting to start (index into `STINGS`), and when the music may resume.
+    sting: Option<usize>,
+    hold_until: f32,
     /// Volume multipliers from the settings (0..1).
     pub music_gain: f32,
     pub sfx_gain: f32,
@@ -267,18 +292,15 @@ impl Audio {
         rec(Sfx::Rock, &["impactMining_001"]);
         rec(Sfx::Click, &["click_002"]);
 
-        let mut tracks = HashMap::new();
-        let mut names: Vec<String> = vec!["title".into(), "wave1".into(), "wave2".into(), "boss".into()];
-        names.extend(THEMES.iter().map(|t| format!("build_{t}")));
-        for n in names {
-            let h = server.load(format!("music/{n}.ogg"));
-            tracks.insert(n, h);
-        }
+        let _ = server;
         Audio {
             sounds,
-            tracks,
+            tracks: HashMap::new(),
             music_on,
             sfx_on,
+            classic: false,
+            sting: None,
+            hold_until: 0.0,
             music_gain: 0.8,
             sfx_gain: 0.8,
             current: None,
@@ -331,8 +353,14 @@ impl Audio {
             Event::WaveStart { boss: false, .. } => self.play(Sfx::WaveStart, 0.45, 0.0),
             Event::WaveStart { boss: true, .. } => self.play(Sfx::BossWave, 0.85, 0.0),
             Event::WaveClear => self.play(Sfx::WaveClear, 0.6, 0.0),
-            Event::Victory => self.play(Sfx::Victory, 0.8, 0.0),
-            Event::Defeat => self.play(Sfx::Defeat, 0.8, 0.0),
+            Event::Victory | Event::Defeat => {
+                let won = matches!(e, Event::Victory);
+                if self.music_on && !self.classic {
+                    self.sting = Some(if won { 0 } else { 1 });
+                } else {
+                    self.play(if won { Sfx::Victory } else { Sfx::Defeat }, 0.8, 0.0);
+                }
+            }
             Event::Error => self.play(Sfx::Error, 0.5, 0.15),
             Event::RockRemoved { .. } => self.play(Sfx::Rock, 0.7, 0.0),
             Event::Puff { .. } => self.play(Sfx::Zap, 0.25, 0.2),
@@ -344,21 +372,27 @@ impl Audio {
 /// The music that fits the current screen and game state.
 fn mood(sim: &crate::Sim) -> Mood {
     let g = &sim.game;
+    let t = g.map.theme.as_str();
+    let theme = if THEMES.contains(&t) { t.to_string() } else { "meadow".into() };
     match sim.screen {
-        crate::Screen::Title | crate::Screen::Editor => Mood::Title,
-        crate::Screen::Playing => match g.phase {
-            Phase::Wave if g.creeps.iter().any(|c| c.boss) || g.wave_info(g.wave).boss => Mood::Boss,
-            Phase::Wave => Mood::Wave(g.wave),
-            _ => {
-                let t = g.map.theme.as_str();
-                Mood::Build(if THEMES.contains(&t) { t.to_string() } else { "meadow".into() })
+        crate::Screen::Title => Mood::Title,
+        crate::Screen::Editor => Mood::Editor,
+        crate::Screen::Playing => {
+            let boss = g.creeps.iter().any(|c| c.boss) || g.wave_info(g.wave).boss;
+            match g.phase {
+                Phase::Wave if !g.endless && g.wave + 1 == g.length => Mood::Final { wave: g.wave, boss },
+                Phase::Wave if boss => Mood::Boss,
+                Phase::Wave => Mood::Wave(g.wave),
+                Phase::Victory => Mood::End { won: true, theme },
+                Phase::GameOver => Mood::End { won: false, theme },
+                _ => Mood::Build(theme),
             }
-        },
+        }
     }
 }
 
 /// Plays queued sounds and crossfades the music to fit the game.
-pub fn flush(mut commands: Commands, time: Res<Time>, sim: Res<crate::Sim>, mut audio: ResMut<Audio>, mut sinks: Query<&mut AudioSink>) {
+pub fn flush(mut commands: Commands, time: Res<Time>, server: Res<AssetServer>, sim: Res<crate::Sim>, mut audio: ResMut<Audio>, mut sinks: Query<&mut AudioSink>) {
     let audio = &mut *audio;
     audio.now = time.elapsed_secs();
     let dt = time.delta_secs().min(0.1);
@@ -375,14 +409,27 @@ pub fn flush(mut commands: Commands, time: Res<Time>, sim: Res<crate::Sim>, mut 
 
     // Music: fade the old track out while the new one fades in.
     let audio_music_gain = audio.music_gain * 1.25;
-    let want = if audio.music_on { Some(mood(&sim).track()) } else { None };
+    // A victory/defeat sting plays alone; the results music comes in as it rings out.
+    if let Some(k) = audio.sting.take() {
+        let (name, secs) = STINGS[k];
+        let h: Handle<AudioSource> = server.load(format!("music/new/{name}.ogg"));
+        let volume = Volume::Linear(MUSIC_VOLUME * audio_music_gain * 1.1);
+        commands.spawn((AudioPlayer(h), PlaybackSettings { mode: PlaybackMode::Despawn, volume, ..default() }));
+        audio.hold_until = audio.now + secs - 2.0;
+    }
+    let held = audio.now < audio.hold_until;
+    let want = if audio.music_on && !held { Some(mood(&sim).track(audio.classic)) } else { None };
+    if held && let Some(cur) = &mut audio.current {
+        // Clear the way for the sting quickly.
+        cur.vol = cur.vol.min(0.35);
+    }
     if audio.current.as_ref().map(|p| &p.track) != want.as_ref() {
         if let Some(old) = audio.current.take() {
             audio.fading.push(old);
         }
-        if let Some(track) = want
-            && let Some(h) = audio.tracks.get(&track)
-        {
+        if let Some(track) = want {
+            // Tracks load the first time they're wanted.
+            let h = audio.tracks.entry(track.clone()).or_insert_with(|| server.load(track.clone())).clone();
             let entity = commands
                 .spawn((AudioPlayer(h.clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(0.0), ..default() }))
                 .id();
@@ -406,4 +453,34 @@ pub fn flush(mut commands: Commands, time: Res<Time>, sim: Res<crate::Sim>, mut 
         }
         true
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every track a mood can ask for exists, in both soundtracks.
+    #[test]
+    fn music_files_exist() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let mut moods = vec![Mood::Title, Mood::Editor, Mood::Boss];
+        for t in THEMES {
+            moods.push(Mood::Build(t.into()));
+            moods.push(Mood::End { won: true, theme: t.into() });
+            moods.push(Mood::End { won: false, theme: t.into() });
+        }
+        for n in [0, 1, 20, 21] {
+            moods.push(Mood::Wave(n));
+            moods.push(Mood::Final { wave: n, boss: n % 2 == 0 });
+        }
+        for m in &moods {
+            for classic in [false, true] {
+                let p = m.track(classic);
+                assert!(assets.join(&p).is_file(), "{m:?} (classic {classic}) wants missing {p}");
+            }
+        }
+        for (name, _) in STINGS {
+            assert!(assets.join(format!("music/new/{name}.ogg")).is_file());
+        }
+    }
 }
