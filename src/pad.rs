@@ -277,8 +277,12 @@ pub fn gamepad(
                 g.selected = Some(sel);
                 if g.is_rock(sel) {
                     st.confirm_rock = Some(sel);
+                } else if g.recut_cost(sel).is_some() {
+                    // A gem that can go up or down: ask (Refine is first, so X then A refines).
+                    st.forge_menu = Some((sel, true));
                 } else {
-                    g.upgrade_special(sel);
+                    // Refine a gem, or level up a special.
+                    g.upgrade(sel);
                 }
             }
         }
@@ -293,13 +297,22 @@ pub fn gamepad(
         let opts = target.map_or(Vec::new(), |t| crate::ui::forge_options(g, t));
         if let (Some(at), true) = (target, opts.len() > 1) {
             g.selected = Some(at);
-            st.forge_menu = Some(at);
+            st.forge_menu = Some((at, false));
         } else if let (Some(at), Some(&o)) = (target, opts.first()) {
             crate::ui::apply_forge_option(g, at, o);
         } else if let Some((_, at)) = g.ready_forge() {
             g.selected = Some(at);
             cur = (at as i32 % w, at as i32 / w);
             audio.click();
+        } else if let Some(&(_, at, _)) = g.recut_paths().first() {
+            // A recipe a recut away: Y goes to that gem, then Y again recuts it.
+            if target == Some(at) {
+                g.recut(at);
+            } else {
+                g.selected = Some(at);
+                cur = (at as i32 % w, at as i32 / w);
+                audio.click();
+            }
         } else if let Some(sel) = g.selected
             && let Some(t) = g.tower(sel).filter(|t| !t.fresh)
         {

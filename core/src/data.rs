@@ -358,6 +358,13 @@ pub struct Balance {
     pub specials: Vec<TowerDef>,
     pub special_level_mult: Vec<f32>,
     pub special_upgrade_costs: Vec<u32>,
+    /// Refining a placed gem one quality up: the cost to reach each quality after the first
+    /// (empty: no refining).
+    #[serde(default)]
+    pub refine_costs: Vec<u32>,
+    /// Recutting a placed gem one quality down (for recipes that need a lower quality).
+    #[serde(default = "default_recut_cost")]
+    pub recut_cost: u32,
     pub waves: WaveDefs,
 
     /// Resolved from the JSON names at load time.
@@ -448,6 +455,9 @@ impl Balance {
         if b.special_level_mult.len() != b.special_upgrade_costs.len() + 1 {
             return Err("special_level_mult needs one more entry than special_upgrade_costs".into());
         }
+        if !b.refine_costs.is_empty() && b.refine_costs.len() + 1 != b.tier_names.len() {
+            return Err("refine_costs needs one entry per quality after the first".into());
+        }
         if b.luck_odds.len() != b.luck_costs.len() + 1 || b.luck_odds.iter().any(|o| o.iter().sum::<u32>() == 0) {
             return Err("luck_odds needs one non-zero row more than luck_costs".into());
         }
@@ -516,4 +526,8 @@ mod erased {
             serde_json::to_string(self).unwrap_or_default()
         }
     }
+}
+
+fn default_recut_cost() -> u32 {
+    25
 }

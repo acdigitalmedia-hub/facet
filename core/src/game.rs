@@ -429,6 +429,11 @@ pub struct RunStats {
     pub wave_time: f32,
     /// Damage dealt by all towers this run (including towers since combined away).
     pub damage: f64,
+    /// Gems refined, and recut.
+    pub refined: u32,
+    pub recut: u32,
+    /// Recuts that made a recipe ready.
+    pub recut_ready: u32,
     /// Game seconds since the run began (building and waves; not after it's over). Races
     /// are timed on it.
     /// (f64: summed 60 times a second for an hour, an f32 would drift by seconds.)
@@ -1106,6 +1111,118 @@ impl Game {
         self.luck += 1;
         self.events.push(Event::Upgrade { pos: None, color: GOLD });
         self.flash(format!("Gem quality upgraded to level {}", self.luck + 1));
+    }
+
+    /// Refining: a gem placed in an earlier round goes up one quality where it stands.
+    pub fn refine_cost(&self, i: usize) -> Option<u32> {
+        let t = self.tower(i)?;
+        match t.kind {
+            Kind::Gem(_) if !t.fresh && !matches!(self.phase, Phase::GameOver | Phase::Victory) => self.bal.refine_costs.get(t.rank).copied(),
+            _ => None,
+        }
+    }
+
+    pub fn refine(&mut self, i: usize) {
+        let Some(cost) = self.refine_cost(i) else { return };
+        if self.gold < cost {
+            self.flash("Not enough gold");
+            self.events.push(Event::Error);
+            return;
+        }
+        self.gold -= cost;
+        if let Occ::Tower(t) = &mut self.grid[i] {
+            t.rank += 1;
+        }
+        self.stats.refined += 1;
+        let col = self.color(self.tower(i).unwrap().kind);
+        self.ring(i, 1.6, col, 0.5);
+        self.events.push(Event::Upgrade { pos: Some(self.center(i)), color: col });
+        let name = self.tower_name(self.tower(i).unwrap());
+        self.flash(format!("Refined to {name}"));
+    }
+
+    /// Recutting: a gem placed in an earlier round goes down one quality, so it fits a recipe
+    /// that needs a lower quality (at top gem quality, Rough gems no longer turn up).
+    pub fn recut_cost(&self, i: usize) -> Option<u32> {
+        let t = self.tower(i)?;
+        match t.kind {
+            Kind::Gem(_) if !t.fresh && t.rank > 0 && !matches!(self.phase, Phase::GameOver | Phase::Victory) => Some(self.bal.recut_cost),
+            _ => None,
+        }
+    }
+
+    pub fn recut(&mut self, i: usize) {
+        let Some(cost) = self.recut_cost(i) else { return };
+        if self.gold < cost {
+            self.flash("Not enough gold");
+            self.events.push(Event::Error);
+            return;
+        }
+        self.gold -= cost;
+        if let Occ::Tower(t) = &mut self.grid[i] {
+            t.rank -= 1;
+        }
+        self.stats.recut += 1;
+        let col = self.color(self.tower(i).unwrap().kind);
+        self.ring(i, 1.2, col, 0.4);
+        self.events.push(Event::Upgrade { pos: Some(self.center(i)), color: col });
+        let name = self.tower_name(self.tower(i).unwrap());
+        let ready = self.available_recipes().into_iter().find(|(_, ings)| ings.contains(&i)).map(|(r, _)| self.bal.specials[r].name.clone());
+        if ready.is_some() {
+            self.stats.recut_ready += 1;
+        }
+        self.flash(match ready {
+            Some(sp) => format!("Recut to {name}: {sp} is ready to forge!"),
+            None => format!("Recut to {name}"),
+        });
+    }
+
+    /// Recipes one ingredient short where recutting a gem you own would supply it:
+    /// (recipe, the gem's cell, recuts needed). The gem picked is the one needing the fewest.
+    pub fn recut_paths(&self) -> Vec<(usize, usize, usize)> {
+        let owned: Vec<(usize, Ing)> = self.grid.iter().enumerate().filter_map(|(i, o)| if let Occ::Tower(t) = o { Some((i, self.ing_of(t))) } else { None }).collect();
+        let mut out = Vec::new();
+        for (r, missing) in self.near_recipes() {
+            let Ing::Gem(gem, tier) = missing else { continue };
+            let best = owned
+                .iter()
+                .filter(|(i, ing)| matches!(ing, Ing::Gem(g, rank) if *g == gem && *rank > tier) && self.recut_cost(*i).is_some())
+                .filter(|(i, _)| {
+                    // The rest of the recipe must still be there without this gem.
+                    let mut pool: Vec<Ing> = owned.iter().filter(|(j, _)| j != i).map(|(_, ing)| *ing).collect();
+                    let mut need = self.bal.recipes[r].clone();
+                    if let Some(k) = need.iter().position(|n| *n == missing) {
+                        need.swap_remove(k);
+                    }
+                    need.iter().all(|n| match pool.iter().position(|p| p == n) {
+                        Some(k) => {
+                            pool.swap_remove(k);
+                            true
+                        }
+                        None => false,
+                    })
+                })
+                .filter_map(|(i, ing)| if let Ing::Gem(_, rank) = ing { Some((*i, rank - tier)) } else { None })
+                .min_by_key(|&(_, steps)| steps);
+            if let Some((i, steps)) = best {
+                out.push((r, i, steps));
+            }
+        }
+        out
+    }
+
+    /// What upgrading the tower at `i` costs: refining a gem or levelling a special.
+    pub fn upgrade_cost(&self, i: usize) -> Option<u32> {
+        self.special_upgrade_cost(i).or_else(|| self.refine_cost(i))
+    }
+
+    /// Refines a gem or levels up a special, whichever the tower is.
+    pub fn upgrade(&mut self, i: usize) {
+        match self.tower(i).map(|t| t.kind) {
+            Some(Kind::Special(_)) => self.upgrade_special(i),
+            Some(Kind::Gem(_)) => self.refine(i),
+            None => {}
+        }
     }
 
     pub fn special_upgrade_cost(&self, i: usize) -> Option<u32> {
@@ -1953,6 +2070,77 @@ mod tests {
         g.creeps[0].struck = true;
         g.step();
         assert!(g.creeps[0].traveled - before > 2.4, "blinked {}", g.creeps[0].traveled - before);
+    }
+
+    /// A recipe short of a low-quality gem: recutting a higher one of the right type supplies
+    /// it, and `recut_paths` finds that gem.
+    #[test]
+    fn recut_completes_a_recipe() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::new(bal.clone(), map, 0);
+        // A gem-only recipe that needs a Rough gem.
+        let (r, low) = (0..bal.recipes.len())
+            .find_map(|r| {
+                let all_gems = bal.recipes[r].iter().all(|i| matches!(i, Ing::Gem(..)));
+                let low = bal.recipes[r].iter().position(|i| matches!(i, Ing::Gem(_, 0)));
+                all_gems.then_some(low).flatten().map(|k| (r, k))
+            })
+            .expect("a recipe needing a Rough gem");
+        let free: Vec<usize> = (0..g.grid.len()).filter(|&i| matches!(g.grid[i], Occ::Empty)).take(bal.recipes[r].len()).collect();
+        let mut at = 0;
+        for (k, ing) in bal.recipes[r].iter().enumerate() {
+            let Ing::Gem(gem, tier) = *ing else { unreachable!() };
+            // The Rough one is owned two qualities too high.
+            let rank = if k == low { tier + 2 } else { tier };
+            g.grid[free[k]] = Occ::Tower(Tower::new(Kind::Gem(gem), rank, false));
+            if k == low {
+                at = free[k];
+            }
+        }
+        assert!(g.available_recipes().iter().all(|(x, _)| *x != r));
+        assert_eq!(g.recut_paths(), vec![(r, at, 2)]);
+        g.gold = 100;
+        g.recut(at);
+        g.recut(at);
+        assert_eq!(g.gold, 100 - 2 * bal.recut_cost);
+        assert!(g.available_recipes().iter().any(|(x, _)| *x == r), "ready after two recuts");
+        assert!(g.recut_paths().iter().all(|p| p.0 != r));
+        assert_eq!(g.recut_cost(at), None, "Rough is as low as it goes");
+    }
+
+    /// Refining raises a placed gem one quality for gold (not this round's new gems, not past
+    /// the top); specials go on to Mastery levels 4 and 5, each dearer and adding less.
+    #[test]
+    fn refine_and_mastery() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::new(bal.clone(), map, 0);
+        let free: Vec<usize> = (0..g.grid.len()).filter(|&i| matches!(g.grid[i], Occ::Empty)).take(3).collect();
+        g.grid[free[0]] = Occ::Tower(Tower::new(Kind::Gem(0), 0, false));
+        g.grid[free[1]] = Occ::Tower(Tower::new(Kind::Gem(0), 0, true));
+        g.grid[free[2]] = Occ::Tower(Tower::new(Kind::Special(0), 0, false));
+        assert_eq!(g.refine_cost(free[1]), None, "this round's new gems can't be refined");
+        g.gold = 10_000;
+        for want in 1..=bal.max_tier() {
+            let cost = g.refine_cost(free[0]).expect("refinable");
+            let before = g.gold;
+            g.upgrade(free[0]);
+            assert_eq!(g.tower(free[0]).unwrap().rank, want);
+            assert_eq!(g.gold, before - cost);
+        }
+        assert_eq!(g.refine_cost(free[0]), None, "top quality");
+        assert_eq!(g.stats.refined, bal.max_tier() as u32);
+        let mut costs = Vec::new();
+        while let Some(c) = g.upgrade_cost(free[2]) {
+            costs.push(c);
+            g.upgrade(free[2]);
+        }
+        assert_eq!(g.tower(free[2]).unwrap().rank, 4, "five levels");
+        assert!(costs.windows(2).all(|w| w[1] > w[0]), "each level dearer: {costs:?}");
+        let m = &bal.special_level_mult;
+        let gains: Vec<f32> = m.windows(2).map(|w| w[1] / w[0]).collect();
+        assert!(gains[2] < gains[1] && gains[3] < gains[2], "mastery adds less each level: {gains:?}");
     }
 
     #[test]

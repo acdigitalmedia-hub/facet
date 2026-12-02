@@ -463,8 +463,10 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, opts: &[crate::ui::
             frame().show(ui, |ui| {
                 ui.set_width(380.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("What will you make?").family(heading()).size(22.0).color(RECIPE));
-                    small(ui, "This gem can go more than one way.", DIM);
+                    let cutting = opts.iter().all(|o| matches!(o, ForgeOpt::Refine(_) | ForgeOpt::Recut(_)));
+                    let (title, sub) = if cutting { ("Refine or recut?", "Up a quality for more damage, or down one for a recipe.") } else { ("What will you make?", "This gem can go more than one way.") };
+                    ui.label(RichText::new(title).family(heading()).size(22.0).color(if cutting { GOLD } else { RECIPE }));
+                    small(ui, sub, DIM);
                 });
                 ui.add_space(8.0);
                 for (k, &o) in opts.iter().enumerate() {
@@ -478,6 +480,20 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, opts: &[crate::ui::
                             let tier = g.bal.tier_names.get(rank + steps).cloned().unwrap_or_default();
                             let what = if steps == 2 { "Four of a kind" } else { "Combine" };
                             (format!("{what} → {tier}"), GOLD, "Keep it as one gem, a quality higher.".to_string())
+                        }
+                        ForgeOpt::Refine(cost) | ForgeOpt::Recut(cost) => {
+                            let up = matches!(o, ForgeOpt::Refine(_));
+                            let t = g.selected.and_then(|i| g.tower(i));
+                            let rank = t.map_or(0, |t| t.rank);
+                            let to = if up { rank + 1 } else { rank.saturating_sub(1) };
+                            let tier = g.bal.tier_names.get(to).cloned().unwrap_or_default();
+                            let goal = g.selected.and_then(|i| g.recut_paths().into_iter().find(|p| p.1 == i)).map(|p| g.bal.specials[p.0].name.clone());
+                            let desc = match (up, goal) {
+                                (true, _) => format!("×{:.1} damage", g.bal.tier_damage_mult[to] / g.bal.tier_damage_mult[rank]),
+                                (false, Some(sp)) => format!("Towards {sp}"),
+                                (false, None) => "For a recipe that needs a lower quality".to_string(),
+                            };
+                            (format!("{} to {tier} ({cost} gold)", if up { "Refine" } else { "Recut" }), if up { GOLD } else { TEXT }, desc)
                         }
                     };
                     let resp = glyph::button(ui, &label, 16.0, V2::new(364.0, 32.0), true, Some(Stroke::new(1.5, alpha(col, 0.8))), None, Some(lerp32(col, Color32::WHITE, 0.25)));

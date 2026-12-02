@@ -49,8 +49,14 @@ and knockouts pop up on the right, and each wave ends with everyone's results.
 
 **Trophies:** winning a run without mutators earns a medal for that map, difficulty and run
 length (bronze: a win, silver: half your lives or more left, gold: no lives lost). There are
-50 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
+53 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
 sound), some counted across all your runs. Both are on the title screen under **Trophies**.
+
+**Spending gold:** besides gem quality, select a gem from an earlier round and **Refine** it
+one quality up where it stands, or level up a special tower; levels 4 and 5 are **Mastery**,
+dearer and adding a little less each (`L` / controller `X`, or the button in the side panel).
+**Recut** takes a gem one quality down (25 gold, `Shift+L`, or `X` then pick), for recipes
+that need a low quality once those stop turning up; the game points out recipes a recut away.
 
 **Targeting:** select a tower to set what it shoots at: First, Last, Strongest or Weakest.
 

@@ -204,6 +204,17 @@ fn towers(g: &Game) -> impl Iterator<Item = (usize, &Tower)> {
 // Gold
 
 fn spend(g: &mut Game, skill: Skill, seed: u64) {
+    // A recipe a recut away (no Rough gems turn up at top quality): the Mazer recuts for it
+    // and forges when it chooses, as it forges anything ready. (The Expert plans its own
+    // recipes: recutting for whichever was close cost it 3 of 48 long runs.)
+    if matches!(skill, Skill::Mazer) {
+        while let Some(&(_, i, _)) = g.recut_paths().first() {
+            if !g.recut_cost(i).is_some_and(|c| g.gold >= c) {
+                break;
+            }
+            g.recut(i);
+        }
+    }
     match skill {
         Skill::Amateur => {
             // Saves up, buys quality late and never upgrades specials.
@@ -222,6 +233,7 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
             let up = (0..g.grid.len()).find(|&i| g.special_upgrade_cost(i).is_some_and(|c| g.gold >= c));
             match up {
                 Some(i) if g.luck_cost().is_none() => g.upgrade_special(i),
+                _ if g.luck_cost().is_none() && refine_hardest_hitting(g) => {}
                 _ => break,
             }
         },
@@ -236,6 +248,8 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
                 .max_by(|&a, &b| g.stats(g.tower(a).unwrap()).damage.total_cmp(&g.stats(g.tower(b).unwrap()).damage));
             match up {
                 Some(i) => g.upgrade_special(i),
+                // Then refine the gem with the biggest damage number.
+                None if g.luck_cost().is_none() && refine_hardest_hitting(g) => {}
                 None => break,
             }
         },
@@ -243,8 +257,15 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
             // Quality first while it's cheap compared to what a special upgrade would add;
             // late on, the best-placed special is worth more than another quality level.
             let ctx = Ctx::new(g);
+            // The special level that adds the most per gold (a cheap level on a good tower
+            // beats an expensive Mastery level on the best one).
             let best_up = (0..g.grid.len())
-                .filter_map(|i| g.special_upgrade_cost(i).map(|c| (i, c, tower_value(g, i, &g.route, &ctx))))
+                .filter_map(|i| {
+                    let c = g.special_upgrade_cost(i)?;
+                    let r = g.tower(i)?.rank;
+                    let m = &g.bal.special_level_mult;
+                    Some((i, c, tower_value(g, i, &g.route, &ctx) * (m[r + 1] / m[r] - 1.0) / c as f32))
+                })
                 .max_by(|a, b| a.2.total_cmp(&b.2))
                 .map(|(i, c, _)| (i, c));
             let luck = g.luck_cost();
@@ -255,9 +276,39 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
             }
             match best_up {
                 Some((i, c)) if g.gold >= c && (prefer_up || luck.is_none()) => g.upgrade_special(i),
+                // Spare gold once quality is maxed: refine the gem doing the most for the maze
+                // per gold, unless saving for an affordable-soon special level.
+                _ if luck.is_none() && best_up.is_none_or(|(_, c)| g.gold >= c * 3) => {
+                    let best = (0..g.grid.len())
+                        .filter_map(|i| {
+                            let c = g.refine_cost(i).filter(|&c| g.gold >= c)?;
+                            let t = g.tower(i)?;
+                            let gain = g.bal.tier_damage_mult[t.rank + 1] / g.bal.tier_damage_mult[t.rank] - 1.0;
+                            Some((i, tower_value(g, i, &g.route, &ctx) * gain / c as f32))
+                        })
+                        .max_by(|a, b| a.1.total_cmp(&b.1));
+                    match best {
+                        Some((i, _)) => g.refine(i),
+                        None => break,
+                    }
+                }
                 _ => break,
             }
         },
+    }
+}
+
+/// Refines the affordable gem with the biggest damage number. Returns false if none.
+fn refine_hardest_hitting(g: &mut Game) -> bool {
+    let best = (0..g.grid.len())
+        .filter(|&i| g.refine_cost(i).is_some_and(|c| g.gold >= c))
+        .max_by(|&a, &b| g.stats(g.tower(a).unwrap()).damage.total_cmp(&g.stats(g.tower(b).unwrap()).damage));
+    match best {
+        Some(i) => {
+            g.refine(i);
+            true
+        }
+        None => false,
     }
 }
 

@@ -233,6 +233,27 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [ ] Playtest: is the bots' build pace fair against the user's own building time (shown on
       the results screen)? Tune `race::pace`. Later: ghost race vs your best, then Versus
 
+## 23. Gold sinks for long runs (2026-12-02)
+User: gold piles up in the second half (quality maxed ~wave 16, specials cap at Lv 3), so
+there's no tradeoff. Measured (`cargo run --release -p facet-core --example gold -- all mazer 40`):
+Mazer banked ~1,500 by wave 40; income 450–600/wave in the 30s.
+- [x] Refine: a gem from an earlier round goes up one quality in place (`refine_costs`
+      60/150/350/800). X / L / side panel upgrade whatever's selected (`Game::upgrade`)
+- [x] Mastery: specials Lv 4 and 5 (800 → ×1.5, 1,500 → ×1.33; each dearer, adding less)
+- [x] Bots spend on both. Expert now ranks special levels by gain per gold (ranking by tower
+      value alone saved for Mastery and starved cheaper levels: 36 → 26 wins; now 36/48 again,
+      median 13.8 lives). Mazer 32/48, Proficient 10/48. Bank at wave 40 now ~400
+- [x] Achievements Polished (refine a gem) and Master Craftsman (a special at Lv 5)
+- [x] Recut: a gem from an earlier round goes one quality down (25 gold), because at top gem
+      quality Rough is 0% and Cut 20%, so Frostfire, Venom Spire and Sky Lance became
+      unreachable. `Game::recut_paths` finds recipes a recut away: shown in the panel's
+      Recipes, a "Recut for X" card above the tray (Y goes there, Y again recuts), Shift+L,
+      controller X on a gem asks Refine or Recut. Mazer recuts for recipes (32/48 unchanged);
+      the Expert doesn't (it cost it 36 → 33). Achievement Against the Grain
+- [ ] Next: emergency powers (Starfall, Frost, Revealing Light, Skyhook; priced by wave) for
+      the bank that still swells around waves 32–36; then an extra-gem purchase and a late
+      bounty trim
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

@@ -121,6 +121,9 @@ pub const ALL: &[Achievement] = &[
     e("fine_taste", "Fine Taste", "Raise gem quality to its highest level."),
     e("four", "Four of a Kind", "Combine four matching gems at once."),
     m("sharpshooter", "Sharpshooter", "Have one tower defeat 150 enemies in a run."),
+    e("polished", "Polished", "Refine a gem."),
+    e("against_the_grain", "Against the Grain", "Recut a gem to complete a recipe."),
+    m("master_craft", "Master Craftsman", "Raise a special tower to level 5."),
     // The maze
     e("winding", "Winding Road", "Stretch the enemies' path to 3× its shortest length."),
     m("labyrinth", "Labyrinth", "Stretch the enemies' path to 4× its shortest length."),
@@ -332,6 +335,15 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
     }
     if towers().any(|t| t.kills >= 150) {
         hit.push("sharpshooter");
+    }
+    if g.stats.refined > 0 {
+        hit.push("polished");
+    }
+    if g.stats.recut_ready > 0 {
+        hit.push("against_the_grain");
+    }
+    if towers().any(|t| matches!(t.kind, Kind::Special(_)) && t.rank + 1 >= bal.special_level_mult.len() && bal.special_level_mult.len() >= 5) {
+        hit.push("master_craft");
     }
     let exit = g.map.waypoints.last().map(|w| (w.0 as f32 + 0.5, w.1 as f32 + 0.5));
     for e in &g.events {

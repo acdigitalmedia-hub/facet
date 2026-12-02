@@ -207,11 +207,22 @@
   "special_level_mult": [
     1.0,
     2.5,
-    6.0
+    6.0,
+    9.0,
+    12.0
   ],
   "special_upgrade_costs": [
     120,
-    320
+    320,
+    800,
+    1500
+  ],
+  "recut_cost": 25,
+  "refine_costs": [
+    60,
+    150,
+    350,
+    800
   ],
   "specials": [
     {

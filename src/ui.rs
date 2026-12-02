@@ -121,8 +121,8 @@ pub struct UiState {
     pub watch_req: Option<Option<usize>>,
     /// A rock waiting for removal confirmation.
     pub confirm_rock: Option<usize>,
-    /// The forge menu is open for this tower (two or more things to make of it).
-    pub forge_menu: Option<usize>,
+    /// A choice menu is open for this tower: what to forge (false), or refine / recut (true).
+    pub forge_menu: Option<(usize, bool)>,
     /// A text field has keyboard focus (so shortcuts are ignored).
     pub typing: bool,
     /// Upcoming waves played against your board (background thread).
@@ -686,9 +686,9 @@ pub fn interface(
                     sim.watch = w.filter(|&k| k < sim.rivals.len());
                 }
             }
-            if let Some(at) = st.forge_menu {
+            if let Some((at, cut)) = st.forge_menu {
                 let g = &mut sim.game;
-                let opts = forge_options(g, at);
+                let opts = if cut { cut_options(g, at) } else { forge_options(g, at) };
                 if opts.is_empty() {
                     st.forge_menu = None;
                 } else if let Some(pick) = menus::forge_menu(ctx, view, g, &opts, &mut clicked) {
@@ -982,6 +982,14 @@ pub(crate) enum ForgeOpt {
     Forge(usize),
     /// Combine, this many qualities up.
     Combine(usize),
+    /// Refine one quality up / recut one down, for this much gold.
+    Refine(u32),
+    Recut(u32),
+}
+
+/// Refine and recut, for a gem that can go either way (the controller's X asks which).
+pub(crate) fn cut_options(g: &Game, at: usize) -> Vec<ForgeOpt> {
+    g.refine_cost(at).map(ForgeOpt::Refine).into_iter().chain(g.recut_cost(at).map(ForgeOpt::Recut)).collect()
 }
 
 /// What can be made of the tower at `at` right now: every ready recipe, then combining.
@@ -1003,6 +1011,8 @@ pub(crate) fn apply_forge_option(g: &mut Game, at: usize, o: ForgeOpt) {
             g.selected = Some(at);
             g.keep(true);
         }
+        ForgeOpt::Refine(_) => g.refine(at),
+        ForgeOpt::Recut(_) => g.recut(at),
     }
 }
 
@@ -1292,8 +1302,19 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                     let how = if pad::active() { "Select a pink-ringed gem, then press {p:Y}." } else { "Press {k:F} or click a pink-ringed gem." };
                     glyph::rich(ui, &format!("Ready: {}. {how}", g.bal.specials[*r].name), 13.5, RECIPE);
                 }
+                let cuts = g.recut_paths();
                 for (r, missing) in close {
-                    small(ui, format!("Close: {} (need {})", g.bal.specials[r].name, g.ing_name(missing)), alpha(RECIPE, 0.75));
+                    match cuts.iter().find(|p| p.0 == r) {
+                        Some(&(_, at, steps)) => {
+                            let from = g.tower(at).map(|t| g.tower_name(t)).unwrap_or_default();
+                            let text = format!("Close: {}. Recut your {from} to {} ({} gold)", g.bal.specials[r].name, g.ing_name(missing), steps as u32 * g.bal.recut_cost);
+                            if ui.add(egui::Label::new(RichText::new(text).size(13.0).color(RECIPE)).sense(Sense::click())).on_hover_text("Click to select that gem").clicked() {
+                                g.selected = Some(at);
+                                *clicked = true;
+                            }
+                        }
+                        None => small(ui, format!("Close: {} (need {})", g.bal.specials[r].name, g.ing_name(missing)), alpha(RECIPE, 0.75)),
+                    }
                 }
             }
 
@@ -2037,7 +2058,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
 
 /// Reminders above the tray for things that are easy to miss: a gem quality upgrade you can
 /// afford before placing this round's gems, and recipes ready to forge. Returns their top.
-fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, forge_req: &mut Option<usize>, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
+fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, forge_req: &mut Option<(usize, bool)>, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
     let upgrade = match g.luck_cost() {
         Some(c) if g.phase == Phase::Build && g.placed.is_empty() && g.gold >= c && !g.no_room => Some(c),
         _ => None,
@@ -2050,7 +2071,9 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
         let prep = !matches!(f.gap, Some(facet_core::game::Gap::Damage) | None);
         (fresh && !f.safe() && (prep || f.lives >= g.lives)).then(|| f.clone())
     });
-    if upgrade.is_none() && ready.is_empty() && threat.is_none() {
+    // Nothing ready, but a recipe is a recut away.
+    let cut = if ready.is_empty() && matches!(g.phase, Phase::Build | Phase::Choose) { g.recut_paths().into_iter().next() } else { None };
+    if upgrade.is_none() && ready.is_empty() && threat.is_none() && cut.is_none() {
         return bottom + 8.0;
     }
     let pulse = 0.5 + 0.5 * (t * 4.0).sin();
@@ -2112,9 +2135,45 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                         let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.5), TEXT).size().x + 48.0;
                         if glyph::button(ui, &label, 14.5, V2::new(w.max(150.0), 30.0), true, Some(stroke), None, None).nav_clicked() {
                             if several {
-                                *forge_req = Some(at);
+                                *forge_req = Some((at, false));
                             } else if here {
                                 g.forge(r, at);
+                            } else {
+                                g.selected = Some(at);
+                            }
+                            *clicked = true;
+                        }
+                    }
+                });
+            });
+        }
+        if let Some((r, at, steps)) = cut {
+            card(RECIPE).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_min_width(300.0);
+                        let from = g.tower(at).map(|t| g.tower_name(t)).unwrap_or_default();
+                        let to = g.tower(at).map_or(0, |t| t.rank).saturating_sub(steps);
+                        ui.label(RichText::new(format!("Recut for {}", g.bal.specials[r].name)).family(bold()).size(15.5).color(RECIPE));
+                        let cost = steps as u32 * g.bal.recut_cost;
+                        let what = format!("Your {from} → {} ({cost} gold)", g.bal.tier_names[to]);
+                        let how = if !pad::active() {
+                            format!("{what}. Select it and press {{k:Shift+L}}.")
+                        } else if g.selected == Some(at) {
+                            format!("{what}. Press {{p:Y}} to recut it.")
+                        } else {
+                            format!("{what}. Press {{p:Y}} to go to it.")
+                        };
+                        glyph::rich(ui, &how, 13.0, TEXT);
+                    });
+                    if !pad::active() {
+                        ui.add_space(8.0);
+                        let here = g.selected == Some(at);
+                        let label = if here { "Recut  {Shift+L|}" } else { "Show me" };
+                        let stroke = Stroke::new(1.5, alpha(RECIPE, 0.9));
+                        if glyph::button(ui, label, 14.5, V2::new(130.0, 30.0), true, Some(stroke), None, None).nav_clicked() {
+                            if here {
+                                g.recut(at);
                             } else {
                                 g.selected = Some(at);
                             }
@@ -2212,18 +2271,54 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
             }
         });
     }
-    if let Kind::Special(_) = tw.kind {
-        match g.special_upgrade_cost(sel) {
+    let ended = matches!(g.phase, Phase::GameOver | Phase::Victory);
+    match tw.kind {
+        Kind::Special(_) => match g.special_upgrade_cost(sel) {
             Some(cost) => {
-                let label = format!("Upgrade to Lv {} ({cost} gold)  {{L|X}}", tw.rank + 2);
-                let can = g.gold >= cost && !matches!(g.phase, Phase::GameOver | Phase::Victory);
-                if button_tip(ui, &label, can, GOLD, clicked, "Each level multiplies the special's damage.") {
+                // Levels past the third are Mastery: dearer, and each adds a little less.
+                let next = tw.rank + 2;
+                let gain = g.bal.special_level_mult[tw.rank + 1] / g.bal.special_level_mult[tw.rank];
+                let what = if next > 3 { format!("Mastery Lv {next}") } else { format!("Upgrade to Lv {next}") };
+                let label = format!("{what} ({cost} gold)  {{L|X}}");
+                let tip = format!("×{gain:.2} damage, a little more range.{}", if next > 3 { " Mastery levels cost more and add less than the first three." } else { "" });
+                if button_tip(ui, &label, g.gold >= cost && !ended, GOLD, clicked, &tip) {
                     g.upgrade_special(sel);
                 }
             }
             None => {
-                ui.label(RichText::new("Max level").family(bold()).size(14.0).color(GOLD));
+                ui.label(RichText::new("Fully mastered").family(bold()).size(14.0).color(GOLD));
             }
+        },
+        Kind::Gem(_) if !tw.fresh => match g.refine_cost(sel) {
+            Some(cost) => {
+                let next = &g.bal.tier_names[tw.rank + 1];
+                let gain = g.bal.tier_damage_mult[tw.rank + 1] / g.bal.tier_damage_mult[tw.rank];
+                let label = format!("Refine to {next} ({cost} gold)  {{L|X}}");
+                let tip = format!("Raise this gem one quality where it stands: ×{gain:.1} damage, a little more range. It no longer counts as {} in recipes.", g.tower_name(&tw));
+                if button_tip(ui, &label, g.gold >= cost && !ended, GOLD, clicked, &tip) {
+                    g.refine(sel);
+                }
+            }
+            None if !g.bal.refine_costs.is_empty() => {
+                ui.label(RichText::new("Highest quality").family(bold()).size(14.0).color(GOLD));
+            }
+            None => {}
+        },
+        Kind::Gem(_) => {}
+    }
+    if let (Kind::Gem(_), Some(cost)) = (tw.kind, g.recut_cost(sel)) {
+        let lower = &g.bal.tier_names[tw.rank - 1];
+        let pad_key = if g.refine_cost(sel).is_some() { "X" } else { "" };
+        let label = format!("Recut to {lower} ({cost} gold)  {{Shift+L|{pad_key}}}");
+        // Say so when this recut is the way to a recipe.
+        let goal = g.recut_paths().into_iter().find(|p| p.1 == sel).map(|(r, _, steps)| (g.bal.specials[r].name.clone(), steps));
+        let tip = match &goal {
+            Some((name, 1)) => format!("Lower this gem one quality. That completes {name}!"),
+            Some((name, n)) => format!("Lower this gem one quality. {n} recuts complete {name}."),
+            None => "Lower this gem one quality, for a recipe that needs a lower one (at high gem quality, Rough and Cut gems rarely turn up). It deals less damage.".to_string(),
+        };
+        if button_tip(ui, &label, g.gold >= cost && !ended, if goal.is_some() { RECIPE } else { TEXT }, clicked, &tip) {
+            g.recut(sel);
         }
     }
     for (r, ings) in g.recipes_for(sel) {

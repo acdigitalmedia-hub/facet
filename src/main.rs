@@ -824,7 +824,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         if g.selected == Some(at) {
             let forges = crate::ui::forge_options(g, at).iter().filter(|o| matches!(o, crate::ui::ForgeOpt::Forge(_))).count();
             if forges > 1 {
-                st.forge_menu = Some(at);
+                st.forge_menu = Some((at, false));
             } else {
                 g.forge(r, at);
             }
@@ -848,7 +848,12 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
             st.confirm_rock = Some(sel);
         }
         if input.just_pressed(KeyCode::KeyL) {
-            g.upgrade_special(sel);
+            // Shift+L recuts a gem one quality down; L refines it or levels up a special.
+            if input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight) {
+                g.recut(sel);
+            } else {
+                g.upgrade(sel);
+            }
         }
     }
     if g.phase == Phase::Choose {
