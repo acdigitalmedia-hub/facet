@@ -14,7 +14,7 @@
 //! | Y             | forge (jumps to a ready recipe first) · combine · targeting |  |
 //! | LB / RB       | previous / next tower (new gems first)    | map (title)       |
 //! | D-pad ↑ / ↓   | gem quality / top-down view               | move focus        |
-//! | D-pad ← / →   | slower / faster                           | move focus        |
+//! | D-pad ← / →   | handheld: side panel page; racing: rivals' boards | move focus |
 //! | Right stick   | rotate and tilt the camera                | scroll            |
 //! | LT / RT       | zoom out / in                             |                   |
 //! | L3 / R3       | reset view (race: rivals' boards) / pause |                   |
@@ -205,6 +205,7 @@ pub fn gamepad(
 
     // ---- Playing: the board cursor and actions.
     let rivals = sim.rivals.len();
+    let hh = crate::ui::handheld(&sim.save.settings);
     let g = &mut sim.game;
     let (w, h) = (g.map.w, g.map.h);
     let cur = *pad.cursor.get_or_insert((rig.focus.x.floor() as i32, rig.focus.z.floor() as i32));
@@ -235,6 +236,9 @@ pub fn gamepad(
                 g.buy_luck();
             }
             (0, -1) => st.paused = !st.paused,
+            // Handheld: the side panel's pages (L3 still watches the rivals' boards).
+            (-1, 0) if hh => st.side_page = crate::ui::SidePage::Tower,
+            (1, 0) if hh => st.side_page = crate::ui::SidePage::Waves,
             // Racing: watch the rivals' boards.
             (x, 0) if rivals > 0 => watch_req = Some(x),
             _ => {}

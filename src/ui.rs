@@ -25,6 +25,14 @@ use crate::pad::{self, Pad};
 use crate::{Screen, Sim};
 
 pub const PANEL_W: f32 = 350.0;
+/// The side panel is a little narrower in the handheld layout, leaving the board more room at
+/// the bigger interface sizes.
+pub const PANEL_W_HANDHELD: f32 = 316.0;
+
+/// The side panel's width in points.
+pub fn panel_w(s: &facet_core::save::Settings) -> f32 {
+    if handheld(s) { PANEL_W_HANDHELD } else { PANEL_W }
+}
 
 pub(crate) const TEXT: Color32 = Color32::from_rgb(237, 232, 219);
 pub(crate) const DIM: Color32 = Color32::from_rgb(161, 156, 143);
@@ -81,6 +89,42 @@ pub fn record_key_with(map: &str, diff: &str, length: Option<u32>, mutators: &[M
 /// The run length for record keys: None for the default length.
 pub fn length_tag(bal: &Balance, length: u32) -> Option<u32> {
     (length != bal.wave_count()).then_some(length)
+}
+
+/// The handheld layout's side panel pages.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum SidePage {
+    /// The selected tower or rock, recipes and gem quality.
+    #[default]
+    Tower,
+    /// Gem quality, the current / next wave, the waves after it and this wave's damage.
+    Waves,
+}
+
+impl SidePage {
+    pub fn flip(self) -> SidePage {
+        match self {
+            SidePage::Tower => SidePage::Waves,
+            SidePage::Waves => SidePage::Tower,
+        }
+    }
+}
+
+/// The interface size in use. The menus are laid out for up to 130% (the 1280x800 handheld
+/// screen); only the game itself, with no menu open, goes bigger.
+pub fn zoom(sim: &Sim, st: &UiState) -> f32 {
+    let menu = sim.screen != Screen::Playing || st.page.is_some();
+    sim.save.settings.ui_scale.clamp(0.75, if menu { 1.3 } else { 2.0 })
+}
+
+/// The handheld layout is on (the setting, or "Auto" on a Steam Deck).
+pub fn handheld(s: &facet_core::save::Settings) -> bool {
+    use facet_core::save::Layout;
+    match s.layout {
+        Layout::Auto => crate::on_handheld(),
+        Layout::Desktop => false,
+        Layout::Handheld => true,
+    }
 }
 
 /// Interface state shared between input, simulation and drawing.
@@ -145,6 +189,10 @@ pub struct UiState {
     pub wave_dmg: Vec<(usize, f32)>,
     /// The bare map's route length, by map name (see `Game::bare_route_len`).
     pub bare_len: Option<(String, usize)>,
+    /// Handheld layout: which page of the side panel shows.
+    pub side_page: SidePage,
+    /// Handheld layout: the selection and wave phase last frame (the page follows changes).
+    side_seen: (Option<usize>, bool),
     fonts_set: bool,
     title_routes: Vec<Vec<Cell>>,
 }
@@ -186,6 +234,8 @@ impl Default for UiState {
             toast_env_read: false,
             wave_dmg: Vec::new(),
             bare_len: None,
+            side_page: SidePage::Waves,
+            side_seen: (None, false),
             fonts_set: false,
             title_routes: Vec::new(),
         }
@@ -549,7 +599,7 @@ pub fn interface(
     if crate::no_ui() {
         return Ok(());
     }
-    let zoom = sim.save.settings.ui_scale.clamp(0.75, 2.0);
+    let zoom = zoom(&sim, &st);
     if (ctx.zoom_factor() - zoom).abs() > 0.001 {
         ctx.set_zoom_factor(zoom);
     }
@@ -602,6 +652,10 @@ pub fn interface(
             if std::env::var_os("FACET3D_NEWRUN").is_some() && !st.new_run && !st.start_run && t < 3.0 {
                 st.new_run = true;
             }
+            // Debug: FACET3D_SETTINGS=1 opens the Settings page.
+            if std::env::var_os("FACET3D_SETTINGS").is_some() && st.page.is_none() && !st.start_run && t < 3.0 {
+                st.page = Some(Page::Settings);
+            }
             // Debug: FACET3D_TROPHIES=1 opens the Trophies page.
             if std::env::var_os("FACET3D_TROPHIES").is_some() && st.page.is_none() && !st.start_run && t < 3.0 {
                 st.page = Some(Page::Trophies);
@@ -628,7 +682,7 @@ pub fn interface(
         Screen::Editor => {}
         Screen::Playing => {
             st.forecast.update(&sim.game);
-            let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - PANEL_W, screen.max.y));
+            let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - panel_w(&sim.save.settings), screen.max.y));
             panel(ctx, &mut sim, &mut st, &mut audio, screen, t, &mut clicked);
             hud(ctx, &sim, &mut st, view, &mut clicked);
             crate::rivals::notes(ctx, &mut st.race, view, t);
@@ -646,7 +700,9 @@ pub fn interface(
                 st.tray_top = None;
             }
             if st.book {
-                book(ctx, &sim.game, view, t, &mut st.book, &mut clicked);
+                // Handheld: the whole screen (the board view beside the panel is narrow there).
+                let area = if handheld(&sim.save.settings) { screen } else { view };
+                book(ctx, &sim.game, area, t, &mut st.book, &mut clicked);
             }
             let (bars, floats) = (sim.save.settings.health_bars, sim.save.settings.floating_text);
             if let (Ok((cam, ct)), Some(g)) = (cams.single(), sim.shown()) {
@@ -780,7 +836,7 @@ pub fn interface(
         }
     }
     if sim.screen != Screen::Editor {
-        let area = if sim.screen == Screen::Playing { Rect::from_min_max(screen.min, Pos2::new(screen.max.x - PANEL_W, screen.max.y)) } else { screen };
+        let area = if sim.screen == Screen::Playing { Rect::from_min_max(screen.min, Pos2::new(screen.max.x - panel_w(&sim.save.settings), screen.max.y)) } else { screen };
         toasts(ctx, &mut st, &mut audio, area, t);
     }
     if sim.screen == Screen::Editor {
@@ -1375,17 +1431,39 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
 fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audio, screen: Rect, _t: f32, clicked: &mut bool) {
     nav::group(ctx, Group::None);
     let watched = sim.watched().map(|r| r.name.clone());
+    // Handheld: one page at a time (no scrolling with a controller). The page follows what
+    // you do: selecting a tower shows it, a wave starting shows the waves.
+    let hh = handheld(&sim.save.settings);
+    let pw = panel_w(&sim.save.settings);
     let g = &mut sim.game;
+    let seen = (g.selected, g.phase == Phase::Wave);
+    if seen.0 != st.side_seen.0 {
+        // Nothing selected: the Tower page would be empty.
+        st.side_page = if seen.0.is_some() { SidePage::Tower } else { SidePage::Waves };
+    }
+    if seen.1 && !st.side_seen.1 {
+        st.side_page = SidePage::Waves;
+    }
+    st.side_seen = seen;
+    let show_tower = !hh || st.side_page == SidePage::Tower;
+    let show_waves = !hh || st.side_page == SidePage::Waves;
+    // Height of the block pinned to the bottom of the panel.
+    let bottom = if hh { 44.0 } else { 130.0 };
     let frame = egui::Frame::new().fill(PANEL_BG).inner_margin(Margin::symmetric(18, 14)).stroke(Stroke::new(1.0, alpha(GOLD, 0.35)));
-    egui::Area::new("panel".into()).fixed_pos(Pos2::new(screen.max.x - PANEL_W, screen.min.y)).show(ctx, |ui| {
+    egui::Area::new("panel".into()).fixed_pos(Pos2::new(screen.max.x - pw, screen.min.y)).show(ctx, |ui| {
         frame.show(ui, |ui| {
-            let inner = PANEL_W - 36.0;
+            let inner = pw - 36.0;
             ui.set_width(inner);
             ui.set_min_height(screen.height() - 28.0);
             ui.set_max_width(inner);
+            if hh {
+                side_tabs(ui, st, inner, clicked);
+            }
             // The body scrolls if it doesn't fit above the bottom block (small screens, big
             // interface sizes).
-            egui::ScrollArea::vertical().max_height((screen.height() - 130.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
+            // Handheld: less the tabs and the frame's top margin.
+            let body = screen.height() - bottom - if hh { 60.0 } else { 0.0 };
+            egui::ScrollArea::vertical().max_height(body.max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_max_width(inner);
 
             if let Some(r) = watched {
@@ -1393,8 +1471,9 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                 section(ui, "Your Run");
                 glyph::rich(ui, &format!("You're watching {}'s board. This panel is still yours. Press {{Esc|B}} to return to your board.", r), 13.5, INFO);
             }
+            if show_tower {
             match g.selected {
-                Some(sel) => selected(ui, g, sel, &mut st.confirm_rock, clicked),
+                Some(sel) => selected(ui, g, sel, &mut st.confirm_rock, hh, clicked),
                 None => {
                     section(ui, "Selected");
                     let t = if pad::active() { "Move the cursor onto a tower or rock and press {p:A} to see it here." } else { "Click a tower or rock on the board to see it here." };
@@ -1425,6 +1504,11 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                         None => small(ui, format!("Close: {} (need {})", g.bal.specials[r].name, g.ing_name(missing)), alpha(RECIPE, 0.75)),
                     }
                 }
+            }
+
+            }
+            if !show_waves {
+                return;
             }
 
             // Gem quality: the odds of each quality, worst to best.
@@ -1499,7 +1583,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
 
                 // The few waves after that, one line each (details on hover).
                 let last = if g.endless { u32::MAX } else { g.wave_count() };
-                let upcoming: Vec<u32> = (g.wave + 1..last).take(4).collect();
+                let upcoming: Vec<u32> = (g.wave + 1..last).take(if hh { 3 } else { 4 }).collect();
                 if !upcoming.is_empty() {
                     ui.add_space(4.0);
                     small(ui, "Coming up", GOLD);
@@ -1552,7 +1636,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                     rows.sort_by(|a, b| b.1.total_cmp(&a.1));
                     let total: f32 = rows.iter().map(|r| r.1).sum();
                     section(ui, if g.phase == Phase::Wave { "This Wave" } else { "Last Wave" });
-                    for &(i, d) in rows.iter().take(6) {
+                    let shown = if hh { 4 } else { 6 };
+                    for &(i, d) in rows.iter().take(shown) {
                         let Some(tw) = g.tower(i) else { continue };
                         let col = lerp32(c32(g.color(tw.kind)), Color32::WHITE, 0.25);
                         let (r, resp) = ui.allocate_exact_size(V2::new(ui.available_width(), 20.0), Sense::click());
@@ -1567,8 +1652,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                             *clicked = true;
                         }
                     }
-                    if rows.len() > 6 {
-                        small(ui, format!("+{} more towers", rows.len() - 6), DIM);
+                    if rows.len() > shown {
+                        small(ui, format!("+{} more towers", rows.len() - shown), DIM);
                     }
                 }
             }
@@ -1576,12 +1661,25 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
         });
     });
 
-    // Bottom of the panel: recipe book and camera.
+    // Bottom of the panel: recipe book and camera. Handheld: only the controls (the
+    // controller has buttons for the book and views).
+    if hh {
+        egui::Area::new("panel_bottom".into())
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(screen.max.x - pw + 18.0, screen.max.y - bottom + 2.0))
+            .show(ctx, |ui| {
+                let inner = pw - 36.0;
+                let line = if pad::active() { "{p:R3} View   {p:Select} Recipes   {p:Start} Menu" } else { "{k:B} Recipes   {k:V} Top-down   {k:Esc} Menu" };
+                let (r, _) = ui.allocate_exact_size(V2::new(inner, 30.0), Sense::hover());
+                glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, line, FontId::proportional(13.5), DIM);
+            });
+        return;
+    }
     egui::Area::new("panel_bottom".into())
         .order(egui::Order::Foreground)
-        .fixed_pos(Pos2::new(screen.max.x - PANEL_W + 18.0, screen.max.y - 104.0))
+        .fixed_pos(Pos2::new(screen.max.x - pw + 18.0, screen.max.y - 104.0))
         .show(ctx, |ui| {
-            let inner = PANEL_W - 36.0;
+            let inner = pw - 36.0;
             ui.set_width(inner);
             let book_label = format!("{}  {{B|Select}}", if st.book { "Close Recipe Book" } else { "Recipe Book" });
             if button_tip(ui, &book_label, true, RECIPE, clicked, "Every special tower and its ingredients.") {
@@ -1898,8 +1996,35 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
     });
 
     // Speed and pause.
+    let hh = handheld(&sim.save.settings);
     egui::Area::new("speed".into()).pivot(Align2::RIGHT_TOP).fixed_pos(Pos2::new(view.max.x - 12.0, view.min.y + 12.0)).show(ctx, |ui| {
         card.show(ui, |ui| {
+            // Handheld: one speed button (tap to step through the speeds) to leave room for
+            // the wave card.
+            if hh {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let on = !st.paused;
+                    let label = format!("{{|LT}} {}× {{|RT}}", st.speed);
+                    let r = glyph::button(ui, &label, 15.0, V2::new(if pad::active() { 92.0 } else { 44.0 }, 28.0), true, None, Some(if on { Color32::from_rgb(70, 58, 36) } else { STONE }), Some(if on { GOLD } else { TEXT }));
+                    if r.on_hover_text("Game speed").nav_clicked() {
+                        st.speed = if st.speed >= 8 { 1 } else { st.speed * 2 };
+                        st.paused = false;
+                        *clicked = true;
+                    }
+                    let b = egui::Button::new(RichText::new(if st.paused { "Play" } else { "Pause" }).size(15.0).color(if st.paused { GOLD } else { TEXT }))
+                        .min_size(V2::new(58.0, 28.0))
+                        .fill(if st.paused { Color32::from_rgb(70, 58, 36) } else { STONE });
+                    if ui.add(b).on_hover_ui(|ui| glyph::rich(ui, "Pause  {Space|Down}", 14.0, TEXT)).nav_clicked() {
+                        st.paused = !st.paused;
+                        *clicked = true;
+                    }
+                });
+                if crate::race_building(g, !sim.rivals.is_empty()) {
+                    ui.label(RichText::new("Race: building at 1×").size(12.5).color(DIM));
+                }
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (k, (label, sp)) in [("1×", 1u32), ("2×", 2), ("4×", 4), ("8×", 8)].into_iter().enumerate() {
@@ -2186,7 +2311,9 @@ fn power_bar(ctx: &egui::Context, g: &mut Game, view: Rect, clicked: &mut bool) 
             .stroke(Stroke::new(1.0, alpha(GOLD, 0.35)))
             .corner_radius(CornerRadius::same(5))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // Wraps onto two rows when the board view is narrow (handheld, big interface).
+                ui.set_max_width(view.width() - 44.0);
+                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if padded {
                         glyph::rich(ui, "{p:Y} Powers", 14.0, DIM);
@@ -2347,7 +2474,7 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
             let wi = g.wave_info(f.wave);
             let col = if f.lives >= g.lives || f.lives >= 3 { BAD } else { GOLD };
             card(col).show(ui, |ui| {
-                ui.set_max_width(520.0);
+                ui.set_max_width(520.0f32.min(view.width() - 50.0));
                 let when = match f.wave - g.wave {
                     0 => "next".to_string(),
                     1 => "in 2 waves".to_string(),
@@ -2380,7 +2507,27 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
     area.response.rect.min.y
 }
 
-fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<usize>, clicked: &mut bool) {
+/// Handheld: the side panel's page tabs (tap, or the D-pad's left / right).
+fn side_tabs(ui: &mut egui::Ui, st: &mut UiState, inner: f32, clicked: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let w = (inner - 6.0) / 2.0;
+        for (page, name) in [(SidePage::Tower, "{|Left} Tower"), (SidePage::Waves, "Run {|Right}")] {
+            let on = st.side_page == page;
+            let stroke = Stroke::new(if on { 1.5 } else { 1.0 }, alpha(GOLD, if on { 0.9 } else { 0.3 }));
+            let fill = if on { Color32::from_rgb(70, 58, 36) } else { STONE };
+            let r = glyph::button(ui, name, 16.0, V2::new(w, 32.0), true, Some(stroke), Some(fill), Some(if on { GOLD } else { DIM }));
+            if r.clicked() {
+                st.side_page = page;
+                *clicked = true;
+            }
+        }
+    });
+    ui.add_space(2.0);
+}
+
+/// `compact`: the handheld layout (recipes this gem is only part of go on one line).
+fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<usize>, compact: bool, clicked: &mut bool) {
     if g.is_rock(sel) {
         section(ui, "Rock");
         small(ui, "Rocks are walls. Remove one to reshape your maze (between waves only).", DIM);
@@ -2481,7 +2628,17 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
             g.recut(sel);
         }
     }
-    for (r, ings) in g.recipes_for(sel) {
+    let recipes = g.recipes_for(sel);
+    if compact {
+        let part: Vec<String> = recipes.iter().filter(|(_, ings)| ings.is_none()).map(|(r, _)| g.bal.specials[*r].name.clone()).collect();
+        if !part.is_empty() {
+            small(ui, format!("Part of: {}", part.join(" · ")), alpha(RECIPE, 0.8));
+        }
+    }
+    for (r, ings) in recipes {
+        if compact && ings.is_none() {
+            continue;
+        }
         let name = g.bal.specials[r].name.clone();
         let label = match ings {
             Some(_) => format!("Forge {name}!  {{F|X}}"),

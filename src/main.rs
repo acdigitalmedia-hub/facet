@@ -42,7 +42,7 @@ use facet_core::save::Save;
 use facet_core::{bot, rng, trophy};
 
 use audio::Audio;
-use ui::{UiState, PANEL_W};
+use ui::UiState;
 use view::{Board, Gfx, SceneState};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -410,7 +410,23 @@ fn gamescope() -> bool {
         || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.eq_ignore_ascii_case("gamescope"))
 }
 
+/// Debug: `FACET3D_DECK=1` imitates the Steam Deck in a desktop window: 1280x800 at one pixel
+/// per point (as under gamescope), windowed, with the handheld layout.
+pub fn deck_sim() -> bool {
+    static DECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DECK.get_or_init(|| std::env::var_os("FACET3D_DECK").is_some())
+}
+
+/// On a Steam Deck (or another gamescope session, or `FACET3D_DECK`): the handheld layout's
+/// "Auto" choice.
+pub fn on_handheld() -> bool {
+    gamescope() || deck_sim() || std::env::var("SteamDeck").is_ok_and(|v| v == "1")
+}
+
 fn window_size() -> (u32, u32) {
+    if deck_sim() && std::env::var_os("FACET3D_SIZE").is_none() {
+        return (1280, 800);
+    }
     std::env::var("FACET3D_SIZE")
         .ok()
         .and_then(|v| {
@@ -565,7 +581,7 @@ fn main() {
     }
     sim.demo();
     // Steam sets SteamDeck=1 on the Deck: start fullscreen there.
-    if std::env::var("SteamDeck").is_ok_and(|v| v == "1") {
+    if std::env::var("SteamDeck").is_ok_and(|v| v == "1") && !deck_sim() {
         sim.save.settings.fullscreen = true;
     }
     update::clean_up();
@@ -625,6 +641,17 @@ fn main() {
                 g.events.clear();
                 g.selected = g.placed.get(1).copied();
             }
+            // FACET3D_SELECT=special|gem: select the strongest built tower of that kind instead.
+            if let Ok(kind) = std::env::var("FACET3D_SELECT") {
+                let special = kind == "special";
+                let best = (0..(g.map.w * g.map.h) as usize)
+                    .filter_map(|i| g.tower(i).map(|t| (i, t)))
+                    .filter(|(_, t)| !t.fresh && matches!(t.kind, facet_core::game::Kind::Special(_)) == special)
+                    .max_by(|a, b| a.1.damage_dealt.total_cmp(&b.1.damage_dealt));
+                if let Some((i, _)) = best {
+                    g.selected = Some(i);
+                }
+            }
         }
     }
 
@@ -641,7 +668,7 @@ fn main() {
                             // Gamescope (Steam Deck gaming mode) reports the Deck's small, dense
                             // screen, which would scale everything up about 2.25×. The game has its
                             // own UI scale setting, so draw at one pixel per point there.
-                            if gamescope() { r.with_scale_factor_override(1.0) } else { r }
+                            if gamescope() || deck_sim() { r.with_scale_factor_override(1.0) } else { r }
                         },
                         ..default()
                     }),
@@ -899,7 +926,7 @@ fn apply_settings(
     audio.sfx_gain = s.sfx_volume;
     if let Ok(mut w) = windows.single_mut() {
         // Under gamescope the window always fills the screen, so take its real size.
-        let want = if s.fullscreen || gamescope() { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+        let want = if (s.fullscreen || gamescope()) && !deck_sim() { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
         if w.mode != want {
             w.mode = want;
         }
@@ -1317,11 +1344,11 @@ fn camera(
 }
 
 /// While playing, the 3D view fills the space left of the side panel.
-fn viewport(sim: Res<Sim>, window: Query<&Window, With<PrimaryWindow>>, mut cam: Query<&mut Camera, With<Camera3d>>) {
+fn viewport(sim: Res<Sim>, st: Res<UiState>, window: Query<&Window, With<PrimaryWindow>>, mut cam: Query<&mut Camera, With<Camera3d>>) {
     let (Ok(win), Ok(mut cam)) = (window.single(), cam.single_mut()) else { return };
     let (w, h) = (win.physical_width(), win.physical_height());
-    let ui_scale = sim.save.settings.ui_scale;
-    let panel = if sim.screen == Screen::Playing && !no_ui() { (PANEL_W * win.scale_factor() * ui_scale) as u32 } else { 0 };
+    let ui_scale = ui::zoom(&sim, &st);
+    let panel = if sim.screen == Screen::Playing && !no_ui() { (ui::panel_w(&sim.save.settings) * win.scale_factor() * ui_scale) as u32 } else { 0 };
     let vw = w.saturating_sub(panel).max(1);
     let size = UVec2::new(vw, h.max(1));
     if cam.viewport.as_ref().is_none_or(|v| v.physical_size != size) {

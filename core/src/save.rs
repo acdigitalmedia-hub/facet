@@ -35,6 +35,17 @@ pub enum Quality {
     High,
 }
 
+/// Screen layout: the desktop one, or the handheld one (Steam Deck: the side panel shows one
+/// page at a time so nothing has to scroll).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Layout {
+    /// Handheld on a Steam Deck (or under gamescope), desktop elsewhere.
+    #[default]
+    Auto,
+    Desktop,
+    Handheld,
+}
+
 /// Player preferences (all optional in the file, so older saves still load).
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -55,6 +66,8 @@ pub struct Settings {
     pub seen_tips: Vec<String>,
     /// Interface size (1.0 = 100%).
     pub ui_scale: f32,
+    /// Desktop or handheld screen layout.
+    pub layout: Layout,
     /// Look for a new release at startup.
     pub check_updates: bool,
     /// Mouse: the first click marks a cell, a second click on it places the gem (no misclicks).
@@ -84,6 +97,7 @@ impl Default for Settings {
             tips: true,
             seen_tips: Vec::new(),
             ui_scale: 1.0,
+            layout: Layout::Auto,
             check_updates: true,
             confirm_place: false,
             run_diff: 0,

@@ -286,6 +286,19 @@ Mazer banked ~1,500 by wave 40; income 450–600/wave in the 30s.
 - [ ] Playtest: are powers worth it for a player? Then an extra-gem purchase and a late
       bounty trim
 
+## 24. Steam Deck handheld layout (2026-12-03)
+User played handheld: playable, but the side panel only half fit (scrolling needed the
+touchscreen), and the UI looked small / soft even at 130%. PC layout must stay as is.
+- [x] Settings → Layout: Auto (handheld on Deck / gamescope) / Desktop / Handheld (`ui::handheld`)
+- [x] Handheld side panel: two pages, Tower (selected, recipes) and Run (gem quality, waves,
+      damage), tabs + D-pad ←/→ (L3 still watches rivals); page follows selection / wave start;
+      compact "Part of" line, 3 upcoming waves, 4 damage rows; bottom block is a hint line only
+- [x] Panel 316 pt wide in handheld; Interface size 145% there (game only; menus cap at 130%,
+      `ui::zoom`); one-button speed control; power bar wraps; recipe book uses the full screen
+- [x] Settings shows the drawing resolution on handheld (blur check: should be 1280×800)
+- [x] `FACET3D_DECK=1` imitates the Deck on the desktop; `FACET3D_SELECT`, `FACET3D_SETTINGS`
+- [ ] Playtest on the Deck: pages, 145%, and what the resolution line says
+
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
 - [x] Maps + art pass (5 maps)

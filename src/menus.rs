@@ -152,7 +152,9 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                 ui.end_row();
                 label(ui, "Interface size");
                 ui.horizontal(|ui| {
-                    for (k, name) in [(1.0, "100%"), (1.15, "115%"), (1.3, "130%")] {
+                    // Handheld screens are small and dense: a bigger size there.
+                    let sizes: &[(f32, &str)] = if crate::ui::handheld(s) { &[(1.0, "100%"), (1.15, "115%"), (1.3, "130%"), (1.45, "145%")] } else { &[(1.0, "100%"), (1.15, "115%"), (1.3, "130%")] };
+                    for &(k, name) in sizes {
                         if ui.selectable_label((s.ui_scale - k).abs() < 0.01, RichText::new(name).size(15.0)).nav_clicked() {
                             s.ui_scale = k;
                             *clicked = true;
@@ -161,6 +163,22 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                 })
                 .response
                 .on_hover_text("Bigger text and buttons, e.g. for a handheld screen.");
+                ui.end_row();
+                label(ui, "Layout");
+                ui.horizontal(|ui| {
+                    use facet_core::save::Layout;
+                    for (l, name) in [(Layout::Auto, "Auto"), (Layout::Desktop, "Desktop"), (Layout::Handheld, "Handheld")] {
+                        if ui.selectable_label(s.layout == l, RichText::new(name).size(15.0)).nav_clicked() {
+                            s.layout = l;
+                            if !crate::ui::handheld(s) {
+                                s.ui_scale = s.ui_scale.min(1.3);
+                            }
+                            *clicked = true;
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Handheld: the side panel shows one page at a time (switch with the D-pad's left / right) so nothing needs scrolling, and the interface can go up to 145%. Auto picks it on a Steam Deck.");
                 ui.end_row();
                 label(ui, "Health bars");
                 let r = ui.checkbox(&mut s.health_bars, "");
@@ -217,6 +235,12 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                 if big_button(ui, "Back", 200.0, clicked) {
                     close = true;
                 }
+                // Handheld: the size the game draws at. Below the screen's own (1280x800 on a
+                // Steam Deck), the system scales the picture up and it looks soft.
+                if crate::ui::handheld(s) {
+                    let px = ctx.content_rect().size() * ctx.pixels_per_point();
+                    ui.label(RichText::new(format!("Drawing at {:.0}×{:.0} pixels", px.x, px.y)).size(12.0).color(crate::ui::DIM));
+                }
             });
         });
     });
@@ -262,7 +286,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Racing",
-        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (everyone plays the same waves; most lives left wins), Last One Standing (on into endless; the last board left wins) or Race (first to clear every wave on one shared clock; building counts, lost lives add time). Your place shows on the HUD; click a name, press {O|L3} or the D-pad left / right to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
+        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (everyone plays the same waves; most lives left wins), Last One Standing (on into endless; the last board left wins) or Race (first to clear every wave on one shared clock; building counts, lost lives add time). Your place shows on the HUD; click a name, press {O|L3} (or the D-pad left / right, except in the handheld layout) to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
     ),
     (
         "Daily challenge and mutators",
@@ -314,7 +338,8 @@ const PAD: &[(&str, &str)] = &[
     ("{p:LB}  {p:RB}", "Previous / next tower (the new gems while choosing)"),
     ("{p:LT}  {p:RT}", "Game speed slower / faster"),
     ("{p:Up}  {p:Down}", "Gem quality / pause"),
-    ("{p:LeftRight}  {p:L3}", "Racing: watch the rivals' boards"),
+    ("{p:LeftRight}  {p:L3}", "Racing: watch the rivals' boards (handheld layout: only L3)"),
+    ("{p:LeftRight}", "Handheld layout: the side panel's Tower / Run page"),
     ("{p:RS}  {p:R3}", "Turn and zoom the camera / switch to the top-down view and back"),
     ("{p:Start}  {p:Select}", "Menu / recipe book"),
 ];
