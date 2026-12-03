@@ -227,20 +227,25 @@ pub fn gamepad(
         }
     }
 
-    // D-pad: quality, view, speed.
+    // D-pad: gem quality, pause, rivals' boards.
+    let mut watch_req = None;
     if let Some(v) = pad.dpad.step(dpad, dt, 0.35) {
         match (v.x, v.y) {
             (0, 1) => {
                 g.buy_luck();
             }
-            (0, -1) => {
-                rig.top = !rig.top;
-                rig.target = Some(view_preset(w as f32, h as f32, rig.top));
-            }
-            (-1, 0) => st.speed = (st.speed / 2).max(1),
-            (1, 0) => st.speed = (st.speed * 2).min(8),
+            (0, -1) => st.paused = !st.paused,
+            // Racing: watch the rivals' boards.
+            (x, 0) if rivals > 0 => watch_req = Some(x),
             _ => {}
         }
+    }
+    // LT / RT: game speed.
+    if pressed(B::LeftTrigger2) {
+        st.speed = (st.speed / 2).max(1);
+    }
+    if pressed(B::RightTrigger2) {
+        st.speed = (st.speed * 2).min(8);
     }
 
     // LB / RB: jump between towers (this round's new gems while choosing).
@@ -264,67 +269,39 @@ pub fn gamepad(
     }
     let ci = g.idx(cur);
     let cursor_fresh = g.tower(ci).is_some_and(|t| t.fresh);
+    // X: everything you can do with the tower or rock under the cursor (else the selected
+    // one), in a menu, likeliest first. Nothing that spends gold or ends the round happens on
+    // a single press.
     if pressed(B::West) {
-        if g.phase == Phase::Choose {
-            if cursor_fresh {
-                g.selected = Some(ci);
-            }
-            g.keep(false);
-        } else {
-            // Like Y: the rock or tower under the cursor, else the selected one (a selection
-            // can be left over from an earlier round, somewhere else on the board).
-            let target = if g.is_rock(ci) || g.tower(ci).is_some() { Some(ci) } else { g.selected };
-            if let Some(sel) = target {
-                g.selected = Some(sel);
-                if g.is_rock(sel) {
-                    st.confirm_rock = Some(sel);
-                } else if g.recut_cost(sel).is_some() {
-                    // A gem that can go up or down: ask (Refine is first, so X then A refines).
-                    st.forge_menu = Some((sel, true));
-                } else {
-                    // Refine a gem, or level up a special.
-                    g.upgrade(sel);
-                }
-            }
-        }
-    }
-    if pressed(B::North) {
-        // Y acts on the tower under the cursor (else the selected one), forging first, like
-        // F on the keyboard: forge its ready recipe; otherwise combine it; otherwise, if a
-        // recipe is ready somewhere, jump there (a second press forges); otherwise cycle the
-        // targeting of the selected tower.
-        // During a wave, Y opens the emergency powers.
-        let wave = g.phase == Phase::Wave;
-        // Several things to do with it (two recipes, or a recipe and a combine): ask which.
-        let target = if g.tower(ci).is_some() { Some(ci) } else { g.selected };
-        let opts = target.map_or(Vec::new(), |t| crate::ui::forge_options(g, t));
-        if wave {
-            st.powers_menu = true;
-        } else if let (Some(at), true) = (target, opts.len() > 1) {
-            g.selected = Some(at);
-            st.forge_menu = Some((at, false));
-        } else if let (Some(at), Some(&o)) = (target, opts.first()) {
-            crate::ui::apply_forge_option(g, at, o);
-        } else if let Some((_, at)) = g.ready_forge() {
-            g.selected = Some(at);
-            cur = (at as i32 % w, at as i32 / w);
-            audio.click();
-        } else if let Some(&(_, at, _)) = g.recut_paths().first() {
-            // A recipe a recut away: Y goes to that gem, then Y again recuts it.
-            if target == Some(at) {
-                g.recut(at);
-            } else {
+        let _ = cursor_fresh;
+        let target = if g.is_rock(ci) || g.tower(ci).is_some() { Some(ci) } else { g.selected };
+        match target {
+            Some(at) if !crate::ui::all_options(g, at).is_empty() => {
                 g.selected = Some(at);
-                cur = (at as i32 % w, at as i32 / w);
+                st.forge_menu = Some((at, true));
                 audio.click();
             }
-        } else if let Some(sel) = g.selected
-            && let Some(t) = g.tower(sel).filter(|t| !t.fresh)
-        {
-            // Nothing to forge or combine: Y changes the selected tower's targeting.
-            let next = t.target.next();
-            g.set_target(sel, next);
-            audio.click();
+            Some(at) if g.phase == Phase::Build && g.tower(at).is_some_and(|t| t.fresh) => g.flash("Place all your gems, then choose one to keep"),
+            _ => {}
+        }
+    }
+    // Y: during a wave the emergency powers; otherwise go to the next thing worth a look (a
+    // ready recipe, a useful recut, an upgrade you can afford). It only moves the cursor.
+    if pressed(B::North) {
+        if g.phase == Phase::Wave {
+            st.powers_menu = true;
+        } else {
+            let spots = crate::ui::attention_spots(g);
+            let here = spots.iter().position(|&(i, _)| i == ci);
+            match here.map_or(spots.first(), |k| spots.get((k + 1) % spots.len())).cloned() {
+                Some((at, why)) => {
+                    g.selected = Some(at);
+                    cur = (at as i32 % w, at as i32 / w);
+                    g.flash(why);
+                    audio.click();
+                }
+                None => g.flash("Nothing needs a look right now"),
+            }
         }
     }
     if pressed(B::Start) {
@@ -333,31 +310,23 @@ pub fn gamepad(
     if pressed(B::Select) {
         st.book = true;
     }
+    // R3: normal view ↔ top-down (each centred on the board).
     if pressed(B::RightThumb) {
-        st.paused = !st.paused;
+        rig.top = !rig.top;
+        rig.target = Some(view_preset(w as f32, h as f32, rig.top));
     }
-    if pressed(B::LeftThumb) {
-        if rivals > 0 {
-            // Racing: L3 watches the rivals' boards in turn.
-            sim.cycle_watch(1);
-        } else {
-            rig.top = false;
-            rig.target = Some(view_preset(w as f32, h as f32, false));
-        }
+    // L3 (or the D-pad's left / right): racing, watch the rivals' boards in turn.
+    if pressed(B::LeftThumb) && rivals > 0 {
+        sim.cycle_watch(1);
+    } else if let Some(d) = watch_req {
+        sim.cycle_watch(d);
     }
     pad.cursor = Some(cur);
 
-    // Camera: right stick rotates and tilts, triggers zoom; the view follows the cursor.
-    if right.length() > 0.15 {
-        rig.yaw -= right.x * 2.2 * dt;
-        rig.pitch = (rig.pitch - right.y * 1.2 * dt).clamp(0.35, 1.53);
-        rig.target = None;
-    }
-    let zoom = trig(B::LeftTrigger2) - trig(B::RightTrigger2);
-    if zoom.abs() > 0.05 {
-        rig.dist = (rig.dist * (1.0 + zoom * 1.4 * dt)).clamp(6.0, 90.0);
-        rig.target = None;
-    }
+    // Camera: the right stick turns (left / right) and zooms (up / down); the view follows
+    // the cursor.
+    let _ = trig;
+    stick_camera(&mut rig, right, w as f32, h as f32, dt);
     let target = Vec3::new(cur.0 as f32 + 0.5, 0.0, cur.1 as f32 + 0.5);
     let off = Vec3::new(target.x - rig.focus.x, 0.0, target.z - rig.focus.z);
     let slack = rig.dist * 0.22;
@@ -365,6 +334,24 @@ pub fn gamepad(
     if rig.target.is_none() && off.length() > slack {
         let pull = off.normalize() * (off.length() - slack) * (1.0 - (-dt * 6.0).exp());
         rig.focus += pull;
+        rig.target = None;
+    }
+}
+
+/// The right stick: left / right turns the camera, up / down zooms, and the angle follows the
+/// zoom (lower when close, steeper when far) unless the view is top-down.
+fn stick_camera(rig: &mut CamRig, right: Vec2, w: f32, h: f32, dt: f32) {
+    if right.x.abs() > 0.15 {
+        rig.yaw -= right.x * 2.2 * dt;
+        rig.target = None;
+    }
+    if right.y.abs() > 0.15 {
+        rig.dist = (rig.dist * (1.0 - right.y * 1.4 * dt)).clamp(6.0, 90.0);
+        if !rig.top {
+            // Through the default view's angle (58°) at its distance.
+            let (_, _, pitch, dist) = view_preset(w, h, false);
+            rig.pitch = (pitch - 0.46 + rig.dist / dist * 0.46).clamp(0.5, 1.3);
+        }
         rig.target = None;
     }
 }
@@ -379,36 +366,32 @@ fn watching(sim: &mut Sim, st: &mut UiState, rig: &mut CamRig, pressed: impl Fn(
     if pressed(B::LeftTrigger) {
         sim.cycle_watch(-1);
     }
+    if pressed(B::LeftTrigger2) {
+        st.speed = (st.speed / 2).max(1);
+    }
+    if pressed(B::RightTrigger2) {
+        st.speed = (st.speed * 2).min(8);
+    }
     if pressed(B::East) {
         sim.watch = None;
     }
     if pressed(B::Start) && !matches!(sim.game.phase, Phase::GameOver | Phase::Victory) {
         st.page = Some(Page::Pause);
     }
-    if pressed(B::RightThumb) {
-        st.paused = !st.paused;
-    }
     let (w, h) = (sim.game.map.w as f32, sim.game.map.h as f32);
+    if pressed(B::RightThumb) {
+        rig.top = !rig.top;
+        rig.target = Some(view_preset(w, h, rig.top));
+    }
     if let Some(v) = pad.dpad.step(dpad, dt, 0.35) {
         match (v.x, v.y) {
-            (0, -1) => {
-                rig.top = !rig.top;
-                rig.target = Some(view_preset(w, h, rig.top));
-            }
-            (-1, 0) => st.speed = (st.speed / 2).max(1),
-            (1, 0) => st.speed = (st.speed * 2).min(8),
+            (0, -1) => st.paused = !st.paused,
+            (x, 0) => sim.cycle_watch(x),
             _ => {}
         }
     }
-    if right.length() > 0.15 {
-        rig.yaw -= right.x * 2.2 * dt;
-        rig.pitch = (rig.pitch - right.y * 1.2 * dt).clamp(0.35, 1.53);
-        rig.target = None;
-    }
-    if zoom.abs() > 0.05 {
-        rig.dist = (rig.dist * (1.0 + zoom * 1.4 * dt)).clamp(6.0, 90.0);
-        rig.target = None;
-    }
+    let _ = zoom;
+    stick_camera(rig, right, w, h, dt);
     if left.length() > 0.2 {
         let fwd = Vec3::new(-rig.yaw.sin(), 0.0, -rig.yaw.cos());
         let rgt = Vec3::new(rig.yaw.cos(), 0.0, -rig.yaw.sin());

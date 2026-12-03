@@ -276,6 +276,13 @@ Mazer banked ~1,500 by wave 40; income 450–600/wave in the 30s.
       user race (20 waves, vs Amateur/Mazer/Proficient/Expert): won, pacing felt better; time
       not kept (before this). Tests can no longer write the real save (`save::path` is None
       under `cfg(test)`)
+- [x] Controller remap (user: Y asked too much and misfired; camera took many buttons):
+      X = a menu of everything for the tower/rock under the cursor (`ui::all_options`; the
+      highlight starts on a constructive choice or Cancel, never Recut/remove/retarget);
+      Y = powers in a wave, else go to the next ready recipe / useful recut / affordable
+      upgrade (`ui::attention_spots`, cursor only); LT/RT speed; D-pad ↓ pause, ←/→ rivals;
+      right stick turns + zooms with tilt following zoom; R3 top-down toggle; L3 rivals.
+      No single press spends gold or ends a round. Hints, tips, help text updated
 - [ ] Playtest: are powers worth it for a player? Then an extra-gem purchase and a late
       bounty trim
 

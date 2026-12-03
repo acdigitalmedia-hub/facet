@@ -238,11 +238,11 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Combining",
-        "If two of the new gems match (same type and quality), Combine {C|Y} keeps one of them a quality higher. Four of a kind jumps two qualities. Qualities, worst to best: Rough, Cut, Faceted, Brilliant, Radiant. The diamonds under a gem show its quality: one filled for Rough up to all five for Radiant.",
+        "If two of the new gems match (same type and quality), Combine {C|X} keeps one of them a quality higher. Four of a kind jumps two qualities. Qualities, worst to best: Rough, Cut, Faceted, Brilliant, Radiant. The diamonds under a gem show its quality: one filled for Rough up to all five for Radiant.",
     ),
     (
         "Special towers",
-        "Some gem combinations form recipes for powerful special towers. When you own all the ingredients, they get a pink ring: select one and press Forge {F|Y}. Pressing {F|Y} anywhere else first jumps to a pink-ringed gem, so pressing it twice always forges. Open the Recipe Book {B|Select} to plan ahead. Specials can be upgraded with gold.",
+        "Some gem combinations form recipes for powerful special towers. When you own all the ingredients, they get a pink ring: select one and press Forge {F|X}. On a controller, {p:Y} goes to a pink-ringed gem (it never forges by itself), then {p:X} shows what you can make. Open the Recipe Book {B|Select} to plan ahead. Specials can be upgraded with gold.",
     ),
     (
         "Special enemies",
@@ -262,7 +262,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Racing",
-        "Set Race on the New Run page to play against computer rivals (amateur, proficient, expert or all three). Each gets its own copy of the map and the very same gems as you, and plays wave for wave with you: they wait for you to start each wave. The scoreboard under the wave counter shows everyone's lives; click a name or press {O|L3} to watch that rival's board in full, live ({k:Shift+O} goes back one, {Esc|B} returns to yours). Your own run keeps going while you watch, so keep an eye on your lives. After your run ends, Watch on the results follows a rival to the end. Whoever gets furthest with the most lives wins.",
+        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (everyone plays the same waves; most lives left wins), Last One Standing (on into endless; the last board left wins) or Race (first to clear every wave on one shared clock; building counts, lost lives add time). Your place shows on the HUD; click a name, press {O|L3} or the D-pad left / right to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
     ),
     (
         "Daily challenge and mutators",
@@ -270,7 +270,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Targeting",
-        "Select a tower to choose which enemy in range it shoots: First (furthest along, the default), Last, Strongest (most HP left: good against bosses and tough enemies) or Weakest (finishes kills, thins out swarms). {T|Y} cycles it.",
+        "Select a tower to choose which enemy in range it shoots: First (furthest along, the default), Last, Strongest (most HP left: good against bosses and tough enemies) or Weakest (finishes kills, thins out swarms). {k:T} cycles it; on a controller it is in the {p:X} menu.",
     ),
     (
         "Gold",
@@ -308,14 +308,14 @@ const KEYS: &[(&str, &str)] = &[
 /// Controller controls.
 const PAD: &[(&str, &str)] = &[
     ("{p:LS}", "Move the cursor"),
-    ("{p:A}  {p:B}", "Place or select / deselect, dismiss a tip"),
-    ("{p:X}", "Keep a new gem, remove a selected rock, upgrade a selected special"),
-    ("{p:Y}", "Forge a ready recipe, otherwise combine (or change targeting)"),
+    ("{p:A}  {p:B}", "Place or select / back, deselect, dismiss a tip"),
+    ("{p:X}", "Everything for the tower or rock under the cursor: keep, combine, forge, upgrade, refine, recut, targeting, remove"),
+    ("{p:Y}", "During a wave: emergency powers. Otherwise: go to the next ready recipe or upgrade (only moves the cursor)"),
     ("{p:LB}  {p:RB}", "Previous / next tower (the new gems while choosing)"),
-    ("{p:Up}  {p:Down}", "Gem quality / top-down view"),
-    ("{p:LeftRight}", "Game speed"),
-    ("{p:RS}  {p:LT}{p:RT}", "Turn / zoom the camera"),
-    ("{p:L3}  {p:R3}", "Reset view (racing: watch the rivals' boards) / pause"),
+    ("{p:LT}  {p:RT}", "Game speed slower / faster"),
+    ("{p:Up}  {p:Down}", "Gem quality / pause"),
+    ("{p:LeftRight}  {p:L3}", "Racing: watch the rivals' boards"),
+    ("{p:RS}  {p:R3}", "Turn and zoom the camera / switch to the top-down view and back"),
     ("{p:Start}  {p:Select}", "Menu / recipe book"),
 ];
 
@@ -451,10 +451,20 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
 
 /// What to make of a tower when there's a choice: each ready recipe, or combining. Returns
 /// Some(Some(option)) when one is picked, Some(None) to cancel.
-pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, opts: &[crate::ui::ForgeOpt], clicked: &mut bool) -> Option<Option<crate::ui::ForgeOpt>> {
-    use crate::ui::ForgeOpt;
+pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, at: usize, opts: &[crate::ui::ForgeOpt], clicked: &mut bool) -> Option<Option<crate::ui::ForgeOpt>> {
+    use crate::ui::{ForgeOpt, option_ok};
+    use facet_core::game::Target;
     nav::group(ctx, Group::Modal);
     let mut out = None;
+    let tower = g.tower(at);
+    let rank = tower.map_or(0, |t| t.rank);
+    // Where the controller's highlight starts: the likeliest constructive choice, never one
+    // that lowers, removes or retargets anything. With none, Cancel.
+    let safe = |o: &ForgeOpt| matches!(o, ForgeOpt::Keep | ForgeOpt::Forge(_) | ForgeOpt::Combine(_) | ForgeOpt::Upgrade(_) | ForgeOpt::Refine(_));
+    let start = opts.iter().copied().find(|o| safe(o) && option_ok(g, at, *o));
+    let focus_key = egui::Id::new("forge_menu_focus");
+    let first_frame = ctx.data(|d| d.get_temp::<usize>(focus_key)) != Some(at);
+    let mut start_id = None;
     egui::Area::new("forge_menu".into())
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_CENTER)
@@ -463,31 +473,60 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, opts: &[crate::ui::
             frame().show(ui, |ui| {
                 ui.set_width(380.0);
                 ui.vertical_centered(|ui| {
-                    let cutting = opts.iter().all(|o| matches!(o, ForgeOpt::Refine(_) | ForgeOpt::Recut(_)));
-                    let (title, sub) = if cutting { ("Refine or recut?", "Up a quality for more damage, or down one for a recipe.") } else { ("What will you make?", "This gem can go more than one way.") };
-                    ui.label(RichText::new(title).family(heading()).size(22.0).color(if cutting { GOLD } else { RECIPE }));
-                    small(ui, sub, DIM);
+                    // Only forging / combining: "What will you make?"; otherwise the tower's name.
+                    let making = opts.iter().all(|o| matches!(o, ForgeOpt::Forge(_) | ForgeOpt::Combine(_)));
+                    let title = if making {
+                        "What will you make?".to_string()
+                    } else {
+                        tower.map_or("Rock".to_string(), |t| g.tower_name(t))
+                    };
+                    let col = if making { RECIPE } else { tower.map_or(DIM, |t| lerp32(c32(g.color(t.kind)), Color32::WHITE, 0.3)) };
+                    ui.label(RichText::new(title).family(heading()).size(22.0).color(col));
+                    small(ui, format!("You have {} gold.", g.gold), DIM);
                 });
                 ui.add_space(8.0);
-                for (k, &o) in opts.iter().enumerate() {
+                for &o in opts {
+                    let ok = option_ok(g, at, o);
                     let (label, col, desc) = match o {
+                        ForgeOpt::Target(cur) => {
+                            // Targeting: the four settings in a row.
+                            ui.add_space(2.0);
+                            ui.vertical_centered(|ui| small(ui, "Shoots at", DIM));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for t in Target::ALL {
+                                    let on = t == cur;
+                                    let b = glyph::button(ui, t.name(), 14.0, V2::new(88.0, 28.0), true, Some(Stroke::new(if on { 1.8 } else { 1.0 }, alpha(GOLD, if on { 0.95 } else { 0.35 }))), None, Some(if on { GOLD } else { TEXT }));
+                                    if b.nav_clicked() {
+                                        out = Some(Some(ForgeOpt::Target(t)));
+                                        *clicked = true;
+                                    }
+                                }
+                            });
+                            continue;
+                        }
+                        ForgeOpt::Keep => ("Keep".to_string(), GOLD, "The other new gems turn into rocks, and the wave starts.".to_string()),
                         ForgeOpt::Forge(r) => {
                             let def = &g.bal.specials[r];
                             (format!("Forge {}", def.name), c32(g.color(Kind::Special(r))), format!("Damage {:.0} · Range {:.1}", def.damage, def.range))
                         }
                         ForgeOpt::Combine(steps) => {
-                            let rank = g.selected.and_then(|i| g.tower(i)).map_or(0, |t| t.rank);
                             let tier = g.bal.tier_names.get(rank + steps).cloned().unwrap_or_default();
                             let what = if steps == 2 { "Four of a kind" } else { "Combine" };
                             (format!("{what} → {tier}"), GOLD, "Keep it as one gem, a quality higher.".to_string())
                         }
+                        ForgeOpt::Upgrade(cost) => {
+                            let m = &g.bal.special_level_mult;
+                            let gain = m.get(rank + 1).map_or(1.0, |n| n / m[rank]);
+                            let what = if rank + 2 > 3 { "Mastery" } else { "Upgrade to" };
+                            (format!("{what} Lv {} ({cost} gold)", rank + 2), GOLD, format!("×{gain:.2} damage"))
+                        }
+                        ForgeOpt::RemoveRock(cost) => ("Remove rock (".to_string() + &cost.to_string() + " gold)", TEXT, "Reshapes your maze.".to_string()),
                         ForgeOpt::Refine(cost) | ForgeOpt::Recut(cost) => {
                             let up = matches!(o, ForgeOpt::Refine(_));
-                            let t = g.selected.and_then(|i| g.tower(i));
-                            let rank = t.map_or(0, |t| t.rank);
                             let to = if up { rank + 1 } else { rank.saturating_sub(1) };
                             let tier = g.bal.tier_names.get(to).cloned().unwrap_or_default();
-                            let goal = g.selected.and_then(|i| g.recut_paths().into_iter().find(|p| p.1 == i)).map(|p| g.bal.specials[p.0].name.clone());
+                            let goal = g.recut_paths().into_iter().find(|p| p.1 == at).map(|p| g.bal.specials[p.0].name.clone());
                             let desc = match (up, goal) {
                                 (true, _) => format!("×{:.1} damage", g.bal.tier_damage_mult[to] / g.bal.tier_damage_mult[rank]),
                                 (false, Some(sp)) => format!("Towards {sp}"),
@@ -496,21 +535,34 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, opts: &[crate::ui::
                             (format!("{} to {tier} ({cost} gold)", if up { "Refine" } else { "Recut" }), if up { GOLD } else { TEXT }, desc)
                         }
                     };
-                    let resp = glyph::button(ui, &label, 16.0, V2::new(364.0, 32.0), true, Some(Stroke::new(1.5, alpha(col, 0.8))), None, Some(lerp32(col, Color32::WHITE, 0.25)));
-                    ui.vertical_centered(|ui| small(ui, desc, DIM));
-                    let _ = k;
-                    if resp.nav_clicked() {
+                    let resp = glyph::button(ui, &label, 16.0, V2::new(364.0, 32.0), ok, Some(Stroke::new(1.5, alpha(col, if ok { 0.8 } else { 0.25 }))), None, Some(if ok { lerp32(col, Color32::WHITE, 0.25) } else { DIM }));
+                    ui.vertical_centered(|ui| small(ui, if ok { desc } else { "Not enough gold".to_string() }, DIM));
+                    if Some(o) == start {
+                        start_id = Some(resp.id);
+                    }
+                    if resp.nav_clicked() && ok {
                         out = Some(Some(o));
                         *clicked = true;
                     }
                 }
                 ui.add_space(4.0);
-                if glyph::button(ui, "Cancel  {Esc|B}", 15.0, V2::new(364.0, 28.0), true, None, None, None).nav_clicked() {
+                let cancel = glyph::button(ui, "Cancel  {Esc|B}", 15.0, V2::new(364.0, 28.0), true, None, None, None);
+                if start.is_none() {
+                    start_id = Some(cancel.id);
+                }
+                if cancel.nav_clicked() {
                     out = Some(None);
                     *clicked = true;
                 }
             });
         });
+    if first_frame && let Some(id) = start_id {
+        nav::focus(ctx, id);
+        ctx.data_mut(|d| d.insert_temp(focus_key, at));
+    }
+    if out.is_some() {
+        ctx.data_mut(|d| d.remove::<usize>(focus_key));
+    }
     out
 }
 
@@ -599,17 +651,17 @@ const TIPS: &[Tip] = &[
     },
     Tip {
         id: "choose",
-        text: "Now keep ONE of the new gems: select it, then Keep {K|X}. The others turn into rocks. If two new gems match, Combine {C|Y} upgrades one instead.",
+        text: "Now keep ONE of the new gems: select it, then Keep {K|X}. The others turn into rocks. If two new gems match, Combine {C|X} upgrades one instead.",
         when: |g| g.phase == Phase::Choose,
     },
     Tip {
         id: "wave",
-        text: "Enemies walk from Start through each numbered checkpoint to the Exit. Each one that escapes costs a life. Speed the game up with {2|Right}.",
+        text: "Enemies walk from Start through each numbered checkpoint to the Exit. Each one that escapes costs a life. Speed the game up with {2|RT}.",
         when: |g| g.phase == Phase::Wave && g.wave == 0,
     },
     Tip {
         id: "recipe",
-        text: "A recipe is ready! Pink-ringed gems can be forged into a special tower: select one and press Forge {F|Y}. The Recipe Book {B|Select} lists them all.",
+        text: "A recipe is ready! Pink-ringed gems can be forged into a special tower: select one and press Forge {F|X}. The Recipe Book {B|Select} lists them all.",
         when: |g| matches!(g.phase, Phase::Build | Phase::Choose) && !g.available_recipes().is_empty(),
     },
     Tip {

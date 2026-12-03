@@ -697,6 +697,17 @@ pub fn interface(
                     sim.watch = w.filter(|&k| k < sim.rivals.len());
                 }
             }
+            // However the menu closed (a pick, B, Esc), it picks its starting highlight afresh.
+            if st.forge_menu.is_none() {
+                ctx.data_mut(|d| d.remove::<usize>(egui::Id::new("forge_menu_focus")));
+            }
+            // Debug: FACET3D_XMENU=1 opens the controller's X menu on the first placed tower.
+            if std::env::var_os("FACET3D_XMENU").is_some() && st.forge_menu.is_none() && t > 2.0 && t < 2.5 {
+                let g = &sim.game;
+                if let Some(i) = (0..g.grid.len()).find(|&i| g.tower(i).is_some_and(|tw| !tw.fresh)) {
+                    st.forge_menu = Some((i, true));
+                }
+            }
             if st.powers_menu {
                 if sim.game.phase != Phase::Wave {
                     st.powers_menu = false;
@@ -709,10 +720,11 @@ pub fn interface(
             }
             if let Some((at, cut)) = st.forge_menu {
                 let g = &mut sim.game;
-                let opts = if cut { cut_options(g, at) } else { forge_options(g, at) };
+                // X on a controller: everything; F / "Forge…": what to forge.
+                let opts = if cut { all_options(g, at) } else { forge_options(g, at) };
                 if opts.is_empty() {
                     st.forge_menu = None;
-                } else if let Some(pick) = menus::forge_menu(ctx, view, g, &opts, &mut clicked) {
+                } else if let Some(pick) = menus::forge_menu(ctx, view, g, at, &opts, &mut clicked) {
                     if let Some(o) = pick {
                         apply_forge_option(g, at, o);
                     }
@@ -1006,11 +1018,74 @@ pub(crate) enum ForgeOpt {
     /// Refine one quality up / recut one down, for this much gold.
     Refine(u32),
     Recut(u32),
+    /// Keep this new gem (ends the choosing).
+    Keep,
+    /// Level up a special, for this much gold.
+    Upgrade(u32),
+    /// Remove this rock, for this much gold.
+    RemoveRock(u32),
+    /// Targeting (the current setting; the menu offers all four).
+    Target(facet_core::game::Target),
 }
 
-/// Refine and recut, for a gem that can go either way (the controller's X asks which).
-pub(crate) fn cut_options(g: &Game, at: usize) -> Vec<ForgeOpt> {
-    g.refine_cost(at).map(ForgeOpt::Refine).into_iter().chain(g.recut_cost(at).map(ForgeOpt::Recut)).collect()
+/// Everything that can be done with the tower or rock at `at`, likeliest first (the
+/// controller's X menu): keep / combine / forge a new gem; forge, upgrade, refine, recut and
+/// targeting for a placed tower; removal for a rock.
+pub(crate) fn all_options(g: &Game, at: usize) -> Vec<ForgeOpt> {
+    let mut v = Vec::new();
+    if g.is_rock(at) {
+        if matches!(g.phase, Phase::Build | Phase::Choose) && !g.has(facet_core::game::Mutator::Bedrock) {
+            v.push(ForgeOpt::RemoveRock(g.bal.rock_removal_cost));
+        }
+        return v;
+    }
+    let Some(t) = g.tower(at) else { return v };
+    if t.fresh {
+        if g.phase == Phase::Choose {
+            v.push(ForgeOpt::Keep);
+            v.extend(forge_options(g, at));
+        }
+        return v;
+    }
+    v.extend(forge_options(g, at));
+    v.extend(g.special_upgrade_cost(at).map(ForgeOpt::Upgrade));
+    v.extend(g.refine_cost(at).map(ForgeOpt::Refine));
+    v.extend(g.recut_cost(at).map(ForgeOpt::Recut));
+    v.push(ForgeOpt::Target(t.target));
+    v
+}
+
+/// Whether an option can be taken now (enough gold, the right moment).
+pub(crate) fn option_ok(g: &Game, at: usize, o: ForgeOpt) -> bool {
+    match o {
+        ForgeOpt::Refine(c) | ForgeOpt::Recut(c) | ForgeOpt::Upgrade(c) => g.gold >= c,
+        ForgeOpt::RemoveRock(_) => g.can_remove_rock(at),
+        ForgeOpt::Keep => g.phase == Phase::Choose,
+        _ => true,
+    }
+}
+
+/// Places worth a look between waves, for the controller's Y: ready recipes, useful recuts,
+/// specials you can afford to level up. (cell, what's there)
+pub(crate) fn attention_spots(g: &Game) -> Vec<(usize, String)> {
+    let mut v: Vec<(usize, String)> = Vec::new();
+    let mut add = |i: usize, why: String| {
+        if !v.iter().any(|(j, _)| *j == i) {
+            v.push((i, why));
+        }
+    };
+    for (r, ings) in g.available_recipes() {
+        add(ings[0], format!("{} is ready to forge: press X", g.bal.specials[r].name));
+    }
+    for (r, i, _) in g.recut_paths() {
+        add(i, format!("Recut this gem for {}: press X", g.bal.specials[r].name));
+    }
+    for i in 0..g.grid.len() {
+        if g.special_upgrade_cost(i).is_some_and(|c| g.gold >= c) {
+            add(i, "You can afford to level this up: press X".to_string());
+        }
+    }
+    v
 }
 
 /// What can be made of the tower at `at` right now: every ready recipe, then combining.
@@ -1034,6 +1109,13 @@ pub(crate) fn apply_forge_option(g: &mut Game, at: usize, o: ForgeOpt) {
         }
         ForgeOpt::Refine(_) => g.refine(at),
         ForgeOpt::Recut(_) => g.recut(at),
+        ForgeOpt::Keep => {
+            g.selected = Some(at);
+            g.keep(false);
+        }
+        ForgeOpt::Upgrade(_) => g.upgrade_special(at),
+        ForgeOpt::RemoveRock(_) => g.remove_rock(at),
+        ForgeOpt::Target(t) => g.set_target(at, t),
     }
 }
 
@@ -1326,7 +1408,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             if !ready.is_empty() || !close.is_empty() {
                 section(ui, "Recipes");
                 for r in &ready {
-                    let how = if pad::active() { "Select a pink-ringed gem, then press {p:Y}." } else { "Press {k:F} or click a pink-ringed gem." };
+                    let how = if pad::active() { "Press {p:Y} to go to a pink-ringed gem, then {p:X} to forge it." } else { "Press {k:F} or click a pink-ringed gem." };
                     glyph::rich(ui, &format!("Ready: {}. {how}", g.bal.specials[*r].name), 13.5, RECIPE);
                 }
                 let cuts = g.recut_paths();
@@ -1508,8 +1590,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             ui.horizontal(|ui| {
                 let bw = (inner - 6.0) / 2.0;
                 for (label, top, tip) in [
-                    ("Reset view  {Home|L3}", false, "Back to the default angled view of the whole board."),
-                    ("Top-down  {V|Down}", true, "Look straight down at the board."),
+                    ("Reset view  {Home|R3}", false, "Back to the default angled view of the whole board."),
+                    ("Top-down  {V|R3}", true, "Look straight down at the board."),
                 ] {
                     if glyph::button(ui, label, 14.0, V2::new(bw, 28.0), true, None, None, None).on_hover_text(tip).nav_clicked() {
                         st.cam_request = Some(top);
@@ -1517,7 +1599,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                     }
                 }
             });
-            let line = if pad::active() { "{p:RS} Camera   {p:LT}{p:RT} Zoom   {p:Start} Menu" } else { "{k:WASD} Pan   {k:Q}{k:E} Rotate   {k:Esc} Menu" };
+            let line = if pad::active() { "{p:RS} Turn / zoom   {p:R3} View   {p:Start} Menu" } else { "{k:WASD} Pan   {k:Q}{k:E} Rotate   {k:Esc} Menu" };
             let (r, _) = ui.allocate_exact_size(V2::new(inner, 20.0), Sense::hover());
             glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, line, FontId::proportional(13.5), DIM);
         });
@@ -1825,7 +1907,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                     let b = egui::Button::new(RichText::new(label).size(15.0).color(if on { GOLD } else { TEXT }))
                         .min_size(V2::new(40.0, 28.0))
                         .fill(if on { Color32::from_rgb(70, 58, 36) } else { STONE });
-                    let tip = format!("Game speed {label}  {{{}|LeftRight}}", k + 1);
+                    let tip = format!("Game speed {label}  {{{}|LT}}{{|RT}}", k + 1);
                     if ui.add(b).on_hover_ui(|ui| glyph::rich(ui, &tip, 14.0, TEXT)).nav_clicked() {
                         st.speed = sp;
                         st.paused = false;
@@ -1835,7 +1917,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 let b = egui::Button::new(RichText::new(if st.paused { "Play" } else { "Pause" }).size(15.0).color(if st.paused { GOLD } else { TEXT }))
                     .min_size(V2::new(58.0, 28.0))
                     .fill(if st.paused { Color32::from_rgb(70, 58, 36) } else { STONE });
-                if ui.add(b).on_hover_ui(|ui| glyph::rich(ui, "Pause  {Space|R3}", 14.0, TEXT)).nav_clicked() {
+                if ui.add(b).on_hover_ui(|ui| glyph::rich(ui, "Pause  {Space|Down}", 14.0, TEXT)).nav_clicked() {
                     st.paused = !st.paused;
                     *clicked = true;
                 }
@@ -2006,7 +2088,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                 Phase::Build if g.no_room && g.placed.is_empty() => "No room for new gems. Remove rocks to make space, or start the wave.".to_string(),
                 Phase::Build if st.marked.is_some() && !padded => "Click the marked cell again to place the gem there.".to_string(),
                 Phase::Build => format!("Place {} more gem{}. Each gem is also a wall: shape the maze!", g.bal.gems_per_round - g.placed.len(), if g.bal.gems_per_round - g.placed.len() == 1 { "" } else { "s" }),
-                _ if padded => "Pick a gem ({p:LB} {p:RB} or the cursor), then {p:X} to keep it. The others turn to rock.".to_string(),
+                _ if padded => "Pick a gem ({p:LB} {p:RB} or the cursor), then {p:X} and Keep. The others turn to rock.".to_string(),
                 _ => "Pick a gem (here, on the board, or {k:Tab}), then keep it. The others turn to rock.".to_string(),
             };
             let hint_col = if st.marked.is_some() && g.phase == Phase::Build { GOLD } else { TEXT };
@@ -2060,9 +2142,8 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                             g.keep(false);
                         }
                         let steps = sel_fresh.map_or(0, |i| g.combine_steps(i));
-                        // On a controller Y forges first: if this gem can be forged, Y won't combine it.
-                        let y_forges = sel_fresh.is_some_and(|i| g.recipes_for(i).iter().any(|(_, ings)| ings.is_some()));
-                        let keys = if y_forges { "{C|}" } else { "{C|Y}" };
+                        // (On a controller, X opens the menu with Keep, Combine and any forges.)
+                        let keys = "{C|X}";
                         let label = match sel_fresh {
                             Some(i) if steps > 0 => {
                                 let tw = g.tower(i).unwrap();
@@ -2186,13 +2267,13 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                         let how = if !pad::active() {
                             "Forge the pink-ringed gems into a special tower."
                         } else if here && choices > 1 {
-                            "Press {p:Y} to choose what to make of it."
+                            "Press {p:X} to choose what to make of it."
                         } else if here {
-                            "Press {p:Y} to forge it here."
+                            "Press {p:X} to forge it here."
                         } else if combines_here {
-                            "Move to a pink-ringed gem, then {p:Y} to forge it ({p:Y} here combines)."
+                            "Press {p:Y} to go to a pink-ringed gem, then {p:X} to forge it."
                         } else {
-                            "Press {p:Y} to jump to a pink-ringed gem, then {p:Y} again to forge it."
+                            "Press {p:Y} to go to a pink-ringed gem, then {p:X} to forge it."
                         };
                         glyph::rich(ui, how, 13.0, TEXT);
                     });
@@ -2239,7 +2320,7 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                         let how = if !pad::active() {
                             format!("{what}. Select it and press {{k:Shift+L}}.")
                         } else if g.selected == Some(at) {
-                            format!("{what}. Press {{p:Y}} to recut it.")
+                            format!("{what}. Press {{p:X}} to recut it.")
                         } else {
                             format!("{what}. Press {{p:Y}} to go to it.")
                         };
@@ -2337,7 +2418,7 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
         // Targeting.
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new("Target").size(13.5).color(DIM)).on_hover_ui(|ui| glyph::rich(ui, "Which enemy in range this tower shoots at.  {T|Y}", 14.0, TEXT));
+            ui.label(RichText::new("Target").size(13.5).color(DIM)).on_hover_ui(|ui| glyph::rich(ui, "Which enemy in range this tower shoots at.  {T|X}", 14.0, TEXT));
             for m in Target::ALL {
                 let on = tw.target == m;
                 let b = egui::Button::new(RichText::new(m.name()).size(13.0).color(if on { GOLD } else { TEXT }))
@@ -2403,7 +2484,7 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
     for (r, ings) in g.recipes_for(sel) {
         let name = g.bal.specials[r].name.clone();
         let label = match ings {
-            Some(_) => format!("Forge {name}!  {{F|Y}}"),
+            Some(_) => format!("Forge {name}!  {{F|X}}"),
             None => format!("Part of: {name}"),
         };
         let tip = if ings.is_some() { "Combine the ingredients into this special tower here." } else { "You don't own all the ingredients yet. See the Recipe Book (B)." };
@@ -2652,5 +2733,34 @@ mod forge_tests {
         let at = at.unwrap();
         let opts = forge_options(&g, at);
         assert!(opts.contains(&ForgeOpt::Forge(a)) && opts.contains(&ForgeOpt::Forge(b)), "{opts:?}");
+        // The controller's X menu: the forges first, then refine / recut / targeting.
+        let all = all_options(&g, at);
+        assert!(matches!(all[0], ForgeOpt::Forge(_)), "{all:?}");
+        assert!(all.iter().any(|o| matches!(o, ForgeOpt::Target(_))));
+        // Y only goes to them: the ready recipe is the first spot worth a look.
+        let spots = attention_spots(&g);
+        assert!(!spots.is_empty() && spots[0].1.contains("ready to forge"), "{spots:?}");
+    }
+
+    /// X on a rock offers its removal; on a new gem while choosing, Keep comes first, and
+    /// nothing in the menu happens until it's picked.
+    #[test]
+    fn x_menu_contents() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::new(bal, map, 0);
+        let free: Vec<usize> = (0..g.grid.len()).filter(|&i| matches!(g.grid[i], Occ::Empty)).take(2).collect();
+        g.grid[free[0]] = Occ::Rock;
+        assert_eq!(all_options(&g, free[0]), vec![ForgeOpt::RemoveRock(g.bal.rock_removal_cost)]);
+        g.gold = 0;
+        assert!(!option_ok(&g, free[0], ForgeOpt::RemoveRock(g.bal.rock_removal_cost)), "can't afford it: shown greyed out");
+        // Play the round's placements, then the menu on a new gem.
+        while g.phase == facet_core::game::Phase::Build {
+            facet_core::bot::act_as(&mut g, facet_core::bot::Skill::Proficient, 0);
+        }
+        let fresh = g.placed[0];
+        let opts = all_options(&g, fresh);
+        assert_eq!(opts.first(), Some(&ForgeOpt::Keep), "{opts:?}");
+        assert_eq!(g.phase, facet_core::game::Phase::Choose, "opening the menu changed nothing");
     }
 }
