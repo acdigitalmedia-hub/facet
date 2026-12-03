@@ -95,10 +95,12 @@ const NAMES: [&str; 12] = ["Opal", "Garnet", "Jasper", "Onyx", "Beryl", "Quartz"
 /// by up to a quarter either way.
 pub fn pace(s: Skill) -> (f32, f32) {
     match s {
-        Skill::Amateur => (6.0, 6.0),
-        Skill::Proficient => (4.5, 4.5),
-        Skill::Expert => (3.5, 4.0),
-        Skill::Mazer => (4.0, 3.5),
+        // Set against the user's first timed race: 4:52 building over 20 rounds (≈ 14.6 s a
+        // round). The Expert builds a little quicker, the Mazer about as quick, the others slower.
+        Skill::Amateur => (5.0, 5.0),
+        Skill::Proficient => (3.5, 3.5),
+        Skill::Expert => (2.0, 2.5),
+        Skill::Mazer => (2.5, 2.5),
     }
 }
 
@@ -252,8 +254,12 @@ impl Rival {
     /// is over). `endless` mirrors the player continuing past the last wave.
     pub fn tick(&mut self, player_wave: u32, player_fighting: bool, free: bool, endless: bool) {
         if let State::Thinking(h) = &self.state {
-            // The clock runs on while it thinks.
-            self.owed += STEP;
+            // In step with the player the clock runs on while it thinks (one tick per step).
+            // Played out freely (`free`), ticks come as fast as the loop spins, so thinking
+            // must cost nothing: counting them made 14-hour race times.
+            if !free {
+                self.owed += STEP;
+            }
             if !h.is_finished() {
                 return;
             }
@@ -615,9 +621,9 @@ mod tests {
         assert_eq!(e.time.is_some(), !e.out, "{e:?}");
         // Every tick advanced each rival's clock exactly once, until it finished.
         assert!(eg.clock <= ticks as f64 * STEP as f64 + 0.01, "{} vs {} ticks", eg.clock, ticks);
-        // The expert's rounds: about (5 × 3.5 + 4) s each, give or take a quarter.
-        let per_round = eg.build_time as f32 / 20.0;
-        assert!((16.0..27.0).contains(&per_round), "expert builds {per_round:.1}s a round");
+        // The expert's rounds: about (5 × 2 + 2.5) s each, give or take a quarter.
+        let per_round = eg.build_time as f32 / e.wave.min(20) as f32;
+        assert!((9.0..16.0).contains(&per_round), "expert builds {per_round:.1}s a round");
         if a.time.is_some() || ag.build_time > 0.0 {
             let rounds = (ag.build_time > 0.0).then(|| ag.build_time as f32 / a.cleared.max(1) as f32).unwrap_or(0.0);
             assert!(rounds > per_round, "the amateur builds slower ({rounds:.1}s vs {per_round:.1}s)");
@@ -627,5 +633,30 @@ mod tests {
             assert!(!st[0].player, "a finisher ranks above a player who never started: {st:?}");
         }
         assert_eq!(e.time, eg.race_time());
+    }
+
+    /// Played out freely after the player's done, ticks come as fast as the loop spins; a
+    /// rival that's thinking mustn't bank them as time (that made 14-hour race times). Its
+    /// clock ends up the same as one that was waited on at every tick.
+    #[test]
+    fn free_play_out_keeps_true_race_times() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut player = Game::with_options(bal, map, 0, 20, Vec::new(), Some(21));
+        player.contest = Contest::Race;
+        let run = |spin: bool| {
+            let mut r = field(&player, &[Skill::Proficient], 8).remove(0);
+            let t0 = std::time::Instant::now();
+            while !r.finished() {
+                r.tick(0, false, true, false);
+                if !spin {
+                    r.game_now();
+                }
+                assert!(t0.elapsed().as_secs() < 120, "never finished");
+            }
+            r.game_now().stats.clock
+        };
+        let (waited, spun) = (run(false), run(true));
+        assert!((waited - spun).abs() < 0.5, "waited {waited:.1}s, spun {spun:.1}s");
     }
 }

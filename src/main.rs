@@ -1128,6 +1128,7 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     // Clutch, All In and the like look at this frame's events.
     trigger |= !sim.game.events.is_empty();
     let daily = sim.daily.is_some();
+    let racing = !sim.rivals.is_empty();
     let Sim { game: g, save, maps, .. } = &mut *sim;
     if !debug {
         // Lifetime counts, saved once a wave (a lost run is saved just below).
@@ -1137,6 +1138,13 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         if g.phase == Phase::Victory && !st.run_won {
             st.run_won = true;
             st.new_best = save.record_win(&key, g.lives, g.wave);
+            // A Race finish: keep the fastest time (and how long the building took).
+            if racing
+                && g.contest == Contest::Race
+                && let Some(time) = g.stats.race_time()
+            {
+                st.new_best_race = save.record_race(&key, time, g.stats.build_time as f32);
+            }
         }
         if g.phase == Phase::GameOver && !st.run_ended {
             st.run_ended = true;

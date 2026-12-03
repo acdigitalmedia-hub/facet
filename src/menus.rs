@@ -755,7 +755,7 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2,
 /// The victory / defeat summary with the run's best towers. Returns a request from its buttons.
 /// `watch` is set to a rival's name when its "Watch" button is pressed.
 #[allow(clippy::too_many_arguments)]
-pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], new_best: bool, t: f32, watch: &mut Option<String>, clicked: &mut bool) -> Option<Request> {
+pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], new_best: bool, race_best: Option<(f32, bool)>, t: f32, watch: &mut Option<String>, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "summary_dim");
     let mut req = None;
@@ -776,8 +776,10 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
             frame().show(ui, |ui| {
                 ui.set_width(456.0);
                 ui.vertical_centered(|ui| {
-                    if new_best {
-                        let pulse = 0.7 + 0.3 * (t * 4.0).sin();
+                    let pulse = 0.7 + 0.3 * (t * 4.0).sin();
+                    if race_best.is_some_and(|b| b.1) {
+                        ui.label(RichText::new("New Best Race Time!").family(heading()).size(22.0).color(alpha(GOLD, pulse)));
+                    } else if new_best {
                         ui.label(RichText::new("New Personal Best!").family(heading()).size(22.0).color(alpha(GOLD, pulse)));
                     }
                     ui.label(RichText::new(title).family(heading()).size(52.0).color(col));
@@ -805,6 +807,9 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         if let Some(t) = st.race_time() {
                             let pen = st.lives_lost as f32 * facet_core::game::LIFE_PENALTY;
                             row(ui, "Race time", if pen > 0.0 { format!("{} (+{pen:.0}s for lives)", clock(t)) } else { clock(t) });
+                            if let Some((best, new)) = race_best {
+                                row(ui, "Best race time", if new { format!("{} (new!)", clock(best)) } else { clock(best) });
+                            }
                         }
                     }
                 });

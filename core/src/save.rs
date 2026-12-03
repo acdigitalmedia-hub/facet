@@ -14,6 +14,17 @@ pub struct Record {
     pub best_cleared: u32,
     /// Most lives left when winning the run (all of its main waves).
     pub best_win_lives: Option<i32>,
+    /// Fastest Race finish (whatever place), with its building time.
+    #[serde(default)]
+    pub best_race: Option<RaceBest>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct RaceBest {
+    /// Race time in seconds (lives lost already added).
+    pub time: f32,
+    /// Of the clock, seconds spent building.
+    pub build: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -131,8 +142,15 @@ pub fn user_dir() -> Option<PathBuf> {
     Some(base.join("facet"))
 }
 
+#[cfg(not(test))]
 fn path() -> Option<PathBuf> {
     Some(user_dir()?.join("save.json"))
+}
+
+/// Tests never touch the player's real save.
+#[cfg(test)]
+fn path() -> Option<PathBuf> {
+    None
 }
 
 impl Save {
@@ -182,6 +200,17 @@ impl Save {
         better
     }
 
+    /// Records a Race finish time. Returns true if it's the fastest yet.
+    pub fn record_race(&mut self, key: &str, time: f32, build: f32) -> bool {
+        let r = self.records.entry(key.to_string()).or_default();
+        let better = r.best_race.is_none_or(|b| time < b.time);
+        if better {
+            r.best_race = Some(RaceBest { time, build });
+            self.store();
+        }
+        better
+    }
+
     /// Records a run ending in defeat. `counted` is false when the run was already
     /// counted by a win (an endless run after victory). Returns true if it's a new best.
     pub fn record_end(&mut self, difficulty: &str, cleared: u32, counted: bool) -> bool {
@@ -193,5 +222,24 @@ impl Save {
         r.best_cleared = r.best_cleared.max(cleared);
         self.store();
         better
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a faster time replaces the best; slower ones leave it be.
+    #[test]
+    fn best_race_time() {
+        let mut s = Save::default();
+        let key = "Crossroads / Normal";
+        assert!(s.record_race(key, 900.0, 400.0));
+        assert!(!s.record_race(key, 950.0, 300.0));
+        assert!(s.record_race(key, 840.0, 380.0));
+        assert_eq!(s.record(key).best_race, Some(RaceBest { time: 840.0, build: 380.0 }));
+        // Records saved before race times load without one.
+        let old: Record = serde_json::from_str(r#"{"runs":2,"wins":1,"best_cleared":20,"best_win_lives":9}"#).unwrap();
+        assert_eq!(old.best_race, None);
     }
 }

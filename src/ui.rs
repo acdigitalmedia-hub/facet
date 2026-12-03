@@ -90,6 +90,8 @@ pub struct UiState {
     pub paused: bool,
     pub book: bool,
     pub new_best: bool,
+    /// The Race just finished was the fastest yet on this record.
+    pub new_best_race: bool,
     pub banner: Option<(String, Color32, f32)>,
     pub shake: f32,
     pub vignette: f32,
@@ -154,6 +156,7 @@ impl Default for UiState {
             paused: false,
             book: false,
             new_best: false,
+            new_best_race: false,
             banner: None,
             shake: 0.0,
             vignette: 0.0,
@@ -681,7 +684,11 @@ pub fn interface(
                 if ended && !watching {
                     let standings = if sim.rivals.is_empty() { Vec::new() } else { race::standings("You", &sim.game, &sim.rivals) };
                     let mut watch = None;
-                    req = menus::summary(ctx, view, &sim.game, &standings, st.new_best, t, &mut watch, &mut clicked);
+                    let race_best = (sim.game.contest == Contest::Race && !sim.rivals.is_empty())
+                        .then(|| sim.save.record(&sim.run_key()).best_race)
+                        .flatten()
+                        .map(|b| (b.time, st.new_best_race));
+                    req = menus::summary(ctx, view, &sim.game, &standings, st.new_best, race_best, t, &mut watch, &mut clicked);
                     if let Some(name) = watch {
                         st.watch_req = Some(sim.rivals.iter().position(|r| r.name == name));
                     }
@@ -1246,6 +1253,12 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
             b.push_str(&format!("  ·  endless wave {}", rec.best_cleared + 1));
         }
         b
+    };
+    // Racing on the clock: the fastest finish with these choices.
+    let racing = s.run_contest == Contest::Race && !race::parse_lineup(&s.run_rivals).is_empty();
+    let best = match rec.best_race {
+        Some(b) if racing => format!("{best}  ·  best race {} (building {})", facet_core::game::clock_text(b.time), facet_core::game::clock_text(b.build)),
+        _ => best,
     };
     let medal = if s.run_mutators.is_empty() { facet_core::trophy::medal(&sim.save, &sim.bal, &m.name, s.run_diff, length) } else { None };
     let best = match medal {

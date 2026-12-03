@@ -271,6 +271,11 @@ Mazer banked ~1,500 by wave 40; income 450–600/wave in the 30s.
       better everywhere (Expert Hard 30 16→22, Normal 40 36→39; Mazer Normal 40 31→35) except
       Mazer Nightmare 20 10→8 (noise). Amateur/Proficient unchanged. Hard 40 and Nightmare
       30/40 stay nearly unwinnable for every bot, as before
+- [x] Best Race time per record (`Record::best_race`: time incl. lives penalty + build time),
+      shown on the results screen ("New Best Race Time!") and the New Run record line. First
+      user race (20 waves, vs Amateur/Mazer/Proficient/Expert): won, pacing felt better; time
+      not kept (before this). Tests can no longer write the real save (`save::path` is None
+      under `cfg(test)`)
 - [ ] Playtest: are powers worth it for a player? Then an extra-gem purchase and a late
       bounty trim
 

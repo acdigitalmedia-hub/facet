@@ -473,7 +473,7 @@ mod tests {
         let (bal, _) = Balance::load();
         let normal = bal.difficulties[0].clone();
         let mut save = Save::default();
-        let win = |lives| Record { runs: 1, wins: 1, best_cleared: 20, best_win_lives: Some(lives) };
+        let win = |lives| Record { runs: 1, wins: 1, best_cleared: 20, best_win_lives: Some(lives), best_race: None };
         save.records.insert(record_key("Crossroads", &normal.name, None, &[]), win(normal.lives));
         save.records.insert(record_key("The Coil", &normal.name, None, &[]), win(normal.lives / 2));
         save.records.insert(record_key("Hourglass", &normal.name, None, &[]), win(1));
