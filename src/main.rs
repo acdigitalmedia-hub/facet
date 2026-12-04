@@ -677,6 +677,7 @@ fn main() {
                 .set(AssetPlugin { file_path: asset_dir(), ..default() }),
         )
         .add_plugins(EguiPlugin::default())
+        .init_gizmo_group::<view::BoltGizmos>()
         .insert_resource(sim)
         // Animated creature bones must follow their moving roots every frame.
         .insert_resource(bevy::transform::StaticTransformOptimizations::Disabled)
@@ -709,7 +710,7 @@ fn main() {
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, view::animate, creatures::corpses, atmosphere::update, atmosphere::light_shift, camera, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, view::animate, view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, camera, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
         .add_systems(Update, gallery.after(rebuild))
@@ -748,6 +749,8 @@ fn setup(
     commands.insert_resource(Audio::load(&mut sounds, &server, sim.bal.gems.len(), sim.save.music, sim.save.sfx));
     let (def, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();
     def.line.width = 2.5;
+    let (bolt, _) = gizmo_store.config_mut::<view::BoltGizmos>();
+    bolt.line.width = 7.0;
 
     commands.spawn((
         Camera3d::default(),
@@ -1460,6 +1463,6 @@ pub fn click_cell(g: &mut Game, c: (i32, i32), audio: &mut Audio) {
     }
 }
 
-fn draw_overlays(sim: Res<Sim>, st: Res<UiState>, mut gizmos: Gizmos) {
-    view::overlays(&sim, &st, &mut gizmos);
+fn draw_overlays(sim: Res<Sim>, st: Res<UiState>, mut gizmos: Gizmos, mut bolts: Gizmos<view::BoltGizmos>) {
+    view::overlays(&sim, &st, &mut gizmos, &mut bolts);
 }

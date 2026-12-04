@@ -37,14 +37,14 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] Automatic releases: GitHub Actions on `v*` tags (`.github/workflows/release.yml`)
 - [x] First CI run checked, first release (v0.1.0) tagged
 
-## 6. Steam Deck & controller  ✓ (awaiting Deck playtest)
+## 6. Steam Deck & controller  ✓
 - [x] Controller support: board cursor, face-button actions, camera on right stick/triggers (`src/pad.rs`)
 - [x] Menus navigable by controller (focus highlight, A/B, sliders, scrolling) (`src/nav.rs`)
 - [x] Controller button hints that switch with the last input device; Controller section in How to Play
 - [x] Small screens: Interface size setting (100/115/130%), compact title layout, scrolling side panel
 - [x] Fullscreen by default on the Deck; Steam library artwork (`packaging/steam/`); Deck guide in README
 - [x] Controller on the PC: 8BitDo Ultimate 2 had X/Y swapped (missing SDL mapping), fixed
-- [ ] Playtest on the Deck (Game Mode, non-Steam game)
+- [x] Playtest on the Deck (Game Mode, non-Steam game): works fine (user, 2026-12-04)
 - [ ] Map editor stays mouse/touch only (by choice)
 
 ## 7. In-game updater  ✓
@@ -53,7 +53,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] Downloads checked against SHA256SUMS (published by CI); fixed release file names
 - [x] Tested end to end against a local server (update installs; bad checksum refused)
 - [x] Tagged v0.1.1 (release has AppImage, Windows zip, SHA256SUMS)
-- [ ] Install v0.1.1 once by hand on each device
+- [x] Install v0.1.1 once by hand on each device (user, 2026-12-04)
 - [ ] Windows update path tested in the VM
 
 ## 8. Playtest fixes (2026-11-26)
@@ -63,7 +63,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       would leak the gem or allow re-rolls; preventing the misclick is the fair fix)
 - [x] Quit buttons: title screen, pause menu (Save & Quit to Title / Save & Quit Game)
 - [x] Saved runs: on leaving, closing the window and each round start; continue prompt at startup
-- [ ] Playtest: endless Leviathan, click twice to place, quit and continue a run
+- [x] Playtest: endless Leviathan, click twice to place, quit and continue a run: all fine (user, 2026-12-04)
 
 ## 9. UI overhaul (2026-11-26)
 - [x] Board view: wave/lives/gold card (top left), speed (top right), gem tray (bottom)
@@ -79,7 +79,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       healed 4%/s to everything near it). Now heals don't stack, skip enemies hit in the last
       second or poisoned, rate 3%/s, Menders 0.5× HP. Bot: wave 27 now cleared in every run
       that reaches it (was: all 10 escaped)
-- [ ] Playtest
+- [x] Playtest: fine for a while (user, 2026-12-04)
 
 ## 12. Prompts and reminders (2026-11-27, released v0.1.5)
 - [x] Checkpoint / Start / Exit labels drawn under the interface (they showed over the tray)
@@ -102,7 +102,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       20 waves are unchanged, endless no longer hits a wall
 - [x] Title split into a main menu and a New Run page (map, difficulty, length, mutators,
       record, Start); controller: up/down rows, left/right change, Start starts; choices saved
-- [ ] Playtest a 40-wave run (balance tuned with the bot only)
+- [x] Playtest a 40-wave run: pacing feels fine (user, 2026-12-04)
 - [ ] Later: late-game depth (6th quality / special tier, in-place upgrades, new bosses, mixed waves)
 
 ## 15. Bot skill levels, bench, race mode (2026-11-29, released v0.1.6)
@@ -119,10 +119,10 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] Controller: Y forges first (on a pink-ringed gem; elsewhere it jumps to one, like F), so a
       gem that could both combine and forge no longer combines by accident; while choosing, the
       cursor selects the new gem it's on so the prompts match
-- [ ] Playtest a race (does the Expert feel like a fair rival? is the scoreboard readable on the Deck?)
+- [x] Playtest a race: fair rivals (user, 2026-12-04)
 - [ ] Later: race records (wins vs each skill)
 
-## 10. Online leaderboards (planned, not started)
+## 10. Online leaderboards (on hold: user wants no multiplayer / online for now, 2026-12-04)
 - [ ] Deterministic runs: all randomness (crits etc.) from the run's own seeded stream, plus a
       move log (placements, keeps, combines, forges, purchases, rock removals)
 - [ ] Server on Cloudflare Workers + D1 (free tier): submit, verify by replaying the move log
@@ -139,7 +139,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       that also says when your gems are waiting or lives run low; your leaks/wave calls still play
 - [x] O / Shift+O, scoreboard click, Esc back; pad L3 / RB / LB, B back, left stick pans
 - [x] After your run ends, Watch on the results follows a rival to the end at normal speed
-- [ ] Playtest on the Deck (pad camera pan while watching; is the frame obvious enough?)
+- [x] Playtest on the Deck: works, frame obvious (user, 2026-12-04)
 
 ## 17. Long-game enemies (2026-11-30)
 - [x] 11 models from Quaternius' "Ultimate Monsters" (CC0) via `scripts/import_ultimate.py`
@@ -152,7 +152,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       ELITE tag, gold crown + embers); endless rotation mixes old and new
 - [x] Bench: `losses by wave` histogram; Normal-40 Expert 35/48, Proficient 6/48 (was 39, 6);
       Normal-20 unchanged. Debug: `FACET3D_GALLERY=17` model line-up, `FACET3D_SKILL=expert`
-- [ ] Playtest a 40-wave run: are the new traits readable in the moment (blinks, revives)?
+- [x] Playtest a 40-wave run: blinks and revives readable (user, 2026-12-04)
 
 ## 18. Bug sweep (2026-11-30)
 - [x] Amateur bot underflow (crashed races in debug, picked path-shortening spots in release)
@@ -178,7 +178,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       tray for prep-able gaps or a wave that would end the run. Check vs real outcomes: no
       missed leaks in 109 waves, 7 false alarms (it doesn't count this round's kept gem)
 - [x] Flight line (dashed) shows between waves whenever a flying wave is within 3 waves
-- [ ] Playtest: does the forecast help you prepare? too pessimistic? too much information?
+- [x] Playtest: forecast liked; not too pessimistic, not too much (user, 2026-12-04)
 - [ ] Next: late-game tools (6th quality, in-place special upgrades), then tune flying waves
       (Elder Dragon first) with the bench + playtest
 
@@ -194,8 +194,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] 24 achievements (`core/src/trophy.rs`), checked on placements, keeps, forges, wave ends;
       unlock toast; Trophies page (title menu). Record-provable ones unlock at startup.
       Never in debug runs or editor playtests. Run counters in `Game::stats` (saved with runs)
-- [ ] Playtest: are the achievements fun targets? anything feel too easy or impossible
-      (Hoard 750 gold, Labyrinth 4×)?
+- [x] Playtest: achievement thresholds fine (user, 2026-12-04)
 
 ## 21. Achievements, Xbox-style; 8× speed (2026-12-02)
 - [x] Tiers (easy / medium / hard): bronze, silver, gold badges; a pop, a chime, a rare fanfare
@@ -206,7 +205,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       rocks, waves) in `Trophies::counts`, saved once a wave
 - [x] 8× speed (key 4, D-pad); step cap raised to 64 a frame. Sim steps cost ~2 µs even late
       (`cargo run --release -p facet-core --example steptime`), so slowdowns are render-side
-- [ ] Playtest: thresholds (Exterminator 5,000, Sharpshooter 150, Less Is More ≤ 10 towers)
+- [x] Playtest: thresholds fine (user, 2026-12-04)
 
 ## 22. Racing: rival presence, lineups, Last One Standing (2026-12-02)
 - [x] Lineup of 1–5 rivals, each Amateur / Proficient / Expert / Mazer (chips on the New Run
@@ -230,8 +229,8 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       from an earlier round removed a different rock)
 - [x] Fix: a gem with two ready recipes, or a recipe and a combine, opens a "What will you
       make?" menu on Y / F (was: always the first recipe; combine unreachable on a controller)
-- [ ] Playtest: is the bots' build pace fair against the user's own building time (shown on
-      the results screen)? Tune `race::pace`. Later: ghost race vs your best, then Versus
+- [x] Playtest: bots' build pace fair (a bit more testing to come) (user, 2026-12-04). Ghost race dropped
+      (not needed); Versus on hold with all multiplayer
 
 ## 23. Gold sinks for long runs (2026-12-02)
 User: gold piles up in the second half (quality maxed ~wave 16, specials cap at Lv 3), so
@@ -283,8 +282,8 @@ Mazer banked ~1,500 by wave 40; income 450–600/wave in the 30s.
       upgrade (`ui::attention_spots`, cursor only); LT/RT speed; D-pad ↓ pause, ←/→ rivals;
       right stick turns + zooms with tilt following zoom; R3 top-down toggle; L3 rivals.
       No single press spends gold or ends a round. Hints, tips, help text updated
-- [ ] Playtest: are powers worth it for a player? Then an extra-gem purchase and a late
-      bounty trim
+- [x] Playtest: powers help a little; the user rarely needs them but likes them as a
+      gold sink. Keep as is (user, 2026-12-04)
 
 ## 24. Steam Deck handheld layout (2026-12-03)
 User played handheld: playable, but the side panel only half fit (scrolling needed the
@@ -297,7 +296,21 @@ touchscreen), and the UI looked small / soft even at 130%. PC layout must stay a
       `ui::zoom`); one-button speed control; power bar wraps; recipe book uses the full screen
 - [x] Settings shows the drawing resolution on handheld (blur check: should be 1280×800)
 - [x] `FACET3D_DECK=1` imitates the Deck on the desktop; `FACET3D_SELECT`, `FACET3D_SETTINGS`
-- [ ] Playtest on the Deck: pages, 145%, and what the resolution line says
+- [x] Playtest on the Deck (2026-12-04, 20-wave run): pages switch when expected, layout liked,
+      145% big enough, no blur (resolution line not checked)
+
+## 25. Effects pass: shots and gems (2026-12-04)
+User asked for visual improvements; agreed to start with shots (barely visible from the
+default camera) and gems (bloom flattened them into bright discs).
+- [x] Shots about twice the size with an additive halo, trails for every style (cap 160),
+      muzzle flash per shot (`Event::Shot { src }`), hits per style: embers, ice shards, a
+      poison cloud, sparks; lightning as a thick bolt (`BoltGizmos`, 7 px) with a white core
+- [x] Gems: lower self-glow (dimmer still for bright colors), less sky reflection, tilted to
+      show crown facets, ~15% bigger; glints (`view::glints`, more often at higher quality,
+      off on Low); Radiant gets a halo ring; specials' crystals glow less
+- [x] Additive glows dimmed for bright colors (white Diamond flashes washed out)
+- [ ] Playtest, on the Deck too (frame rate in busy late waves)
+- [ ] Next from the list: status effects on enemies, bigger forge / boss-death moments, polish
 
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)

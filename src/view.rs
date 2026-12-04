@@ -53,6 +53,8 @@ pub enum Fade {
     Ring,
     /// Gets thinner but keeps its height (light pillars).
     Thin,
+    /// Swells and vanishes quickly (muzzle flashes, glints).
+    Pop,
 }
 
 #[derive(Component)]
@@ -172,8 +174,8 @@ impl Gfx {
                     0 => StandardMaterial {
                         // Deeper, more saturated body color; the shine comes from reflections.
                         base_color: Color::linear_rgb(l.red.powf(1.5), l.green.powf(1.5), l.blue.powf(1.5)),
-                        perceptual_roughness: 0.05,
-                        reflectance: 0.6,
+                        perceptual_roughness: 0.12,
+                        reflectance: 0.3,
                         emissive: LinearRgba::rgb(l.red * glow, l.green * glow, l.blue * glow),
                         ..default()
                     },
@@ -196,6 +198,19 @@ impl Gfx {
                         cull_mode: None,
                         ..default()
                     },
+                    // Additive glow (halos round shots, flashes, glints): adds light, never darkens.
+                    6 => {
+                        // Bright colors (white Diamond) would wash out into pale balls.
+                        let lum = 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+                        let glow = glow * (1.3 - 0.9 * lum).max(0.35);
+                        StandardMaterial {
+                        base_color: Color::linear_rgba(l.red * glow, l.green * glow, l.blue * glow, 1.0),
+                        alpha_mode: AlphaMode::Add,
+                        unlit: true,
+                        cull_mode: None,
+                        ..default()
+                        }
+                    }
                     // Very faint mist (marsh fog banks).
                     5 => StandardMaterial {
                         base_color: base.with_alpha(0.028),
@@ -239,6 +254,8 @@ pub struct SceneState {
     /// What each pooled projectile shows: (mesh, material), or None while hidden. Components
     /// are only re-inserted when this changes (inserting marks them changed for rendering).
     proj_look: Vec<Option<(AssetId<Mesh>, AssetId<StandardMaterial>)>>,
+    /// Each pooled projectile's glow halo (a child, so it hides with it).
+    proj_halo: Vec<Entity>,
     path_dots: Vec<Entity>,
     /// Per creature: (model, shimmer, shield bubble) entities and whether it was last shown visible.
     parts: HashMap<u64, CreepParts>,
@@ -267,6 +284,7 @@ impl SceneState {
             commands.entity(e).despawn();
         }
         self.proj_look.clear();
+        self.proj_halo.clear();
         self.flame_shown.clear();
         self.path_cache = None;
     }
@@ -741,10 +759,13 @@ pub fn sync(
 
     // Projectiles (pooled).
     while scene.projectiles.len() < g.projectiles.len() {
+        let halo = commands.spawn((Mesh3d(gfx.sphere.clone()), MeshMaterial3d(gfx.eye.clone()), Transform::from_scale(Vec3::splat(2.4)), NotShadowCaster)).id();
         let e = commands
             .spawn((Mesh3d(gfx.sphere.clone()), MeshMaterial3d(gfx.eye.clone()), Transform::default(), NotShadowCaster, Projectile3d, Board))
+            .add_child(halo)
             .id();
         scene.projectiles.push(e);
+        scene.proj_halo.push(halo);
         scene.proj_look.push(Some((gfx.sphere.id(), gfx.eye.id())));
     }
     let mut trails = 0;
@@ -754,7 +775,8 @@ pub fn sync(
             let air = g.creeps.iter().find(|c| c.id == p.target).is_some_and(|c| c.air);
             let y = ground + if air { 1.4 } else { 0.6 };
             let style = g.tower(p.src).map_or(Attack::Orb, |t| attack_style(g.def(t.kind)));
-            let r = 0.07 + p.size * 0.04;
+            // Big enough to follow from the default camera distance (and on a handheld).
+            let r = 0.11 + p.size * 0.22;
             let dir = Vec3::new(p.vel.x, 0.0, p.vel.y).normalize_or(Vec3::Z);
             let at = Vec3::new(p.pos.x, y, p.pos.y);
             let face = Quat::from_rotation_arc(Vec3::Z, dir);
@@ -776,6 +798,11 @@ pub fn sync(
                 }
                 Attack::Orb => (gfx.sphere.clone(), Transform::from_translation(at).with_rotation(face).with_scale(Vec3::new(r, r, r * 3.2)), 8.0),
             };
+            // The halo is a child: undo the shot's stretch so it stays a soft ball round it.
+            let halo_scale = Vec3::new(1.8, 1.8, 1.8 * tf.scale.x / tf.scale.z.max(0.001)).min(Vec3::splat(1.8));
+            if let Ok(mut t) = transforms.get_mut(scene.proj_halo[k]) {
+                t.scale = halo_scale;
+            }
             if let Ok(mut t) = transforms.get_mut(e) {
                 *t = tf;
             }
@@ -784,17 +811,22 @@ pub fn sync(
             if scene.proj_look[k] != look {
                 scene.proj_look[k] = look;
                 commands.entity(e).insert((Mesh3d(mesh), MeshMaterial3d(m), Visibility::Inherited));
+                let halo = gfx.mat(mats, p.color, 6, 0.25);
+                commands.entity(scene.proj_halo[k]).insert(MeshMaterial3d(halo));
             }
 
             // Trails.
             let seed = (time * 60.0) as i32;
             let roll = rnd(k as i32, seed, 31);
-            if trails < 80 {
+            if trails < 160 {
+                let c = p.color;
                 let trail = match style {
-                    Attack::Fire if roll < 0.7 => Some((CColor::new(1.0, 0.55 + 0.3 * roll, 0.15, 1.0), Vec3::new(0.0, 0.8, 0.0), -1.0, 0.06, 0.35)),
-                    Attack::Frost if roll < 0.45 => Some((CColor::new(0.8, 0.92, 1.0, 1.0), Vec3::ZERO, 0.5, 0.035, 0.4)),
-                    Attack::Poison if roll < 0.5 => Some((CColor::new(0.35, 0.95, 0.35, 1.0), Vec3::ZERO, 6.0, 0.045, 0.45)),
-                    Attack::Shard if roll < 0.3 => Some((CColor::new(1.0, 1.0, 1.0, 1.0), Vec3::ZERO, 0.0, 0.03, 0.3)),
+                    Attack::Fire if roll < 0.9 => Some((CColor::new(1.0, 0.55 + 0.3 * roll, 0.15, 1.0), Vec3::new(0.0, 0.8, 0.0), -1.0, 0.09, 0.4)),
+                    Attack::Frost if roll < 0.7 => Some((CColor::new(0.8, 0.92, 1.0, 1.0), Vec3::ZERO, 0.5, 0.06, 0.45)),
+                    Attack::Poison if roll < 0.7 => Some((CColor::new(0.35, 0.95, 0.35, 1.0), Vec3::ZERO, 6.0, 0.07, 0.5)),
+                    Attack::Shard if roll < 0.6 => Some((CColor::new(1.0, 1.0, 1.0, 1.0), Vec3::ZERO, 0.0, 0.05, 0.3)),
+                    Attack::Spark | Attack::Lance if roll < 0.8 => Some((CColor::new(0.5 + c.r * 0.5, 0.5 + c.g * 0.5, 0.5 + c.b * 0.5, 1.0), Vec3::ZERO, 0.0, 0.05, 0.22)),
+                    Attack::Orb if roll < 0.6 => Some((c, Vec3::ZERO, 0.0, 0.06, 0.3)),
                     _ => None,
                 };
                 if let Some((col, vel, gravity, size, life)) = trail {
@@ -819,40 +851,60 @@ pub fn sync(
     // Events: bursts of particles, shockwaves, smoke and light.
     let events: Vec<Event> = std::mem::take(&mut g.events);
     let ground_at = |p: facet_core::game::GVec2| Vec3::new(p.x, terrain.height(p.x, p.y), p.y);
-    let mut impacts = 0;
+    let (mut impacts, mut flashes) = (0, 0);
     for ev in events {
         match ev {
+            // Muzzle flash: a quick pop of light where the shot leaves the tower.
+            Event::Shot { src } => {
+                flashes += 1;
+                let Some(t) = g.tower(src).filter(|_| flashes <= 16) else { continue };
+                let c = g.center(src);
+                let special = matches!(t.kind, Kind::Special(_));
+                let at = ground_at(c) + Vec3::Y * if special { 1.0 } else { 0.66 };
+                let col = g.color(t.kind);
+                pop(commands, gfx, mats, at, col, if special { 0.3 } else { 0.22 }, 0.1, 1.6);
+                let m = gfx.mat(mats, col, 2, 8.0);
+                burst(commands, gfx, m, at, 3, 1.6, 0.04, time);
+            }
             Event::Impact { pos, src } => {
                 impacts += 1;
-                if impacts > 24 {
+                if impacts > 40 {
                     continue;
                 }
                 let Some(t) = g.tower(src) else { continue };
                 let col = g.color(t.kind);
                 let air = g.creeps.iter().filter(|c| c.air).any(|c| c.pos.distance(pos) < 0.3);
                 let at = ground_at(pos) + Vec3::Y * if air { 1.4 } else { 0.5 };
+                // Each style hits differently: embers, ice shards, a poison cloud, sparks.
                 match attack_style(g.def(t.kind)) {
                     Attack::Fire => {
+                        pop(commands, gfx, mats, at, CColor::new(1.0, 0.55, 0.15, 1.0), 0.38, 0.16, 1.4);
                         let m = gfx.mat(mats, CColor::new(1.0, 0.6, 0.15, 1.0), 2, 10.0);
-                        burst(commands, gfx, m, at, 6, 2.0, 0.06, time);
+                        burst(commands, gfx, m, at, 10, 2.4, 0.08, time);
                     }
                     Attack::Frost => {
-                        let m = gfx.mat(mats, CColor::new(0.8, 0.93, 1.0, 1.0), 2, 6.0);
-                        burst(commands, gfx, m, at, 6, 2.2, 0.045, time);
-                        shockwave(commands, gfx, mats, at - Vec3::Y * 0.4, CColor::new(0.6, 0.85, 1.0, 1.0), 0.55, 0.25);
+                        pop(commands, gfx, mats, at, CColor::new(0.7, 0.9, 1.0, 1.0), 0.3, 0.14, 1.2);
+                        shards(commands, gfx, mats, at, CColor::new(0.8, 0.93, 1.0, 1.0), 6, time);
+                        shockwave(commands, gfx, mats, at - Vec3::Y * 0.4, CColor::new(0.6, 0.85, 1.0, 1.0), 0.7, 0.3);
                     }
                     Attack::Poison => {
+                        cloud(commands, gfx, mats, at, CColor::new(0.3, 0.9, 0.3, 1.0), 4, time);
                         let m = gfx.mat(mats, CColor::new(0.35, 0.95, 0.35, 1.0), 2, 4.0);
-                        burst(commands, gfx, m, at, 7, 1.4, 0.05, time);
+                        burst(commands, gfx, m, at, 6, 1.4, 0.06, time);
                     }
                     Attack::Spark => {
+                        pop(commands, gfx, mats, at, CColor::new(1.0, 0.95, 0.6, 1.0), 0.3, 0.1, 1.8);
                         let m = gfx.mat(mats, CColor::new(1.0, 0.95, 0.5, 1.0), 2, 14.0);
-                        burst(commands, gfx, m, at, 4, 4.0, 0.03, time);
+                        burst(commands, gfx, m, at, 7, 4.5, 0.045, time);
                     }
-                    Attack::Lance => shockwave(commands, gfx, mats, at - Vec3::Y * 0.3, col, 0.45, 0.2),
+                    Attack::Lance => {
+                        pop(commands, gfx, mats, at, col, 0.34, 0.13, 1.6);
+                        shockwave(commands, gfx, mats, at - Vec3::Y * 0.3, col, 0.7, 0.25);
+                    }
                     Attack::Shard | Attack::Orb => {
+                        pop(commands, gfx, mats, at, col, 0.28, 0.12, 1.4);
                         let m = gfx.mat(mats, col, 2, 9.0);
-                        burst(commands, gfx, m, at, 4, 2.5, 0.035, time);
+                        burst(commands, gfx, m, at, 6, 2.8, 0.05, time);
                     }
                 }
             }
@@ -938,6 +990,59 @@ fn burst(commands: &mut Commands, gfx: &Gfx, mat: Handle<StandardMaterial>, at: 
     }
 }
 
+/// A quick ball of light that swells and vanishes (muzzle flashes, hits).
+#[allow(clippy::too_many_arguments)]
+fn pop(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, color: CColor, size: f32, life: f32, glow: f32) {
+    let m = gfx.mat(mats, color, 6, glow);
+    commands.spawn((
+        Mesh3d(gfx.sphere.clone()),
+        MeshMaterial3d(m),
+        Transform::from_translation(at).with_scale(Vec3::ZERO),
+        Particle { vel: Vec3::ZERO, life, max: life, scale: Vec3::splat(size), gravity: 0.0, kind: Fade::Pop },
+        NotShadowCaster,
+        Board,
+    ));
+}
+
+/// Ice shards flung out from a frost hit.
+fn shards(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, color: CColor, n: usize, time: f32) {
+    let m = gfx.mat(mats, color, 2, 5.0);
+    let s = (time * 1000.0) as i32;
+    for k in 0..n {
+        let a = rnd(k as i32, s, 11) * TAU;
+        let v = Vec3::new(a.cos(), 0.6 + rnd(k as i32, s, 12), a.sin()) * (1.8 + rnd(k as i32, s, 13) * 1.4);
+        let life = 0.35 + rnd(k as i32, s, 14) * 0.25;
+        let tilt = Quat::from_rotation_arc(Vec3::Y, v.normalize());
+        commands.spawn((
+            Mesh3d(gfx.shard.clone()),
+            MeshMaterial3d(m.clone()),
+            Transform::from_translation(at).with_rotation(tilt).with_scale(Vec3::splat(0.13)),
+            Particle { vel: v, life, max: life, scale: Vec3::splat(0.13), gravity: 6.0, kind: Fade::Shrink },
+            NotShadowCaster,
+            Board,
+        ));
+    }
+}
+
+/// A small cloud that lingers where poison struck.
+fn cloud(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, color: CColor, n: usize, time: f32) {
+    let m = gfx.mat(mats, color, 6, 0.25);
+    let s = (time * 991.0) as i32;
+    for k in 0..n {
+        let a = rnd(k as i32, s, 15) * TAU;
+        let v = Vec3::new(a.cos() * 0.35, 0.25 + rnd(k as i32, s, 16) * 0.3, a.sin() * 0.35);
+        let life = 0.6 + rnd(k as i32, s, 17) * 0.4;
+        commands.spawn((
+            Mesh3d(gfx.sphere.clone()),
+            MeshMaterial3d(m.clone()),
+            Transform::from_translation(at).with_scale(Vec3::splat(0.14)),
+            Particle { vel: v, life, max: life, scale: Vec3::splat(0.14), gravity: -0.2, kind: Fade::Grow },
+            NotShadowCaster,
+            Board,
+        ));
+    }
+}
+
 /// How a tower's shots look, from its strongest trait.
 #[derive(Clone, Copy, PartialEq)]
 enum Attack {
@@ -1014,8 +1119,68 @@ fn smoke(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMater
     }
 }
 
+/// A gem's own glow by quality. Kept low so its facets still shade (a strong glow, through
+/// the bloom, flattened gems into bright discs); glints and the light under it carry quality.
 fn tier_glow(tier: usize) -> f32 {
-    [0.5, 0.9, 1.6, 2.8, 5.0][tier.min(4)]
+    [0.35, 0.5, 0.7, 0.95, 1.3][tier.min(4)]
+}
+
+/// Bright colors (Diamond, Topaz) bloom far more than dark ones at the same glow.
+fn glow_for(col: CColor, glow: f32) -> f32 {
+    let lum = 0.3 * col.r + 0.59 * col.g + 0.11 * col.b;
+    glow * (1.25 - 0.6 * lum)
+}
+
+/// A gem that sparkles now and then: more often, and brighter, at higher quality.
+#[derive(Component)]
+pub struct Glint {
+    pub tier: usize,
+    pub size: f32,
+    pub color: CColor,
+}
+
+/// Glints: brief four-pointed stars of light on the gems' facets.
+pub fn glints(
+    mut commands: Commands,
+    time: Res<Time>,
+    sim: Res<crate::Sim>,
+    mut gfx: ResMut<Gfx>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    gems: Query<(Entity, &Glint, &GlobalTransform)>,
+    mut frame: Local<u32>,
+) {
+    if sim.save.settings.quality == facet_core::save::Quality::Low {
+        return;
+    }
+    *frame = frame.wrapping_add(1);
+    let dt = time.delta_secs().min(0.1);
+    for (e, gl, tf) in &gems {
+        // Sparkles a second: Rough rarely, Radiant often.
+        let rate = [0.12, 0.25, 0.45, 0.8, 1.4][gl.tier.min(4)];
+        let id = e.index_u32() as i32;
+        if rnd(id, *frame as i32, 21) > rate * dt {
+            continue;
+        }
+        let a = rnd(id, *frame as i32, 22) * TAU;
+        let r = gl.size * 0.8;
+        let at = tf.translation() + Vec3::new(a.cos() * r, gl.size * (0.2 + 0.6 * rnd(id, *frame as i32, 23)), a.sin() * r);
+        let white = CColor::new(0.75 + gl.color.r * 0.25, 0.75 + gl.color.g * 0.25, 0.75 + gl.color.b * 0.25, 1.0);
+        let m = gfx.mat(&mut mats, white, 6, 3.0 + gl.tier as f32);
+        let len = 0.22 + 0.05 * gl.tier as f32;
+        let life = 0.32;
+        // Two crossed thin bars make the star; it faces up, turned a little at random.
+        let turn = Quat::from_rotation_y(rnd(id, *frame as i32, 24) * TAU);
+        for bar in [Vec3::new(len, 0.02, 0.02), Vec3::new(0.02, len, 0.02)] {
+            commands.spawn((
+                Mesh3d(gfx.cube.clone()),
+                MeshMaterial3d(m.clone()),
+                Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::ZERO),
+                Particle { vel: Vec3::ZERO, life, max: life, scale: bar, gravity: 0.0, kind: Fade::Pop },
+                NotShadowCaster,
+                Board,
+            ));
+        }
+    }
 }
 
 fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>) -> (Entity, Option<(Entity, f32)>) {
@@ -1043,8 +1208,8 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
             match t.kind {
                 Kind::Gem(n) => {
                     let tier = t.rank;
-                    let gem_mat = gfx.mat(mats, col, 0, tier_glow(tier));
-                    let size = 0.24 + 0.035 * tier as f32;
+                    let gem_mat = gfx.mat(mats, col, 0, glow_for(col, tier_glow(tier)));
+                    let size = 0.28 + 0.045 * tier as f32;
                     let gem_mesh = gfx.gems[n.min(gfx.gems.len() - 1)].clone();
                     let rim = gfx.metals[tier.min(4)].clone();
                     root.with_children(|p| {
@@ -1053,11 +1218,24 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
                         let ge = p.spawn((
                             Mesh3d(gem_mesh),
                             MeshMaterial3d(gem_mat),
-                            Transform::from_xyz(0.0, 0.62, 0.0).with_scale(Vec3::splat(size)).with_rotation(Quat::from_rotation_x(0.25)),
+                            // Tilted well over, so from above you see the crown's facets turn
+                            // past the light rather than the flat table.
+                            Transform::from_xyz(0.0, 0.62, 0.0).with_scale(Vec3::splat(size)).with_rotation(Quat::from_rotation_x(0.85)),
                             Spin(0.6),
                             Bob { base: 0.6 + size * 0.4, amp: 0.04, speed: 1.6, phase },
+                            Glint { tier, size, color: col },
                         )).id();
                         gem_entity = Some((ge, size));
+                        // Radiant: a slow halo of light above the gem.
+                        if tier >= 4 {
+                            p.spawn((
+                                Mesh3d(gfx.rune_ring.clone()),
+                                MeshMaterial3d(gfx.mat(mats, col, 6, 1.2)),
+                                Transform::from_xyz(0.0, 0.62 + size * 1.9, 0.0).with_scale(Vec3::splat(0.75)),
+                                Spin(0.9),
+                                NotShadowCaster,
+                            ));
+                        }
                         if tier >= 1 {
                             p.spawn((
                                 PointLight {
@@ -1074,7 +1252,7 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
                 Kind::Special(sp) => {
                     let level = t.rank;
                     let ascended = g.bal.specials[sp].ascended;
-                    let crystal = gfx.mat(mats, col, 0, 2.0 + level as f32 * 1.5 + if ascended { 3.0 } else { 0.0 });
+                    let crystal = gfx.mat(mats, col, 0, glow_for(col, 0.6 + level as f32 * 0.3 + if ascended { 0.8 } else { 0.0 }));
                     let rune = gfx.mat(mats, col, 3, 5.0);
                     root.with_children(|p| {
                         if ascended {
@@ -1266,13 +1444,18 @@ pub fn animate(
                 tf.rotate_y(dt * 2.0);
                 tf.scale = Vec3::new(p.scale.x * k, p.scale.y * (1.0 + 0.3 * (1.0 - k)), p.scale.z * k);
             }
+            Fade::Pop => tf.scale = p.scale * (std::f32::consts::PI * (1.0 - k)).sin().max(0.0).sqrt(),
         }
     }
 }
 
 /// Lines drawn each frame: health bars, lightning, splash rings, the build grid, the path
 /// preview, selection and recipe hints.
-pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
+/// Thick lines for lightning (the default gizmos are thin).
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct BoltGizmos;
+
+pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos, bolts: &mut Gizmos<BoltGizmos>) {
     let Some(g) = sim.shown() else { return };
     // Watching a rival: its board only, none of the player's selection or placement aids.
     let mine = sim.watch.is_none();
@@ -1351,16 +1534,19 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
             FxKind::Beam(p, q) => {
                 // Jagged lightning.
                 let (a3, b3) = (Vec3::new(p.x, ground(p.x, p.y) + 0.7, p.y), Vec3::new(q.x, ground(q.x, q.y) + 0.5, q.y));
+                // A wide colored bolt with a thin white-hot core.
+                let core = LinearRgba::rgb(6.0 * a, 6.0 * a, 6.0 * a);
                 let mut prev = a3;
-                let seg = 6;
+                let seg = 7;
                 for s in 1..=seg {
                     let tt = s as f32 / seg as f32;
                     let mut pt = a3.lerp(b3, tt);
                     if s < seg {
                         let j = (fx.t * 60.0) as i32;
-                        pt += Vec3::new(rnd(s, j, 1) - 0.5, rnd(s, j, 2) - 0.5, rnd(s, j, 3) - 0.5) * 0.35;
+                        pt += Vec3::new(rnd(s, j, 1) - 0.5, rnd(s, j, 2) - 0.5, rnd(s, j, 3) - 0.5) * 0.45;
                     }
-                    gizmos.line(prev, pt, col);
+                    bolts.line(prev, pt, col);
+                    gizmos.line(prev, pt, core);
                     prev = pt;
                 }
             }

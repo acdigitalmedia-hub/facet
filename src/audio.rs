@@ -407,7 +407,7 @@ impl Audio {
             }
             Event::Upgrade { pos: None, .. } => self.play(Sfx::Coins, 0.7, 0.0),
             Event::Upgrade { .. } => self.play(Sfx::Upgrade, 0.7, 0.0),
-            Event::Shot => self.play(Sfx::Shot, 0.08, 0.07),
+            Event::Shot { .. } => self.play(Sfx::Shot, 0.08, 0.07),
             Event::Splash { .. } => self.play(Sfx::Boom, 0.3, 0.12),
             Event::Chain => self.play(Sfx::Zap, 0.12, 0.1),
             Event::Crit { .. } => self.play(Sfx::Crit, 0.35, 0.1),

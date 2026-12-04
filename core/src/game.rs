@@ -118,7 +118,8 @@ pub enum Event {
     Combine { pos: Vec2, color: Color },
     Forge { pos: Vec2, color: Color },
     Upgrade { pos: Option<Vec2>, color: Color },
-    Shot,
+    /// Tower cell `src` fired.
+    Shot { src: usize },
     Splash { pos: Vec2, color: Color, radius: f32 },
     Chain,
     Crit { pos: Vec2, color: Color },
@@ -1720,7 +1721,7 @@ impl Game {
                     t.cooldown += s.cooldown;
                     t.flash = 1.0;
                 }
-                self.events.push(Event::Shot);
+                self.events.push(Event::Shot { src: i });
             }
         }
 
