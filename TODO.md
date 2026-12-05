@@ -309,8 +309,13 @@ default camera) and gems (bloom flattened them into bright discs).
       show crown facets, ~15% bigger; glints (`view::glints`, more often at higher quality,
       off on Low); Radiant gets a halo ring; specials' crystals glow less
 - [x] Additive glows dimmed for bright colors (white Diamond flashes washed out)
-- [ ] Playtest, on the Deck too (frame rate in busy late waves)
-- [ ] Next from the list: status effects on enemies, bigger forge / boss-death moments, polish
+- [x] Playtest of shots and gems (user, 2026-12-05: looks good)
+- [x] Status on enemies: a frost ring at the feet while slowed (fades in/out), frost motes
+      falling, poison bubbles rising, shredded armour flaking off (cap 36 particles a frame)
+- [x] Boss death: flash, pillar, two rings, embers and a shower of gold coins; ordinary
+      kills toss 3 coins (cap 24 kills' worth a frame)
+- [x] Forge: flare, sparks spiralling up, taller pillar, two rings; combines get a flare
+- [ ] Playtest round 2, on the Deck too (frame rate in busy late waves)
 
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
@@ -329,3 +334,13 @@ default camera) and gems (bloom flattened them into bright discs).
 - Debug runs (any FACET3D_* env var) never write records.
 - Playtest feedback so far: Coil Normal lost at wave 20 (Hydra); synth audio replaced; likes 3D.
 - Crossroads got easier after the extra checkpoint (bot 6/6 on Normal) – watch in playtests.
+
+## 26. Music less repetitive (2026-12-05)
+User: the openings of the build and wave tracks repeat every phase (worse at 4x/8x, where a
+wave lasts seconds).
+- [x] In a run, each track carries on where it left off last time (`Audio::left_off`); its
+      first play in a session starts somewhere in its first three quarters. Title, editor
+      and results music still start from the top
+- [x] Ogg decoding switched to Symphonia (`symphonia-vorbis`): lewton can't seek. A track
+      that starts partway plays its first pass on its own, then loops from the top
+- [ ] Playtest: does it feel fresher, and is any cut-in jarring (it fades in over 1.5 s)?

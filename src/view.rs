@@ -240,6 +240,8 @@ pub struct CreepParts {
     model: Option<(Entity, f32)>,
     shimmer: Option<Entity>,
     bubble: Option<(Entity, f32)>,
+    /// A frosty ring at its feet while slowed.
+    frost: Option<(Entity, f32)>,
     shown: bool,
 }
 
@@ -616,7 +618,7 @@ pub fn sync(
         }
         false
     });
-    let mut embers = 0;
+    let (mut embers, mut status) = (0, 0);
     for c in &g.creeps {
         let ground = terrain.height(c.pos.x, c.pos.y);
         // Elites shed glowing embers in their colour.
@@ -636,6 +638,42 @@ pub fn sync(
                 NotShadowCaster,
                 Board,
             ));
+        }
+        // What is afflicting it: frost motes drift down, poison bubbles rise, shredded armour flakes off.
+        if c.visible() && status < 36 {
+            let seed = (time * 60.0) as i32;
+            let id = c.id as i32;
+            let lift = if c.air { ground.max(0.0) + 1.5 } else { ground };
+            let h = k.size * 3.0;
+            let around = |n: u32, r: f32| {
+                let a = rnd(id, seed, n) * TAU;
+                Vec3::new(c.pos.x + a.cos() * r, lift + h * (0.3 + 0.6 * rnd(id, seed, n + 1)), c.pos.y + a.sin() * r)
+            };
+            let mut spawn = |mat: Handle<StandardMaterial>, mesh: Handle<Mesh>, at: Vec3, vel: Vec3, size: f32, life: f32, gravity: f32, kind: Fade| {
+                status += 1;
+                commands.spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(mat),
+                    Transform::from_translation(at).with_scale(Vec3::splat(size)),
+                    Particle { vel, life, max: life, scale: Vec3::splat(size), gravity, kind },
+                    NotShadowCaster,
+                    Board,
+                ));
+            };
+            if c.slow > 0.0 && c.slow_t > 0.0 && rnd(id, seed, 50) < 0.22 {
+                let m = gfx.mat(mats, CColor::new(0.8, 0.93, 1.0, 1.0), 2, 5.0);
+                spawn(m, gfx.cube.clone(), around(51, k.size * 1.2), Vec3::new(0.0, -0.5, 0.0), 0.05, 0.55, 0.0, Fade::Shrink);
+            }
+            if c.poison_dps > 0.0 && c.poison_t > 0.0 && rnd(id, seed, 53) < 0.2 {
+                let m = gfx.mat(mats, CColor::new(0.4, 1.0, 0.3, 1.0), 6, 0.5);
+                spawn(m, gfx.sphere.clone(), around(54, k.size * 0.9), Vec3::new(0.0, 0.8, 0.0), 0.08, 0.5, 0.0, Fade::Pop);
+            }
+            if c.shred > 0.0 && c.shred_t > 0.0 && rnd(id, seed, 56) < 0.12 {
+                let m = gfx.mat(mats, CColor::new(1.0, 0.45, 0.2, 1.0), 2, 4.0);
+                let at = around(57, k.size * 1.1);
+                let out = Vec3::new(at.x - c.pos.x, 0.6, at.z - c.pos.y);
+                spawn(m, gfx.cube.clone(), at, out * 1.5, 0.06, 0.45, 5.0, Fade::Shrink);
+            }
         }
         let y = if c.air { ground.max(0.0) + 1.5 } else { ground };
         let yaw = c.dir.x.atan2(c.dir.y);
@@ -675,6 +713,14 @@ pub fn sync(
                         let wobble = 1.0 + 0.04 * (time * 6.0 + c.id as f32).sin();
                         t.scale = Vec3::splat(if f > 0.01 { r * (0.75 + 0.25 * f) * wobble } else { 0.0 });
                     }
+                    if let Some((f, r)) = parts.frost
+                        && let Ok(mut t) = transforms.get_mut(f)
+                    {
+                        // Fades in and out over a fifth of a second rather than blinking.
+                        let on = if c.slow > 0.0 && c.slow_t > 0.0 && c.visible() { (c.slow_t / 0.2).min(1.0) } else { 0.0 };
+                        t.scale = Vec3::new(r * on, 1.0, r * on);
+                        t.rotation = Quat::from_rotation_y(time * 1.5 + c.id as f32);
+                    }
                 }
             }
             None => {
@@ -683,7 +729,7 @@ pub fn sync(
                     let root = commands.spawn((tf, Visibility::default(), Board)).id();
                     let height = k.size * 3.3;
                     let model = crate::creatures::spawn(commands, models, root, &k.look, height, c.air, 0.9 + 0.5 * k.speed_mult);
-                    let mut parts = CreepParts { model, shimmer: None, bubble: None, shown: true };
+                    let mut parts = CreepParts { model, shimmer: None, bubble: None, frost: None, shown: true };
                     if k.invisible {
                         let m = gfx.mat(mats, CColor::new(0.75, 0.8, 1.0, 1.0), 4, 0.3);
                         let sh = commands
@@ -706,6 +752,15 @@ pub fn sync(
                             .id();
                         commands.entity(root).add_child(b);
                         parts.bubble = Some((b, r));
+                    }
+                    if !k.unslowable {
+                        let m = gfx.mat(mats, CColor::new(0.6, 0.85, 1.0, 1.0), 6, 0.6);
+                        let r = (k.size * 2.2).max(0.45);
+                        let f = commands
+                            .spawn((Mesh3d(gfx.shock.clone()), MeshMaterial3d(m), Transform::from_xyz(0.0, 0.06, 0.0).with_scale(Vec3::ZERO), NotShadowCaster))
+                            .id();
+                        commands.entity(root).add_child(f);
+                        parts.frost = Some((f, r));
                     }
                     scene.parts.insert(c.id, parts);
                     models.mark(root);
@@ -851,7 +906,7 @@ pub fn sync(
     // Events: bursts of particles, shockwaves, smoke and light.
     let events: Vec<Event> = std::mem::take(&mut g.events);
     let ground_at = |p: facet_core::game::GVec2| Vec3::new(p.x, terrain.height(p.x, p.y), p.y);
-    let (mut impacts, mut flashes) = (0, 0);
+    let (mut impacts, mut flashes, mut deaths) = (0, 0, 0);
     for ev in events {
         match ev {
             // Muzzle flash: a quick pop of light where the shot leaves the tower.
@@ -909,12 +964,25 @@ pub fn sync(
                 }
             }
             Event::Death { pos, color, boss } => {
+                deaths += 1;
                 let base = ground_at(pos) + Vec3::Y * 0.3;
                 let m = gfx.mat(mats, color, 2, 3.0);
-                burst(commands, gfx, m, base, if boss { 40 } else { 10 }, if boss { 4.0 } else { 2.5 }, 0.09, time);
-                smoke(commands, gfx, mats, base, if boss { 10 } else { 3 }, if boss { 0.6 } else { 0.25 }, time);
                 if boss {
-                    shockwave(commands, gfx, mats, ground_at(pos), color, 3.5, 0.7);
+                    // A boss goes out big: a flash, a column of light, two rings and a shower of gold.
+                    let ground = ground_at(pos);
+                    pop(commands, gfx, mats, base + Vec3::Y * 0.5, color, 1.3, 0.35, 1.2);
+                    pillar(commands, gfx, mats, ground, color, 1.0);
+                    burst(commands, gfx, m, base, 50, 4.5, 0.1, time);
+                    let ember = gfx.mat(mats, color, 2, 10.0);
+                    burst(commands, gfx, ember, base + Vec3::Y * 0.4, 30, 6.0, 0.05, time + 0.37);
+                    smoke(commands, gfx, mats, base, 10, 0.6, time);
+                    shockwave(commands, gfx, mats, ground, color, 4.0, 0.7);
+                    shockwave(commands, gfx, mats, ground, CColor::new(1.0, 0.85, 0.4, 1.0), 2.2, 1.0);
+                    coins(commands, gfx, mats, base, 16, time);
+                } else if deaths <= 24 {
+                    burst(commands, gfx, m, base, 10, 2.5, 0.09, time);
+                    smoke(commands, gfx, mats, base, 3, 0.25, time);
+                    coins(commands, gfx, mats, base, 3, time);
                 }
             }
             Event::Splash { pos, color, radius } => {
@@ -942,13 +1010,26 @@ pub fn sync(
                 burst(commands, gfx, dust, base, 8, 1.5, 0.08, time);
                 smoke(commands, gfx, mats, base, 2, 0.2, time);
             }
-            Event::Combine { pos, color } | Event::Forge { pos, color } => {
-                let big = matches!(ev, Event::Forge { .. });
+            Event::Combine { pos, color } => {
                 let base = ground_at(pos);
                 let m = gfx.mat(mats, color, 2, 10.0);
-                burst(commands, gfx, m, base + Vec3::Y * 0.6, if big { 40 } else { 20 }, if big { 4.0 } else { 3.0 }, 0.06, time);
-                pillar(commands, gfx, mats, base, color, if big { 1.2 } else { 0.8 });
-                shockwave(commands, gfx, mats, base, color, if big { 2.5 } else { 1.5 }, 0.5);
+                pop(commands, gfx, mats, base + Vec3::Y * 0.8, color, 0.6, 0.25, 1.2);
+                burst(commands, gfx, m, base + Vec3::Y * 0.6, 20, 3.0, 0.06, time);
+                pillar(commands, gfx, mats, base, color, 0.8);
+                shockwave(commands, gfx, mats, base, color, 1.5, 0.5);
+            }
+            Event::Forge { pos, color } => {
+                // Forging a special is the big moment: a flare, a swirl of sparks spiralling up,
+                // a tall column and two rings.
+                let base = ground_at(pos);
+                let m = gfx.mat(mats, color, 2, 12.0);
+                pop(commands, gfx, mats, base + Vec3::Y * 1.0, color, 1.1, 0.4, 1.4);
+                pop(commands, gfx, mats, base + Vec3::Y * 1.0, CColor::new(1.0, 1.0, 1.0, 1.0), 0.5, 0.2, 0.8);
+                swirl(commands, gfx, m.clone(), base, 36, time);
+                burst(commands, gfx, m, base + Vec3::Y * 0.6, 40, 4.5, 0.06, time);
+                pillar(commands, gfx, mats, base, color, 1.6);
+                shockwave(commands, gfx, mats, base, color, 3.0, 0.6);
+                shockwave(commands, gfx, mats, base, CColor::new(1.0, 1.0, 1.0, 1.0), 1.6, 0.9);
             }
             Event::Keep { pos, color } | Event::Upgrade { pos: Some(pos), color } => {
                 let base = ground_at(pos);
@@ -1002,6 +1083,47 @@ fn pop(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMateria
         NotShadowCaster,
         Board,
     ));
+}
+
+/// Gold coins tossed up from a kill: flat, spinning, glinting.
+fn coins(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, n: usize, time: f32) {
+    let m = gfx.mat(mats, CColor::new(1.0, 0.8, 0.25, 1.0), 2, 4.0);
+    let s = (time * 1013.0) as i32;
+    let size = Vec3::new(0.11, 0.11, 0.03);
+    for k in 0..n {
+        let a = rnd(k as i32, s, 21) * TAU;
+        let v = Vec3::new(a.cos() * 0.7, 2.6 + rnd(k as i32, s, 22) * 1.2, a.sin() * 0.7);
+        let life = 0.6 + rnd(k as i32, s, 23) * 0.2;
+        commands.spawn((
+            Mesh3d(gfx.cube.clone()),
+            MeshMaterial3d(m.clone()),
+            Transform::from_translation(at + Vec3::Y * 0.3).with_scale(size).with_rotation(Quat::from_rotation_y(a)),
+            Particle { vel: v, life, max: life, scale: size, gravity: 8.0, kind: Fade::Shrink },
+            NotShadowCaster,
+            Board,
+        ));
+    }
+}
+
+/// Sparks that wind upward around a point (forging).
+fn swirl(commands: &mut Commands, gfx: &Gfx, mat: Handle<StandardMaterial>, at: Vec3, n: usize, time: f32) {
+    let s = (time * 1009.0) as i32;
+    for k in 0..n {
+        let a = k as f32 / n as f32 * TAU * 2.0;
+        let r = 0.5 + 0.2 * rnd(k as i32, s, 25);
+        let start = at + Vec3::new(a.cos() * r, 0.1 + k as f32 / n as f32 * 0.8, a.sin() * r);
+        // Sideways round the column and up, slowing as it climbs.
+        let v = Vec3::new(-a.sin(), 0.0, a.cos()) * 1.6 + Vec3::Y * (2.5 + rnd(k as i32, s, 26) * 1.5);
+        let life = 0.8 + rnd(k as i32, s, 27) * 0.4;
+        commands.spawn((
+            Mesh3d(gfx.cube.clone()),
+            MeshMaterial3d(mat.clone()),
+            Transform::from_translation(start).with_scale(Vec3::splat(0.06)),
+            Particle { vel: v, life, max: life, scale: Vec3::splat(0.07), gravity: 2.0, kind: Fade::Shrink },
+            NotShadowCaster,
+            Board,
+        ));
+    }
 }
 
 /// Ice shards flung out from a frost hit.

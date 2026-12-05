@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 
 use std::collections::HashMap;
 
-use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
+use bevy::audio::{AudioSinkPlayback, Decodable, PlaybackMode, Source, Volume};
 use bevy::prelude::*;
 use facet_core::game::{Event, Phase};
 
@@ -212,6 +212,19 @@ struct Playing {
     track: String,
     entity: Entity,
     vol: f32,
+    /// Where in the track to seek once it starts (seconds; negative, a fraction of its
+    /// length), if not from the top. Kept until its first pass ends and it loops.
+    seek: Option<f32>,
+    /// The track's position when `since` was taken; it has played on from there.
+    from: f32,
+    since: Option<f32>,
+}
+
+impl Playing {
+    /// Seconds into the track (before wrapping round the loop).
+    fn at(&self, now: f32) -> f32 {
+        self.from + self.since.map_or(0.0, |s| now - s)
+    }
 }
 
 #[derive(Resource)]
@@ -236,6 +249,13 @@ pub struct Audio {
     queue: Vec<(Sfx, f32)>,
     now: f32,
     pick: u32,
+    /// Where each in-game track left off, so coming back to it carries on rather than
+    /// replaying its opening (seconds; wrapped by the track's length).
+    left_off: HashMap<String, f32>,
+    /// Track lengths, read from the files once loaded.
+    lengths: HashMap<String, f32>,
+    /// Picks where a track first starts; seeded from the clock so runs differ.
+    music_rng: u32,
 }
 
 const MUSIC_VOLUME: f32 = 0.42;
@@ -356,6 +376,9 @@ impl Audio {
             queue: Vec::new(),
             now: 0.0,
             pick: 0,
+            left_off: HashMap::new(),
+            lengths: HashMap::new(),
+            music_rng: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1),
         }
     }
 
@@ -459,8 +482,26 @@ fn mood(sim: &crate::Sim) -> Mood {
     }
 }
 
+/// The length of an Ogg Vorbis file in seconds, from its headers: the last page's sample
+/// count over the sample rate (the decoder doesn't report it for these files).
+fn ogg_length(bytes: &[u8]) -> Option<f32> {
+    let id = bytes.windows(7).position(|w| w == b"\x01vorbis")?;
+    let rate = u32::from_le_bytes(bytes.get(id + 12..id + 16)?.try_into().ok()?);
+    let last = bytes.windows(4).rposition(|w| w == b"OggS")?;
+    let samples = u64::from_le_bytes(bytes.get(last + 6..last + 14)?.try_into().ok()?);
+    (rate > 0 && samples > 0 && samples < u64::MAX / 2).then(|| samples as f32 / rate as f32)
+}
+
 /// Plays queued sounds and crossfades the music to fit the game.
-pub fn flush(mut commands: Commands, time: Res<Time>, server: Res<AssetServer>, sim: Res<crate::Sim>, mut audio: ResMut<Audio>, mut sinks: Query<&mut AudioSink>) {
+pub fn flush(
+    mut commands: Commands,
+    time: Res<Time>,
+    server: Res<AssetServer>,
+    sources: Res<Assets<AudioSource>>,
+    sim: Res<crate::Sim>,
+    mut audio: ResMut<Audio>,
+    mut sinks: Query<&mut AudioSink>,
+) {
     let audio = &mut *audio;
     audio.now = time.elapsed_secs();
     let dt = time.delta_secs().min(0.1);
@@ -492,23 +533,69 @@ pub fn flush(mut commands: Commands, time: Res<Time>, server: Res<AssetServer>, 
         cur.vol = cur.vol.min(0.35);
     }
     if audio.current.as_ref().map(|p| &p.track) != want.as_ref() {
+        let now = audio.now;
         if let Some(old) = audio.current.take() {
+            // Remember where it got to (if it got going at all).
+            if old.since.is_some() {
+                audio.left_off.insert(old.track.clone(), old.at(now));
+            }
             audio.fading.push(old);
         }
         if let Some(track) = want {
             // Tracks load the first time they're wanted.
             let h = audio.tracks.entry(track.clone()).or_insert_with(|| server.load(track.clone())).clone();
+            // In a run, a track carries on where it left off; the first time, it starts
+            // somewhere in its first three quarters. The title, the editor and the results
+            // music play from the top, as written.
+            let in_run = sim.screen == crate::Screen::Playing && !matches!(mood(&sim), Mood::End { .. });
+            let seek = in_run.then(|| match audio.left_off.get(&track) {
+                Some(&t) => t,
+                None => {
+                    audio.music_rng = audio.music_rng.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    // A fraction of the length, applied once the length is known.
+                    -(((audio.music_rng >> 8) % 1000) as f32 / 1000.0 * 0.75)
+                }
+            });
+            // A looping track is buffered and can't seek, so a track that starts partway
+            // plays its first pass on its own, then loops from the top.
             let entity = commands
-                .spawn((AudioPlayer(h.clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(0.0), ..default() }))
+                .spawn((AudioPlayer(h), PlaybackSettings { mode: if seek.is_some() { PlaybackMode::Once } else { PlaybackMode::Loop }, volume: Volume::Linear(0.0), ..default() }))
                 .id();
-            audio.current = Some(Playing { track, entity, vol: 0.0 });
+            audio.current = Some(Playing { track, entity, vol: 0.0, seek, from: 0.0, since: None });
         }
     }
-    if let Some(cur) = &mut audio.current {
-        cur.vol = (cur.vol + dt / 1.5).min(1.0);
-        if let Ok(mut sink) = sinks.get_mut(cur.entity) {
-            sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain));
+    if let Some(cur) = &mut audio.current
+        && let Ok(mut sink) = sinks.get_mut(cur.entity)
+    {
+        if cur.since.is_none() {
+            // The sink exists once the file has loaded: seek (still silent), then fade in.
+            let len = *audio.lengths.entry(cur.track.clone()).or_insert_with(|| {
+                audio.tracks.get(&cur.track).and_then(|h| sources.get(h)).and_then(|a| ogg_length(&a.bytes).or_else(|| a.decoder().total_duration().map(|d| d.as_secs_f32()))).unwrap_or(0.0)
+            });
+            cur.from = 0.0;
+            if let Some(t) = cur.seek
+                && len > 10.0
+            {
+                // Negative: a fraction of the length (a first start); else wrap round the loop.
+                let t = if t < 0.0 { -t * len } else { t.rem_euclid(len) };
+                // Not right at the very end, where it would only loop back.
+                if t < len - 4.0 && sink.try_seek(std::time::Duration::from_secs_f32(t)).is_ok() {
+                    cur.from = t;
+                }
+            }
+            cur.since = Some(audio.now);
+        } else if cur.seek.is_some() && sink.empty() {
+            // The first pass has ended: loop from the top from now on.
+            commands.entity(cur.entity).despawn();
+            let h = audio.tracks[&cur.track].clone();
+            let volume = Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain);
+            cur.entity = commands.spawn((AudioPlayer(h), PlaybackSettings { mode: PlaybackMode::Loop, volume, ..default() })).id();
+            cur.seek = None;
+            cur.from = 0.0;
+            cur.since = Some(audio.now);
         }
+        cur.vol = (cur.vol + dt / 1.5).min(1.0);
+        sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain));
     }
     audio.fading.retain_mut(|p| {
         p.vol -= dt / 1.2;
