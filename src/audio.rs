@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 
 use std::collections::HashMap;
 
-use bevy::audio::{AudioSinkPlayback, Decodable, PlaybackMode, Source, Volume};
+use bevy::audio::{AudioSinkPlayback, ChannelCount, Decodable, PlaybackMode, Sample, SampleRate, Source, Volume};
 use bevy::prelude::*;
 use facet_core::game::{Event, Phase};
 
@@ -208,9 +208,59 @@ impl Mood {
     }
 }
 
+/// A music track that loops by itself and can seek. Bevy's own looping buffers the track,
+/// which can't seek, and with the Symphonia decoder plays nothing at all (rodio 0.22).
+#[derive(Asset, TypePath, Clone)]
+pub struct Music(AudioSource);
+
+pub struct MusicLoop {
+    src: AudioSource,
+    dec: <AudioSource as Decodable>::Decoder,
+}
+
+impl Decodable for Music {
+    type Decoder = MusicLoop;
+
+    fn decoder(&self) -> MusicLoop {
+        MusicLoop { src: self.0.clone(), dec: self.0.decoder() }
+    }
+}
+
+impl Iterator for MusicLoop {
+    type Item = Sample;
+
+    fn next(&mut self) -> Option<Sample> {
+        // At the end, start again from the top (a fresh decoder: no gap, nothing buffered).
+        self.dec.next().or_else(|| {
+            self.dec = self.src.decoder();
+            self.dec.next()
+        })
+    }
+}
+
+impl Source for MusicLoop {
+    fn current_span_len(&self) -> Option<usize> {
+        // One unbroken stream: the format never changes between passes.
+        None
+    }
+    fn channels(&self) -> ChannelCount {
+        self.dec.channels()
+    }
+    fn sample_rate(&self) -> SampleRate {
+        self.dec.sample_rate()
+    }
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+    fn try_seek(&mut self, pos: std::time::Duration) -> Result<(), rodio::source::SeekError> {
+        self.dec.try_seek(pos)
+    }
+}
+
 struct Playing {
     track: String,
-    entity: Entity,
+    /// Spawned once the file has loaded.
+    entity: Option<Entity>,
     vol: f32,
     /// Where in the track to seek once it starts (seconds; negative, a fraction of its
     /// length), if not from the top. Kept until its first pass ends and it loops.
@@ -231,6 +281,8 @@ impl Playing {
 pub struct Audio {
     sounds: HashMap<Sfx, Vec<Handle<AudioSource>>>,
     tracks: HashMap<String, Handle<AudioSource>>,
+    /// Loaded tracks, wrapped to loop.
+    music: HashMap<String, Handle<Music>>,
     pub music_on: bool,
     pub sfx_on: bool,
     /// Play the original soundtrack instead of the new one.
@@ -363,6 +415,7 @@ impl Audio {
         Audio {
             sounds,
             tracks: HashMap::new(),
+            music: HashMap::new(),
             music_on,
             sfx_on,
             classic: false,
@@ -498,6 +551,7 @@ pub fn flush(
     time: Res<Time>,
     server: Res<AssetServer>,
     sources: Res<Assets<AudioSource>>,
+    mut loops: ResMut<Assets<Music>>,
     sim: Res<crate::Sim>,
     mut audio: ResMut<Audio>,
     mut sinks: Query<&mut AudioSink>,
@@ -543,7 +597,7 @@ pub fn flush(
         }
         if let Some(track) = want {
             // Tracks load the first time they're wanted.
-            let h = audio.tracks.entry(track.clone()).or_insert_with(|| server.load(track.clone())).clone();
+            audio.tracks.entry(track.clone()).or_insert_with(|| server.load(track.clone()));
             // In a run, a track carries on where it left off; the first time, it starts
             // somewhere in its first three quarters. The title, the editor and the results
             // music play from the top, as written.
@@ -556,54 +610,49 @@ pub fn flush(
                     -(((audio.music_rng >> 8) % 1000) as f32 / 1000.0 * 0.75)
                 }
             });
-            // A looping track is buffered and can't seek, so a track that starts partway
-            // plays its first pass on its own, then loops from the top.
-            let entity = commands
-                .spawn((AudioPlayer(h), PlaybackSettings { mode: if seek.is_some() { PlaybackMode::Once } else { PlaybackMode::Loop }, volume: Volume::Linear(0.0), ..default() }))
-                .id();
-            audio.current = Some(Playing { track, entity, vol: 0.0, seek, from: 0.0, since: None });
+            audio.current = Some(Playing { track, entity: None, vol: 0.0, seek, from: 0.0, since: None });
         }
     }
-    if let Some(cur) = &mut audio.current
-        && let Ok(mut sink) = sinks.get_mut(cur.entity)
-    {
-        if cur.since.is_none() {
-            // The sink exists once the file has loaded: seek (still silent), then fade in.
-            let len = *audio.lengths.entry(cur.track.clone()).or_insert_with(|| {
-                audio.tracks.get(&cur.track).and_then(|h| sources.get(h)).and_then(|a| ogg_length(&a.bytes).or_else(|| a.decoder().total_duration().map(|d| d.as_secs_f32()))).unwrap_or(0.0)
-            });
-            cur.from = 0.0;
-            if let Some(t) = cur.seek
-                && len > 10.0
-            {
-                // Negative: a fraction of the length (a first start); else wrap round the loop.
-                let t = if t < 0.0 { -t * len } else { t.rem_euclid(len) };
-                // Not right at the very end, where it would only loop back.
-                if t < len - 4.0 && sink.try_seek(std::time::Duration::from_secs_f32(t)).is_ok() {
-                    cur.from = t;
-                }
-            }
-            cur.since = Some(audio.now);
-        } else if cur.seek.is_some() && sink.empty() {
-            // The first pass has ended: loop from the top from now on.
-            commands.entity(cur.entity).despawn();
-            let h = audio.tracks[&cur.track].clone();
-            let volume = Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain);
-            cur.entity = commands.spawn((AudioPlayer(h), PlaybackSettings { mode: PlaybackMode::Loop, volume, ..default() })).id();
-            cur.seek = None;
-            cur.from = 0.0;
-            cur.since = Some(audio.now);
+    let audio = &mut *audio;
+    if let Some(cur) = &mut audio.current {
+        if cur.entity.is_none()
+            && let Some(src) = audio.tracks.get(&cur.track).and_then(|h| sources.get(h))
+        {
+            let h = audio.music.entry(cur.track.clone()).or_insert_with(|| loops.add(Music(src.clone()))).clone();
+            audio.lengths.entry(cur.track.clone()).or_insert_with(|| ogg_length(&src.bytes).unwrap_or(0.0));
+            cur.entity = Some(commands.spawn((AudioPlayer(h), PlaybackSettings { mode: PlaybackMode::Once, volume: Volume::Linear(0.0), ..default() })).id());
         }
-        cur.vol = (cur.vol + dt / 1.5).min(1.0);
-        sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain));
+        if let Some(e) = cur.entity
+            && let Ok(mut sink) = sinks.get_mut(e)
+        {
+            if cur.since.is_none() {
+                // The sink is playing (still silent): seek, then fade in from there.
+                let len = audio.lengths.get(&cur.track).copied().unwrap_or(0.0);
+                cur.from = 0.0;
+                if let Some(t) = cur.seek.take()
+                    && len > 10.0
+                {
+                    // Negative: a fraction of the length (a first start); else wrap round the loop.
+                    let t = if t < 0.0 { -t * len } else { t.rem_euclid(len) };
+                    // Not right at the very end, where it would only loop back.
+                    if t < len - 4.0 && sink.try_seek(std::time::Duration::from_secs_f32(t)).is_ok() {
+                        cur.from = t;
+                    }
+                }
+                cur.since = Some(audio.now);
+            }
+            cur.vol = (cur.vol + dt / 1.5).min(1.0);
+            sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain));
+        }
     }
     audio.fading.retain_mut(|p| {
         p.vol -= dt / 1.2;
+        let Some(e) = p.entity else { return false };
         if p.vol <= 0.0 {
-            commands.entity(p.entity).despawn();
+            commands.entity(e).despawn();
             return false;
         }
-        if let Ok(mut sink) = sinks.get_mut(p.entity) {
+        if let Ok(mut sink) = sinks.get_mut(e) {
             sink.set_volume(Volume::Linear(p.vol * MUSIC_VOLUME * audio_music_gain));
         }
         true
@@ -637,5 +686,40 @@ mod tests {
         for (name, _) in STINGS {
             assert!(assets.join(format!("music/new/{name}.ogg")).is_file());
         }
+    }
+
+    /// Every music file decodes from start to finish, as long as its header says it is.
+    #[test]
+    fn music_decodes_fully() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/music");
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().chain(std::fs::read_dir(dir.join("new")).unwrap()).map(|e| e.unwrap().path()).collect();
+        files.retain(|p| p.extension().is_some_and(|e| e == "ogg"));
+        files.sort();
+        for p in files {
+            let bytes = std::fs::read(&p).unwrap();
+            let len = ogg_length(&bytes).unwrap();
+            let src = AudioSource { bytes: bytes.into() };
+            let d = src.decoder();
+            let (rate, ch) = (d.sample_rate().get() as f32, d.channels().get() as f32);
+            let n = d.count() as f32;
+            let secs = n / rate / ch;
+            eprintln!("{} header {len:.1}s decoded {secs:.1}s", p.display());
+            assert!((secs - len).abs() < 0.5, "{} decodes {secs:.1}s of {len:.1}s", p.display());
+        }
+    }
+
+    /// The looping source loops (and plays at all: Bevy's own loop was silent with Symphonia)
+    /// and can seek.
+    #[test]
+    fn music_loops_and_seeks() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/music/new/victory_sting.ogg");
+        let m = Music(AudioSource { bytes: std::fs::read(&p).unwrap().into() });
+        let mut d = m.decoder();
+        let per_sec = d.sample_rate().get() as usize * d.channels().get() as usize;
+        // The sting is 8.4 s: 20 s of it is two loops and more.
+        let v: Vec<f32> = d.by_ref().take(per_sec * 20).collect();
+        assert_eq!(v.len(), per_sec * 20);
+        assert!(v[per_sec * 9..per_sec * 10].iter().any(|x| x.abs() > 0.01), "silent after looping");
+        assert!(d.try_seek(std::time::Duration::from_secs(2)).is_ok());
     }
 }

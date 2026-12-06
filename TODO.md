@@ -343,4 +343,9 @@ wave lasts seconds).
       and results music still start from the top
 - [x] Ogg decoding switched to Symphonia (`symphonia-vorbis`): lewton can't seek. A track
       that starts partway plays its first pass on its own, then loops from the top
-- [ ] Playtest: does it feel fresher, and is any cut-in jarring (it fades in over 1.5 s)?
+- [x] Playtest (user, 2026-12-06): resuming works, but in 0.1.14 the title music was silent
+      and build music cut out after its first pass. Bevy's looping buffers the track, and
+      with Symphonia that buffer plays nothing (rodio 0.22). Fixed with our own looping source
+      (`audio::Music`: a fresh decoder at the end, seekable); tests check that every file
+      decodes fully and that a loop still has sound
+- [ ] Playtest the fix

@@ -8,6 +8,8 @@ description = "A 3D gem maze tower defense"
 facet-core = { path = "core" }
 bevy = { version = "0.20", features = ["wav", "symphonia-vorbis"] }
 bevy_egui = "0.43"
+# Same version as Bevy's; named for its seek error type (music that loops and seeks).
+rodio = { version = "0.22", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 ureq = "3"

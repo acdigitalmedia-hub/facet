@@ -2839,6 +2839,7 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "facet-core",
+ "rodio",
  "serde",
  "serde_json",
  "sha2",

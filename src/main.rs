@@ -28,6 +28,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::Bloom;
+use bevy::audio::AddAudioSource as _;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy::camera::visibility::RenderLayers;
@@ -678,6 +679,7 @@ fn main() {
         )
         .add_plugins(EguiPlugin::default())
         .init_gizmo_group::<view::BoltGizmos>()
+        .add_audio_source::<audio::Music>()
         .insert_resource(sim)
         // Animated creature bones must follow their moving roots every frame.
         .insert_resource(bevy::transform::StaticTransformOptimizations::Disabled)
