@@ -1,6 +1,10 @@
 target/
 dist/
 *.bak
+.claude/settings.local.json
+.idea/
+.vscode/
+.DS_Store
 
 # Reference material kept locally (saved pages, source asset packs)
 /Reference/
