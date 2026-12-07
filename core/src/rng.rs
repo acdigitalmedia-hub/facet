@@ -48,7 +48,7 @@ macro_rules! int_range {
 }
 int_range!(i32, u32, usize, u64);
 
-/// Uniform in [low, high) (matches macroquad's semantics).
+/// Uniform in [low, high) (half-open range).
 pub fn gen_range<T: RandomRange>(low: T, high: T) -> T {
     T::gen_range(low, high)
 }

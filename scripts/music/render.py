@@ -1,10 +1,11 @@
 """Cuts the generated soundtrack (Reference/Facet Music/*.mp3) into seamless loops and short
 stings, loudness-matched, as OGG. Loop points came from loop.py (`python3 loop.py <mp3s>`).
-Usage: python3 scripts/music/render.py assets/music/new"""
+Usage: python3 scripts/music/render.py assets/music/new ["Reference/Facet Music/"]"""
 import subprocess, numpy as np, sys
 from loop import load, feats, SR as FSR, HOP
 SR=44100
-SRC="/home/austin/Downloads/Projects/Gem TD/Reference/Facet Music/"
+SRC=sys.argv[2] if len(sys.argv)>2 else "Reference/Facet Music/"  # the generated mp3s, relative to the repo root
+if not SRC.endswith("/"): SRC+="/"
 OUT=sys.argv[1]
 def align(x, a, b, span=0.03):
     """Nudge b (samples) so the audio just before b best matches the audio just before a."""
