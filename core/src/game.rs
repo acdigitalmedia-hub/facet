@@ -779,7 +779,11 @@ impl Game {
     }
 
     fn board_changed(&mut self) {
-        self.route = self.route_with(None).expect("route must stay open");
+        // can_place keeps the route open; if it ever isn't, keep the last good route.
+        match self.route_with(None) {
+            Some(r) => self.route = r,
+            None => eprintln!("board_changed: no route, keeping the previous one"),
+        }
         self.rev += 1;
         self.update_room();
     }
@@ -1947,7 +1951,7 @@ impl Game {
                     .filter(|j| !hit.contains(j) && hittable(&self.creeps[*j]))
                     .map(|j| (j, self.creeps[j].pos.distance(last)))
                     .filter(|(_, dist)| *dist <= CHAIN_RANGE)
-                    .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
                 let Some((j, _)) = next else { break };
                 let np = self.creeps[j].pos;
                 self.fx.push(Fx { kind: FxKind::Beam(last, np), color, t: 0.0, life: 0.15 });
