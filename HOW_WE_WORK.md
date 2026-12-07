@@ -94,4 +94,6 @@ Long gates go through `tools/run.sh` with a raised timeout, never a poll loop.
 - `docs/retired/` — everything moved out of the load order
 
 ## Living docs <!-- roles: claude expert planner curator -->
-- (none yet: `doc`: what it answers; when to update it)
+- `TODO.md`: the roadmap: open and done items, newest decisions in Notes; tick items in the same change that lands them
+- `README.md`: how to play, Deck guide, build, layout, debug env vars, map editor, releases; update with any change to those
+- `assets/CREDITS.md`: asset sources and licences; update in the same change that adds or replaces an asset
