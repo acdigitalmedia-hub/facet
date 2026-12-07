@@ -1,5 +1,5 @@
 # Journal records -- rebuilt by tools/records.py index; one line per outcome
-# filed through: 2026-12-07T01:39:41.820Z
+# filed through: 2026-12-07T03:44:15.033Z
 # id | date | kind | status | topic | first sentence | entry
 R1 | 2026-12-06 | decision | in force | Housekeeping audit and fixes (Facet) | Phase 2 fixed A-01 (save.json read field by field, bad file copied to save.json.bad), A-19, A-27, A… | .claude-state/journal/2026-12-06/205514-015r-claude-record.md
 R2 | 2026-12-06 | finding | in force | Housekeeping audit and fixes (Facet) | Architecture: Rust (edition 2024), Bevy 0.20 with egui; workspace of facet (client) and facet-core… | .claude-state/journal/2026-12-06/205514-015r-claude-record.md
@@ -8,3 +8,11 @@ R4 | 2026-12-06 | open | in force | Housekeeping audit and fixes (Facet) | A-05 
 R5 | 2026-12-06 | open | in force | Housekeeping audit and fixes (Facet) | Playtest list from Phase 2 (corrupt save.json, map save, resume edge cases, chain targeting, debug… | .claude-state/journal/2026-12-06/205514-015r-claude-record.md
 R6 | 2026-12-06 | decision | in force | Housekeeping audit and fixes (Facet) | Gameplay recommendations given, from a partial survey (combat loop, UI, powers and race details not… | .claude-state/journal/2026-12-06/205514-015r-claude-record.md
 R7 | 2026-12-06 | open | in force | Housekeeping audit and fixes (Facet) | Which gameplay recommendations to pursue, and whether to commission a deeper read of the combat and… | .claude-state/journal/2026-12-06/205514-015r-claude-record.md
+R8 | 2026-12-06 | decision | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Last One Standing is endless by default. | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R9 | 2026-12-06 | decision | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | A 50-wave run length was added. | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R10 | 2026-12-06 | finding | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Bench at Normal difficulty (8 maps x 6 seeds = 48 games per skill). | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R11 | 2026-12-06 | open | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Playtest the new 50-wave run (stepper, wave 41 mixed wave and forecast, bosses at 45 and 50, mutato… | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R12 | 2026-12-06 | open | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | The forecast and the Light power check only the lead kind's invisibility; mixed waves with invisibl… | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R13 | 2026-12-06 | decision | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Bot improvement job started (coder a82b68d6b1591b786). | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R14 | 2026-12-06 | open | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Bot results (before/after bench at len 20 and 40, commits, how the bots feel) are pending from the… | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R15 | 2026-12-06 | open | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Gameplay recommendations list (R6) still unscheduled: flyer interaction with the maze, other late-g… | .claude-state/journal/2026-12-06/225947-027r-claude-record.md

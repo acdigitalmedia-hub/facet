@@ -70,7 +70,7 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
             }
             let spot = match skill {
                 Skill::Amateur => amateur_spot(g, seed),
-                Skill::Proficient => longest_spot(g),
+                Skill::Proficient => proficient_spot(g),
                 Skill::Expert | Skill::Mazer => expert_spot(g),
             };
             // Every spot near the path may be taken while room is left elsewhere: use that
@@ -399,6 +399,23 @@ fn longest_spot(g: &Game) -> Option<Cell> {
         }
     }
     best.map(|b| b.1)
+}
+
+/// Proficient: lengthens the route like `longest_spot`, with a lean towards spots where a
+/// tower would see more of the road (the expert's idea, without its look-ahead).
+fn proficient_spot(g: &Game) -> Option<Cell> {
+    let base = g.route.len() as f32;
+    let mut best: Option<(f32, Cell)> = None;
+    for (c, r) in candidates(g) {
+        if !near_path(&r, c, 2) {
+            continue;
+        }
+        let score = r.len() as f32 - base + 0.15 * coverage(&r, c, 4.0);
+        if best.is_none_or(|(b, _)| score > b) {
+            best = Some((score, c));
+        }
+    }
+    best.map(|b| b.1).or_else(|| longest_spot(g))
 }
 
 /// Amateur: somewhere along the path that makes it a bit longer, without much planning.
@@ -739,6 +756,39 @@ fn expert_choose(g: &mut Game) {
         _ => {
             // Nothing placed (shouldn't happen): fall back.
             proficient_choose(g);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::{Balance, MapDef};
+
+    /// Plays a few waves; returns where it ended up. The maze must never be walled shut.
+    fn play(skill: Skill, seed: u64) -> (u32, i32, u32, usize) {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::with_options(bal, map, 0, 20, Vec::new(), Some(seed));
+        let mut idle = 0;
+        while g.wave < 6 && g.phase != Phase::GameOver {
+            g.events.clear();
+            if act_as(&mut g, skill, seed) {
+                idle = 0;
+            } else {
+                idle += 1;
+                assert!(idle < 10_000, "{skill:?} stuck in {:?}", g.phase);
+                g.step();
+            }
+            assert!(!g.route.is_empty(), "{skill:?} blocked the path");
+        }
+        (g.wave, g.lives, g.gold, g.route.len())
+    }
+
+    #[test]
+    fn bots_never_block_and_replay_the_same() {
+        for skill in [Skill::Amateur, Skill::Proficient, Skill::Expert, Skill::Mazer] {
+            assert_eq!(play(skill, 3), play(skill, 3), "{skill:?} is not deterministic");
         }
     }
 }
