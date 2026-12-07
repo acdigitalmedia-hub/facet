@@ -1,6 +1,6 @@
 //! Balance bench: plays many bot games in parallel and prints how each skill level does.
 //!
-//! cargo run --release --bin bench -- [--skill all|amateur|proficient|expert] [--len 20]
+//! cargo run --release --bin bench -- [--skill all|amateur|proficient|expert] [--len 20|30|40|50]
 //!     [--diff 0] [--maps all|0,2,5] [--seeds 8] [--endless] [--muts Haste,Horde]
 //!
 //! Runs are fully determined by (map, difficulty, length, seed, skill), so a change to the

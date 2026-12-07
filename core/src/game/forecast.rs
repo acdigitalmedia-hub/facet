@@ -159,7 +159,7 @@ impl Game {
             None
         } else if kind.invisible && Game::forecast_run(self, w, true).0 * 2 <= lives {
             Some(Gap::Detection { seen: self.detect_cover(kind.air) })
-        } else if kind.air {
+        } else if self.wave_info(w).air {
             let reach = self.air_reach();
             Some(if reach < 0.6 { Gap::AirReach { reach } } else { Gap::AirDamage })
         } else {

@@ -278,11 +278,11 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Run length",
-        "On the New Run page choose 20 waves (the classic game), 30 or 40. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
+        "On the New Run page choose 20 waves (the classic game), 30, 40 or 50. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
     ),
     (
         "The long game",
-        "Waves 21 to 40 bring new enemies. Slimes split in two. Revenants rise once more after their first death. Ninjas vanish when struck and reappear further along. Gremlins are armored flyers, and Phantoms are invisible ones. Elites (marked ELITE, with a glowing crown) are familiar enemies with two traits at once. New bosses: the Mushroom King bursts out Sporelings as it loses HP, the Elder Dragon splits into Drakes, and the Warlord hurries nearby enemies along and raises Revenants as it's hurt.",
+        "Waves 21 to 40 bring new enemies. Slimes split in two. Revenants rise once more after their first death. Ninjas vanish when struck and reappear further along. Gremlins are armored flyers, and Phantoms are invisible ones. Elites (marked ELITE, with a glowing crown) are familiar enemies with two traits at once. New bosses: the Mushroom King bursts out Sporelings as it loses HP, the Elder Dragon splits into Drakes, and the Warlord hurries nearby enemies along and raises Revenants as it's hurt. A 50-wave run goes on: from wave 41 the waves mix enemies, fast flyers beside slow armored ground units, with bosses at waves 45 and 50.",
     ),
     (
         "Racing",

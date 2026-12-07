@@ -67,7 +67,7 @@ PY = /usr/bin/python3
 - Run: `cargo run --release`; debug env vars `FACET3D_*` listed in `README.md` (Tests and balance)
 - Test / the gate: `cargo test --release -p facet-core -- --nocapture` — green means every test passes (the `bot_runs`
   games are a balance readout, not the gate)
-- Modes: `MAP=n`, `DIFF=0|1|2`, `LEN=20|30|40`, `TRACE=1`, `ENDLESS=1`
+- Modes: `MAP=n`, `DIFF=0|1|2`, `LEN=20|30|40|50`, `TRACE=1`, `ENDLESS=1`
 - Release: bump `version` in `Cargo.toml`, commit `Version 0.1.N`; the developer tags `v*` and pushes; CI
   (`.github/workflows/release.yml`) builds AppImage + Windows zip + `SHA256SUMS` (fixed names; the updater needs them)
 Long gates go through `tools/run.sh` with a raised timeout, never a poll loop.

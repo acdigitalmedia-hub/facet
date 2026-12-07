@@ -1201,7 +1201,7 @@
       "Imps",
       "Hydra"
     ],
-    "lengths": [20, 30, 40],
+    "lengths": [20, 30, 40, 50],
     "ease_from": 20,
     "ease_waves": 3,
     "long_sequence": [
@@ -1225,6 +1225,50 @@
       "Phantoms",
       "Ninjas",
       "Leviathan"
+    ],
+    "late_sequence": [
+      [
+        { "kind": "Flyers", "count": 5 },
+        { "kind": "Dread Guardians", "count": 4 }
+      ],
+      [
+        { "kind": "Hellions", "count": 6 },
+        { "kind": "Gremlins", "count": 3 }
+      ],
+      [
+        { "kind": "Ironclads", "count": 3 },
+        { "kind": "Gremlins", "count": 4 }
+      ],
+      [
+        { "kind": "Ninjas", "count": 4 },
+        { "kind": "Flyers", "count": 3 }
+      ],
+      [
+        { "kind": "Mushroom King", "count": 1 },
+        { "kind": "Gremlins", "count": 2 }
+      ],
+      [
+        { "kind": "Dread Guardians", "count": 3 },
+        { "kind": "Flyers", "count": 2 }
+      ],
+      [
+        { "kind": "Hellions", "count": 4 },
+        { "kind": "Ironclads", "count": 1 },
+        { "kind": "Gremlins", "count": 3 }
+      ],
+      [
+        { "kind": "Ironclads", "count": 2 },
+        { "kind": "Gremlins", "count": 3 }
+      ],
+      [
+        { "kind": "Ninjas", "count": 4 },
+        { "kind": "Ironclads", "count": 2 },
+        { "kind": "Flyers", "count": 3 }
+      ],
+      [
+        { "kind": "Leviathan", "count": 1 },
+        { "kind": "Flyers", "count": 3 }
+      ]
     ],
     "endless_sequence": [
       "Brutes",

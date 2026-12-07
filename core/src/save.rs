@@ -129,7 +129,7 @@ impl Default for Save {
     }
 }
 
-/// The records key: "Map / Difficulty", plus " · 40 waves" for a run length other than the
+/// The records key: "Map / Difficulty", plus " · 40 waves" (or 30, 50) for a run length other than the
 /// default (`length` None) and " + Mutator" for each mutator, in a fixed order, so older
 /// records still match.
 pub fn record_key(map: &str, diff: &str, length: Option<u32>, mutators: &[crate::game::Mutator]) -> String {
@@ -273,6 +273,13 @@ impl Save {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every non-default length gets its own records key.
+    #[test]
+    fn record_key_per_length() {
+        assert_eq!(record_key("Crossroads", "Normal", None, &[]), "Crossroads / Normal");
+        assert_eq!(record_key("Crossroads", "Normal", Some(50), &[]), "Crossroads / Normal · 50 waves");
+    }
 
     /// Only a faster time replaces the best; slower ones leave it be.
     #[test]

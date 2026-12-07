@@ -329,6 +329,11 @@ pub struct WaveDefs {
     /// Waves after `sequence` in longer runs (wave 21 onward), in order.
     #[serde(default)]
     pub long_sequence: Vec<String>,
+    /// Waves after `long_sequence` in the longest runs (wave 41 onward), in order. Each wave is
+    /// a mix of kinds with a count each; the first is the wave's lead (what the forecast, boss
+    /// checks and the spawn pace go by). Absent: no such waves.
+    #[serde(default)]
+    pub late_sequence: Vec<Vec<MixPart>>,
     /// Endless mode: waves after the run's last wave cycle through this list.
     pub endless_sequence: Vec<String>,
     /// Run lengths offered on the title screen. The first is the default.
@@ -340,6 +345,13 @@ pub struct WaveDefs {
     /// ...reaching it this many waves later.
     #[serde(default = "one_wave")]
     pub ease_waves: u32,
+}
+
+/// One kind in a mixed wave: how many of it spawn (before mutators).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixPart {
+    pub kind: String,
+    pub count: u32,
 }
 
 fn one_wave() -> u32 {
@@ -383,6 +395,9 @@ pub struct Balance {
     pub long_kinds: Vec<usize>,
     #[serde(skip)]
     pub endless_kinds: Vec<usize>,
+    /// `late_sequence` resolved: (kind, count) per part.
+    #[serde(skip)]
+    pub late_kinds: Vec<Vec<(usize, u32)>>,
 }
 
 impl Balance {
@@ -433,6 +448,15 @@ impl Balance {
         b.wave_kinds = b.waves.sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.long_kinds = b.waves.long_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.endless_kinds = b.waves.endless_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
+        b.late_kinds = b
+            .waves
+            .late_sequence
+            .iter()
+            .map(|w| w.iter().map(|p| kind_idx(&p.kind).map(|k| (k, p.count))).collect::<Result<Vec<_>, _>>())
+            .collect::<Result<_, _>>()?;
+        if b.late_kinds.iter().any(|w| w.is_empty() || w.iter().any(|&(_, c)| c == 0)) {
+            return Err("every late wave needs at least one kind, each with a count above 0".into());
+        }
         let splits: Vec<Option<usize>> =
             kinds.iter().map(|k| k.split_into.as_deref().map(kind_idx).transpose()).collect::<Result<_, _>>()?;
         let summons: Vec<Option<usize>> =
@@ -471,7 +495,7 @@ impl Balance {
         if b.gems.is_empty() || b.gems_per_round == 0 {
             return Err("need at least one gem and gems_per_round > 0".into());
         }
-        let most = (b.wave_kinds.len() + b.long_kinds.len()) as u32;
+        let most = (b.wave_kinds.len() + b.long_kinds.len() + b.late_kinds.len()) as u32;
         if b.waves.lengths.is_empty() {
             b.waves.lengths = vec![b.wave_kinds.len() as u32];
         }
@@ -491,8 +515,23 @@ impl Balance {
     }
 
     /// Wave kind for 0-based wave `w` in a run of `length` waves: the main sequence, then the
-    /// long one, then (past the run's end) the endless cycle.
+    /// long one, then the late mixes (a mixed wave's lead kind), then (past the run's end) the
+    /// endless cycle.
     pub fn kind_for_wave(&self, w: u32, length: u32) -> usize {
+        match self.mix_for_wave(w, length) {
+            Some(mix) => mix[0].0,
+            None => self.single_kind(w, length),
+        }
+    }
+
+    /// The (kind, count) parts of a mixed wave, lead first; `None` for a one-kind wave.
+    pub fn mix_for_wave(&self, w: u32, length: u32) -> Option<&[(usize, u32)]> {
+        let (w, length) = (w as usize, length as usize);
+        let from = self.wave_kinds.len() + self.long_kinds.len();
+        (w >= from && w < length).then(|| self.late_kinds.get(w - from)).flatten().map(|v| v.as_slice())
+    }
+
+    fn single_kind(&self, w: u32, length: u32) -> usize {
         let (w, length) = (w as usize, length as usize);
         let main = self.wave_kinds.len();
         if w < main {
@@ -500,7 +539,8 @@ impl Balance {
         } else if w < length && w - main < self.long_kinds.len() {
             self.long_kinds[w - main]
         } else {
-            self.endless_kinds[(w - length.max(main)) % self.endless_kinds.len()]
+            // saturating: a wave inside a run but past every sequence can't underflow
+            self.endless_kinds[w.saturating_sub(length.max(main)) % self.endless_kinds.len()]
         }
     }
 

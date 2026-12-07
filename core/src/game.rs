@@ -1341,19 +1341,45 @@ impl Game {
 
     // ---- Waves ----
 
+    /// The wave as shown: its lead kind's stats; for a mixed wave the name lists every kind, the
+    /// count is the total and it flies if any part does.
     pub fn wave_info(&self, w: u32) -> WaveInfo {
-        self.kind_info(self.kind_for_wave(w), w)
+        let parts = self.wave_parts(w);
+        let mut info = self.kind_info_n(parts[0].0, w, parts[0].1);
+        if parts.len() > 1 {
+            let rest: Vec<WaveInfo> = parts[1..].iter().map(|&(k, c)| self.kind_info_n(k, w, c)).collect();
+            for r in &rest {
+                info.name = format!("{} + {}", info.name, r.name);
+                info.count += r.count;
+                info.air |= r.air;
+                info.elite |= r.elite;
+            }
+        }
+        info
+    }
+
+    /// The (kind, the wave's own count for it) parts of wave `w`, lead first: one part, with no count of its own, for a plain wave.
+    fn wave_parts(&self, w: u32) -> Vec<(usize, Option<u32>)> {
+        match self.bal.mix_for_wave(w, self.length) {
+            Some(mix) => mix.iter().map(|&(k, c)| (k, Some(c))).collect(),
+            None => vec![(self.kind_for_wave(w), None)],
+        }
     }
 
     /// Stats for an enemy of `kind` appearing in wave `w`.
     pub fn kind_info(&self, kind: usize, w: u32) -> WaveInfo {
+        self.kind_info_n(kind, w, None)
+    }
+
+    /// [`Game::kind_info`] with the wave's own count for the kind (a mixed wave's part) in place of the kind's.
+    fn kind_info_n(&self, kind: usize, w: u32, count: Option<u32>) -> WaveInfo {
         let wd = &self.bal.waves;
         let d = &self.bal.difficulties[self.diff];
         let k = &wd.kinds[kind];
         let fragile = if self.has(Mutator::Fragile) { 1.3 } else { 1.0 };
         let gold = (wd.base_gold + wd.gold_per_wave * w as f32) * if k.boss { BOSS_GOLD_MULT } else { 1.0 } * d.gold_mult * fragile;
         let horde = self.has(Mutator::Horde) && !k.boss;
-        let mut count = k.count;
+        let mut count = count.unwrap_or(k.count);
         if horde {
             count = (count as f32 * 1.5).ceil() as u32;
         }
@@ -1401,10 +1427,29 @@ impl Game {
         self.events.push(Event::WaveStart { boss: info.boss, name: info.name, number: self.wave + 1 });
     }
 
-    fn spawn(&mut self) {
-        let kind = self.kind_for_wave(self.wave);
+    /// Spawns the wave's next enemy and returns its kind. A mixed wave deals its kinds out in
+    /// turn, lead first, until each part's count is used up.
+    fn spawn(&mut self) -> usize {
+        let parts = self.wave_parts(self.wave);
+        let kind = if parts.len() == 1 {
+            parts[0].0
+        } else {
+            let mut left: Vec<u32> = parts.iter().map(|&(k, c)| self.kind_info_n(k, self.wave, c).count).collect();
+            let done = left.iter().sum::<u32>().saturating_sub(self.spawn_left);
+            let (mut i, mut kind) = (0, parts[0].0);
+            for _ in 0..=done {
+                while left[i % parts.len()] == 0 {
+                    i += 1;
+                }
+                left[i % parts.len()] -= 1;
+                kind = parts[i % parts.len()].0;
+                i += 1;
+            }
+            kind
+        };
         let start = self.map.waypoints[0];
         self.spawn_creep(kind, vec2(start.0 as f32 + 0.5, start.1 as f32 + 0.5), 1, 0.0);
+        kind
     }
 
     fn spawn_creep(&mut self, kind: usize, pos: Vec2, next: usize, traveled: f32) {
@@ -1517,9 +1562,9 @@ impl Game {
         if self.spawn_left > 0 {
             self.spawn_t -= dt;
             if self.spawn_t <= 0.0 {
-                self.spawn();
+                let kind = self.spawn();
                 self.spawn_left -= 1;
-                self.spawn_t = self.bal.waves.spawn_interval / self.wave_info(self.wave).speed * self.bal.waves.base_speed;
+                self.spawn_t = self.bal.waves.spawn_interval / self.kind_info(kind, self.wave).speed * self.bal.waves.base_speed;
             }
         }
 
@@ -2280,6 +2325,52 @@ mod tests {
         // Endless picks up after the run's own last wave.
         assert_eq!(bal.kind_for_wave(40, 40), bal.endless_kinds[0]);
         assert_eq!(bal.kind_for_wave(20, 20), bal.endless_kinds[0]);
+        assert_eq!(bal.kind_for_wave(50, 50), bal.endless_kinds[0]);
+    }
+
+    /// No wave of any length, however far past the run's end, can index out of range.
+    #[test]
+    fn kind_for_wave_never_underflows() {
+        let (bal, _) = Balance::load();
+        for len in 1..=60 {
+            for w in 0..300 {
+                let _ = bal.kind_for_wave(w, len);
+                let _ = bal.mix_for_wave(w, len);
+            }
+        }
+    }
+
+    /// Waves 41 to 50 of a 50-wave run mix kinds (bosses at 45 and 50); no other run has any.
+    #[test]
+    fn late_waves_mix_kinds() {
+        let (bal, _) = Balance::load();
+        for len in [20, 30, 40] {
+            assert!((0..len + 20).all(|w| bal.mix_for_wave(w, len).is_none()), "{len}-wave run has a mixed wave");
+        }
+        assert!((0..40).all(|w| bal.mix_for_wave(w, 50).is_none()));
+        assert!((50..80).all(|w| bal.mix_for_wave(w, 50).is_none()));
+        for w in 40..50 {
+            let mix = bal.mix_for_wave(w, 50).expect("late waves are mixed");
+            assert!(mix.len() > 1, "wave {} is one kind", w + 1);
+            assert_eq!(bal.kind_for_wave(w, 50), mix[0].0);
+            assert_eq!(bal.waves.kinds[mix[0].0].boss, w == 44 || w == 49, "boss only at 45 and 50 (wave {})", w + 1);
+        }
+        // The game deals every part out: the right total, each kind its own count.
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::with_options(bal.clone(), map, 0, 50, Vec::new(), None);
+        g.wave = 40;
+        let mix = bal.mix_for_wave(40, 50).unwrap().to_vec();
+        g.start_wave();
+        assert_eq!(g.spawn_left, mix.iter().map(|p| p.1).sum::<u32>());
+        let mut seen = vec![0u32; bal.waves.kinds.len()];
+        while g.spawn_left > 0 {
+            let kind = g.spawn();
+            seen[kind] += 1;
+            g.spawn_left -= 1;
+        }
+        for &(k, c) in &mix {
+            assert_eq!(seen[k], c, "{}", bal.waves.kinds[k].name);
+        }
     }
 
     /// Last One Standing is endless from the start: clearing the last wave doesn't end the

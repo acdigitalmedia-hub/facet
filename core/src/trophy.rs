@@ -103,13 +103,13 @@ pub const ALL: &[Achievement] = &[
     m("hard", "Hardened", "Win on Hard."),
     h("nightmare", "Nightmare's End", "Win on Nightmare."),
     h("unbreakable", "Unbreakable", "Win on Nightmare without losing a life."),
-    m("long", "The Long Road", "Win a 40-wave run."),
+    m("long", "The Long Road", "Win a run of 40 waves or more."),
     h("by_a_thread", "By a Thread", "Win a run with exactly 1 life left."),
     m("stone", "Set in Stone", "Win without removing a rock."),
     m("purist", "Purist", "Win without forging a special tower."),
     h("minimalist", "Less Is More", "Win with 10 or fewer towers on the board."),
     m("team_effort", "Team Effort", "Win with no single tower dealing more than a quarter of the damage."),
-    h("one_gem_army", "One-Gem Army", "Win a 40-wave run where one tower dealt over 60% of the damage."),
+    h("one_gem_army", "One-Gem Army", "Win a run of 40 waves or more where one tower dealt over 60% of the damage."),
     e("mutated", "Twisted Rules", "Win with a mutator on."),
     h("rule_breaker", "Rule Breaker", "Win with three or more mutators on."),
     m("architect", "Architect", "Win on a map you made in the editor."),
@@ -423,7 +423,7 @@ pub fn check_records(save: &mut Save, bal: &Balance, builtin_maps: &[&str], toda
             hit.push("daily");
             continue;
         }
-        if k.contains(" · 40 waves") {
+        if k.contains(" · 40 waves") || k.contains(" · 50 waves") {
             hit.push("long");
         }
         if k.contains(" / Hard") {
