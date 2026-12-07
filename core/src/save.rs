@@ -181,6 +181,10 @@ impl Save {
             }),
             None => Save::default(),
         };
+        // A hand-edited volume can't be out of range (sfx is boosted 1.25x where played).
+        let st = &mut save.settings;
+        st.music_volume = if st.music_volume.is_finite() { st.music_volume.clamp(0.0, 1.0) } else { 0.8 };
+        st.sfx_volume = if st.sfx_volume.is_finite() { st.sfx_volume.clamp(0.0, 1.0) } else { 0.8 };
         // Records from before maps existed were all played on Crossroads.
         let old: Vec<String> = save.records.keys().filter(|k| !k.contains(" / ")).cloned().collect();
         for k in old {
