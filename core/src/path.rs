@@ -101,3 +101,36 @@ pub fn full_route(w: i32, h: i32, waypoints: &[Cell], blocked: &dyn Fn(i32, i32)
     }
     Some(route)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A goal walled off has no route.
+    #[test]
+    fn unreachable_goal() {
+        let wall = |x: i32, _y: i32| x == 2;
+        assert!(astar(5, 5, (0, 0), (4, 4), &wall).is_none());
+        assert!(full_route(5, 5, &[(0, 0), (1, 1), (4, 4)], &wall).is_none());
+    }
+
+    /// A diagonal step may not squeeze between two blocked cells.
+    #[test]
+    fn no_corner_cutting() {
+        let wall = |x: i32, y: i32| (x, y) == (1, 0) || (x, y) == (0, 1);
+        assert!(astar(3, 3, (0, 0), (1, 1), &wall).is_none());
+        // With one side blocked the route goes around the corner, not across it.
+        let wall = |x: i32, y: i32| (x, y) == (1, 0);
+        assert_eq!(astar(3, 3, (0, 0), (1, 1), &wall).unwrap(), vec![(0, 0), (0, 1), (1, 1)]);
+    }
+
+    /// The chain visits every checkpoint in order, joining legs without repeating the corner.
+    #[test]
+    fn chain_through_waypoints() {
+        let r = full_route(6, 3, &[(0, 0), (5, 0), (5, 2)], &|_, _| false).unwrap();
+        assert_eq!(r.first(), Some(&(0, 0)));
+        assert_eq!(r.last(), Some(&(5, 2)));
+        assert_eq!(r.iter().filter(|&&c| c == (5, 0)).count(), 1);
+        assert_eq!(r.len(), 8);
+    }
+}
