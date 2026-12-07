@@ -169,8 +169,18 @@ fn path() -> Option<PathBuf> {
 
 impl Save {
     pub fn load() -> Save {
-        let mut save: Save =
-            path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let text = path().and_then(|p| std::fs::read_to_string(p).ok());
+        let mut save = match &text {
+            Some(t) => Save::parse(t).unwrap_or_else(|| {
+                // Unreadable (corrupt, or written by a newer build): keep a copy, because the
+                // next store() replaces the file with the defaults.
+                if let Some(p) = path() {
+                    let _ = std::fs::copy(&p, p.with_extension("json.bad"));
+                }
+                Save::default()
+            }),
+            None => Save::default(),
+        };
         // Records from before maps existed were all played on Crossroads.
         let old: Vec<String> = save.records.keys().filter(|k| !k.contains(" / ")).cloned().collect();
         for k in old {
@@ -179,6 +189,23 @@ impl Save {
             }
         }
         save
+    }
+
+    /// Reads a save field by field, so one bad field (say an enum value from a newer build)
+    /// costs only that field. None when the text isn't a JSON object at all.
+    fn parse(text: &str) -> Option<Save> {
+        let serde_json::Value::Object(mut m) = serde_json::from_str(text).ok()? else { return None };
+        fn field<T: serde::de::DeserializeOwned + Default>(m: &mut serde_json::Map<String, serde_json::Value>, k: &str) -> T {
+            m.remove(k).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        }
+        let d = Save::default();
+        Some(Save {
+            music: m.remove("music").and_then(|v| v.as_bool()).unwrap_or(d.music),
+            sfx: m.remove("sfx").and_then(|v| v.as_bool()).unwrap_or(d.sfx),
+            records: field(&mut m, "records"),
+            settings: field(&mut m, "settings"),
+            trophies: field(&mut m, "trophies"),
+        })
     }
 
     pub fn store(&self) {
@@ -255,5 +282,15 @@ mod tests {
         // Records saved before race times load without one.
         let old: Record = serde_json::from_str(r#"{"runs":2,"wins":1,"best_cleared":20,"best_win_lives":9}"#).unwrap();
         assert_eq!(old.best_race, None);
+    }
+
+    /// A bad field loses only itself; non-JSON is refused (so load() backs the file up).
+    #[test]
+    fn parse_is_lenient_per_field() {
+        let s = Save::parse(r#"{"music":false,"records":{"A / B":{"runs":3,"wins":1,"best_cleared":9,"best_win_lives":null}},"settings":{"quality":"Ultra"}}"#).unwrap();
+        assert!(!s.music && s.sfx);
+        assert_eq!(s.record("A / B").runs, 3);
+        assert_eq!(s.settings.quality, Quality::High);
+        assert!(Save::parse("{ not json").is_none());
     }
 }
