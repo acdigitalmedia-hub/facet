@@ -77,7 +77,10 @@ impl MapDef {
             out.push_str(if i + 1 < maps.len() { "\n  },\n" } else { "\n  }\n" });
         }
         out.push_str("]\n");
-        std::fs::write(&path, out).map_err(|e| e.to_string())
+        // Temp file plus rename, like save.json, so a crash mid-write can't leave half a file.
+        let tmp = dir.join("maps.json.tmp");
+        std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
 
     /// Checks that a map is playable: returns a reason if not.
