@@ -99,7 +99,7 @@ pub fn install_kind() -> Install {
 }
 
 /// "v1.2.3" / "1.2.3-beta" → (1, 2, 3).
-fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+pub fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
     let s = s.trim().trim_start_matches('v');
     let s = s.split(['-', '+']).next()?;
     let mut it = s.split('.').map(|p| p.parse::<u64>().ok());

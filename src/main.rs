@@ -283,6 +283,12 @@ impl Sim {
     /// Continues the saved run.
     pub fn resume_saved(&mut self, st: &mut UiState) -> Result<(), String> {
         let s = run::load().ok_or("the saved run couldn't be read")?;
+        // A run saved by a newer build may hold things this one doesn't know.
+        if let (Some(saved), Some(mine)) = (update::parse_version(&s.version), update::parse_version(env!("CARGO_PKG_VERSION")))
+            && saved > mine
+        {
+            return Err(format!("the saved run is from a newer version ({})", s.version));
+        }
         let mut game = s.game;
         game.rebind(self.bal.clone())?;
         let rivals = s.rivals.into_iter().map(|r| Rival::load(r, self.bal.clone())).collect::<Result<Vec<_>, _>>()?;

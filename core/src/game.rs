@@ -680,6 +680,16 @@ impl Game {
         if self.grid.len() != (self.map.w * self.map.h) as usize {
             return Err("the saved map is damaged".into());
         }
+        // Cell indexes kept in the run must point into the grid (an edited or cut-off file
+        // could otherwise panic on indexing later).
+        let n = self.grid.len();
+        let bad_cell = self.selected.is_some_and(|i| i >= n)
+            || self.placed.iter().any(|&i| i >= n)
+            || self.projectiles.iter().any(|p| p.src >= n)
+            || self.creeps.iter().any(|c| c.poison_src >= n || c.last_hit.is_some_and(|i| i >= n));
+        if bad_cell {
+            return Err("the saved run points outside its map".into());
+        }
         self.bal = bal;
         self.route = self.route_with(None).ok_or("the saved maze is blocked")?;
         self.rev += 1;
@@ -2059,6 +2069,22 @@ mod tests {
         assert_eq!((g.lives, g.gold, g.creeps.len(), g.wave), (h.lives, h.gold, h.creeps.len(), h.wave));
         // The gem rolls continue from the same point too.
         assert_eq!(g.roll(1000), h.roll(1000));
+    }
+
+    /// A loaded run whose cell indexes point outside its map is refused, not played.
+    #[test]
+    fn rebind_rejects_bad_indexes() {
+        let _turn = SEEDED.lock().unwrap_or_else(|e| e.into_inner());
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::with_options(bal.clone(), map, 0, 20, Vec::new(), Some(42));
+        g.selected = Some(g.grid.len());
+        assert!(g.rebind(bal.clone()).is_err());
+        g.selected = None;
+        g.placed.push(usize::MAX);
+        assert!(g.rebind(bal.clone()).is_err());
+        g.placed.clear();
+        assert!(g.rebind(bal).is_ok());
     }
 
     /// Greedy bot: each gem goes where it lengthens the route most; forges any recipe it
