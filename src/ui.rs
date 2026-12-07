@@ -87,6 +87,12 @@ pub fn record_key_with(map: &str, diff: &str, length: Option<u32>, mutators: &[M
 }
 
 /// The run length for record keys: None for the default length.
+/// Last One Standing runs keep their own records (they never win, they outlast), apart from
+/// the same map's 20-wave runs.
+pub fn contest_key(key: String, last_standing: bool) -> String {
+    if last_standing { format!("{key} · Last One Standing") } else { key }
+}
+
 pub fn length_tag(bal: &Balance, length: u32) -> Option<u32> {
     (length != bal.wave_count()).then_some(length)
 }
@@ -1277,10 +1283,19 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let length = sim.run_length();
     let li = lengths.iter().position(|&l| l == length).unwrap_or(0);
     let last_kind = &sim.bal.waves.kinds[sim.bal.kind_for_wave(length - 1, length)];
-    let desc = format!("{}: final wave {}, then endless if you like.", length_name(li, lengths.len()), last_kind.name);
-    let step = stepper_row(ui, p, row(y), "Length", &format!("{length} waves"), TEXT, &desc, "length", clicked);
-    if step != 0 {
-        sim.save.settings.run_length = lengths[(li as i32 + step).rem_euclid(lengths.len() as i32) as usize];
+    if sim.last_standing_picked() {
+        // No length to pick: the run plays on until you're out. The row stays, so the Mode
+        // row below doesn't jump under the cursor.
+        let r = row(y);
+        p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 225));
+        p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, "Length", FontId::new(17.0, heading()), DIM);
+        p.text(Pos2::new(r.min.x + 150.0, r.center().y), Align2::LEFT_CENTER, "Endless: plays on until you're out", FontId::proportional(15.0), DIM);
+    } else {
+        let desc = format!("{}: final wave {}, then endless if you like.", length_name(li, lengths.len()), last_kind.name);
+        let step = stepper_row(ui, p, row(y), "Length", &format!("{length} waves"), TEXT, &desc, "length", clicked);
+        if step != 0 {
+            sim.save.settings.run_length = lengths[(li as i32 + step).rem_euclid(lengths.len() as i32) as usize];
+        }
     }
     y += rh + gap;
 
@@ -1337,7 +1352,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let desc = match (lineup.is_empty(), contest) {
         (true, _) => "Add a rival to race.".to_string(),
         (false, Contest::Showdown) => format!("Everyone plays the same {length} waves, wave for wave. Most lives left at the end wins."),
-        (false, Contest::LastStanding) => format!("Play on past wave {length} into endless. The last board standing wins; a tie goes to whoever held that wave longer."),
+        (false, Contest::LastStanding) => "Endless: everyone plays on until they run out of lives. The last board standing wins; a tie goes to whoever held that wave longer.".to_string(),
         (false, Contest::Race) => format!(
             "First to clear all {length} waves wins, on one shared clock: building counts, and every life lost adds {}s. Nobody waits for you.",
             facet_core::game::LIFE_PENALTY
@@ -1379,7 +1394,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     // Record for this exact choice, then Back / Start.
     let s = &sim.save.settings;
     let d = &sim.bal.difficulties[s.run_diff];
-    let rec = sim.save.record(&record_key_with(&m.name, &d.name, length_tag(&sim.bal, length), &s.run_mutators));
+    let rec = sim.save.record(&contest_key(record_key_with(&m.name, &d.name, length_tag(&sim.bal, length), &s.run_mutators), sim.last_standing_picked()));
     let best = if rec.runs == 0 {
         "No runs yet with these choices".to_string()
     } else {

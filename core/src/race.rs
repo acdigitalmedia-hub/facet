@@ -59,7 +59,8 @@ impl Status {
             kills: g.total_kills,
             fighting: g.phase == Phase::Wave,
             out: g.phase == Phase::GameOver,
-            won: g.phase == Phase::Victory || g.endless,
+            // Endless from the start (Last One Standing) isn't "won" until the main waves are cleared.
+            won: g.phase == Phase::Victory || (g.endless && g.wave >= g.length),
             survived: g.stats.wave_time,
             damage: g.stats.damage,
             forged: g.stats.forged,
@@ -243,7 +244,7 @@ impl Rival {
         if new.out && !old.out {
             self.news.push(News::Out { wave: new.wave });
         }
-        if g.phase == Phase::Victory && !g.endless && !(old.won) {
+        if new.won && !old.won && g.wave == g.length {
             self.news.push(News::Finished);
         }
         self.status = new;

@@ -286,7 +286,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Racing",
-        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (everyone plays the same waves; most lives left wins), Last One Standing (on into endless; the last board left wins) or Race (first to clear every wave on one shared clock; building counts, lost lives add time). Your place shows on the HUD; click a name, press {O|L3} (or the D-pad left / right, except in the handheld layout) to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
+        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (everyone plays the same waves; most lives left wins), Last One Standing (endless: no length to pick, everyone plays on until out of lives; the last board left wins) or Race (first to clear every wave on one shared clock; building counts, lost lives add time). Your place shows on the HUD; click a name, press {O|L3} (or the D-pad left / right, except in the handheld layout) to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
     ),
     (
         "Daily challenge and mutators",

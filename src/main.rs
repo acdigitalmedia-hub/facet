@@ -184,8 +184,19 @@ impl Sim {
     /// The run length chosen on the New Run page (falls back to the default if the balance
     /// no longer offers it).
     pub fn run_length(&self) -> u32 {
+        // Last One Standing is endless: no length to pick, so the default (20, where the
+        // enemy curve eases).
+        if self.last_standing_picked() {
+            return self.bal.wave_count();
+        }
         let l = self.save.settings.run_length;
         if self.bal.waves.lengths.contains(&l) { l } else { self.bal.wave_count() }
+    }
+
+    /// The New Run page has Last One Standing chosen, with a rival lineup to play it against.
+    pub fn last_standing_picked(&self) -> bool {
+        let s = &self.save.settings;
+        s.run_contest == Contest::LastStanding && !race::parse_lineup(&s.run_rivals).is_empty()
     }
 
     /// A new run on the selected map with the New Run page's choices.
@@ -209,7 +220,7 @@ impl Sim {
         // A race shares one gem seed between everyone.
         let seed = (!lineup.is_empty()).then(|| rng::gen_range(1u64, u64::MAX));
         self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, length, mutators, seed);
-        self.game.contest = if lineup.is_empty() { Contest::Showdown } else { contest };
+        self.game.set_contest(if lineup.is_empty() { Contest::Showdown } else { contest });
         self.rivals = race::field(&self.game, &lineup, seed.unwrap_or(0));
         self.daily = None;
         self.screen = Screen::Playing;
@@ -314,7 +325,7 @@ impl Sim {
             Some(d) => d.key(),
             None => {
                 let g = &self.game;
-                ui::record_key_with(&g.map.name, &g.bal.difficulties[g.diff].name, ui::length_tag(&g.bal, g.length), &g.mutators)
+                ui::contest_key(ui::record_key_with(&g.map.name, &g.bal.difficulties[g.diff].name, ui::length_tag(&g.bal, g.length), &g.mutators), g.contest == Contest::LastStanding)
             }
         }
     }

@@ -1470,6 +1470,15 @@ impl Game {
         }
     }
 
+    /// Sets how the race is ranked. Last One Standing is endless from the first wave: the
+    /// run never ends in Victory, only when the lives run out.
+    pub fn set_contest(&mut self, contest: Contest) {
+        self.contest = contest;
+        if contest == Contest::LastStanding {
+            self.endless = true;
+        }
+    }
+
     /// After winning, keep playing endless waves.
     pub fn continue_endless(&mut self) {
         if self.phase == Phase::Victory {
@@ -2271,6 +2280,24 @@ mod tests {
         // Endless picks up after the run's own last wave.
         assert_eq!(bal.kind_for_wave(40, 40), bal.endless_kinds[0]);
         assert_eq!(bal.kind_for_wave(20, 20), bal.endless_kinds[0]);
+    }
+
+    /// Last One Standing is endless from the start: clearing the last wave doesn't end the
+    /// run in Victory, while the other contests still do.
+    #[test]
+    fn last_standing_has_no_victory() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        for (contest, victory) in [(Contest::LastStanding, false), (Contest::Showdown, true), (Contest::Race, true)] {
+            let mut g = Game::with_options(bal.clone(), map.clone(), 0, 20, Vec::new(), Some(1));
+            g.set_contest(contest);
+            g.wave = 19;
+            g.phase = Phase::Wave;
+            g.spawn_left = 0;
+            g.step();
+            assert_eq!(g.phase == Phase::Victory, victory, "{contest:?}");
+            assert_eq!(g.wave, 20);
+        }
     }
 
     #[test]
