@@ -274,12 +274,18 @@ fn spend(g: &mut Game, skill: Skill, seed: u64) {
     }
     match skill {
         Skill::Amateur => {
-            // Saves up, buys quality late and never upgrades specials.
-            if let Some(c) = g.luck_cost()
-                && g.gold >= c * 2
-                && noise(g, seed, 7) < 0.6
-            {
-                g.buy_luck();
+            // Saves up and buys quality a little late (it used to wait for double the price and
+            // never upgraded specials), then now and then puts spare gold into a special or a gem.
+            if let Some(c) = g.luck_cost() {
+                if g.gold >= c + c / 2 && noise(g, seed, 7) < 0.7 {
+                    g.buy_luck();
+                }
+            } else if noise(g, seed, 8) < 0.5 {
+                if let Some(i) = (0..g.grid.len()).find(|&i| g.special_upgrade_cost(i).is_some_and(|c| g.gold >= c)) {
+                    g.upgrade_special(i);
+                } else {
+                    refine_hardest_hitting(g);
+                }
             }
         }
         Skill::Proficient => loop {
@@ -404,7 +410,7 @@ fn amateur_spot(g: &Game, seed: u64) -> Option<Cell> {
         .enumerate()
         .map(|(k, (c, r))| {
             let gain = r.len() as f32 - base as f32;
-            (gain + noise(g, seed, 100 + k as u64) * 12.0, c)
+            (gain + noise(g, seed, 100 + k as u64) * 6.0, c)
         })
         .collect();
     if opts.is_empty() {
@@ -489,6 +495,10 @@ fn proficient_choose(g: &mut Game) {
         // Put the special where the freshest ingredient was.
         let sel = ings.iter().copied().find(|&i| g.tower(i).is_some_and(|t| t.fresh)).unwrap_or(ings[0]);
         g.forge(r, sel);
+        // A forge from older gems leaves the choice open: go on (a race rival acts once a round).
+        if g.phase == Phase::Choose {
+            proficient_choose(g);
+        }
         return;
     }
     // Make sure something can see invisible enemies before they come.
@@ -531,18 +541,22 @@ fn mazer_choose(g: &mut Game) {
 }
 
 fn amateur_choose(g: &mut Game, seed: u64) {
-    // Notices a ready recipe about half the time.
-    if noise(g, seed, 1) < 0.5
+    // Notices a ready recipe most of the time.
+    if noise(g, seed, 1) < 0.7 // was 0.5
         && let Some((r, ings)) = g.available_recipes().into_iter().next()
     {
         let sel = ings.iter().copied().find(|&i| g.tower(i).is_some_and(|t| t.fresh)).unwrap_or(ings[0]);
         g.forge(r, sel);
+        // A forge from older gems leaves the choice open: go on (a race rival acts once a round).
+        if g.phase == Phase::Choose {
+            amateur_choose(g, seed);
+        }
         return;
     }
     // Only thinks about invisible enemies when they're next.
     let next_invisible = g.bal.waves.kinds[g.kind_for_wave(g.wave)].invisible;
     let need_detector = !has_detector(g) && next_invisible;
-    let spots_combine = noise(g, seed, 2) < 0.65;
+    let spots_combine = noise(g, seed, 2) < 0.8; // was 0.65
     let pick = g.placed.iter().copied().max_by(|&a, &b| {
         let s = |i| {
             let st = g.stats(g.tower(i).unwrap());
