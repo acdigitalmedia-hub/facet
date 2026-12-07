@@ -102,6 +102,8 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       20 waves are unchanged, endless no longer hits a wall
 - [x] Title split into a main menu and a New Run page (map, difficulty, length, mutators,
       record, Start); controller: up/down rows, left/right change, Start starts; choices saved
+      (redesigned 2026-12-06: every choice visible as pills, mutator checklist with help line, summary line;
+      Contest row dimmed/skipped with no rivals, Length when Last One Standing; rollback tag `pre-newrun-redesign`)
 - [x] Playtest a 40-wave run: pacing feels fine (user, 2026-12-04)
 - [ ] Later: late-game depth (6th quality / special tier, in-place upgrades, new bosses, mixed waves)
 

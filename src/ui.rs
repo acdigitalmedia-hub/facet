@@ -902,12 +902,12 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
         let onoff = |b: bool| if b { "on" } else { "off" };
         let hint = if pad::active() {
             if st.new_run {
-                "{p:LS} Up/down: pick a row, left/right: change     {p:A} Toggle     {p:Start} Start     {p:B} Back".to_string()
+                "{p:LS} Up/down: row, left/right: change     {p:A} Toggle / press     {p:LT} {p:RT} Map     {p:Start} Start     {p:B} Back".to_string()
             } else {
                 "{p:LS} Move     {p:A} Choose".to_string()
             }
         } else if st.new_run {
-            "{k:←} {k:→} Map     {k:Enter} Start     {k:Esc} Back".to_string()
+            "Click a choice to set it     {k:←} {k:→} Map     {k:Enter} Start     {k:Esc} Back".to_string()
         } else {
             format!("{{k:M}} Music: {}        {{k:N}} Sound: {}", onoff(audio.music_on), onoff(audio.sfx_on))
         };
@@ -1032,35 +1032,89 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
 /// A row on the New Run page: a label, then ‹ value › that left/right (or the arrows) change.
 /// Returns -1 / +1 when changed.
 #[allow(clippy::too_many_arguments)]
-fn stepper_row(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, label: &str, value: &str, tint: Color32, desc: &str, key: &str, clicked: &mut bool) -> i32 {
-    let resp = ui.interact(r, ui.id().with(("row", key)), Sense::click());
-    let hot = resp.hovered() || nav::focused(&resp);
+/// Steps `i` by `step` through `n` choices, wrapping at both ends.
+fn wrap_step(i: usize, step: i32, n: usize) -> usize {
+    (i as i32 + step).rem_euclid(n.max(1) as i32) as usize
+}
+
+/// The New Run page's "what you will start" line: map, difficulty, length (None = endless),
+/// who you play against and the mutators.
+fn run_summary(map: &str, diff: &str, length: Option<u32>, contest: &str, rivals: usize, mutators: &[&str]) -> String {
+    let len = length.map_or("Endless".to_string(), |l| format!("{l} waves"));
+    let vs = match rivals {
+        0 => "Solo".to_string(),
+        1 => format!("{contest} vs 1 rival"),
+        n => format!("{contest} vs {n} rivals"),
+    };
+    let muts = if mutators.is_empty() { "No mutators".to_string() } else { mutators.join(", ") };
+    format!("{map} · {diff} · {len} · {vs} · {muts}")
+}
+
+/// A New Run option row: every choice shown as a pill, the chosen one filled. The whole row is
+/// one controller stop (left/right steps through the pills, wrapping); clicking a pill picks
+/// it. A row that `enabled` is false for is dimmed, and the controller skips it. Returns the
+/// newly chosen index.
+#[allow(clippy::too_many_arguments)]
+fn choice_row(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, label: &str, opts: &[(String, Color32)], sel: usize, desc: &str, key: &str, enabled: bool, clicked: &mut bool) -> Option<usize> {
+    let resp = ui.interact(r, ui.id().with(("row", key)), Sense::hover());
+    let step = if enabled { nav::stepper(&resp) } else { 0 };
+    let focus = enabled && nav::focused(&resp);
+    let hot = enabled && (resp.hovered() || focus);
+    let fade = |c: Color32| if enabled { c } else { alpha(c, 0.35) };
     p.rect_filled(r, CornerRadius::same(4), if hot { Color32::from_rgba_unmultiplied(40, 35, 28, 235) } else { Color32::from_rgba_unmultiplied(16, 14, 12, 225) });
-    p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, label, FontId::new(17.0, heading()), DIM);
-    // Value with arrows, in a fixed column.
-    let vx = r.min.x + 150.0;
-    let vw = 190.0;
-    let left = Rect::from_center_size(Pos2::new(vx + 14.0, r.center().y), V2::new(28.0, r.height() - 8.0));
-    let right = Rect::from_center_size(Pos2::new(vx + vw - 14.0, r.center().y), V2::new(28.0, r.height() - 8.0));
-    let lr = ui.interact(left, ui.id().with(("row_l", key)), Sense::click());
-    let rr = ui.interact(right, ui.id().with(("row_r", key)), Sense::click());
-    let arrow = |resp: &egui::Response| if resp.hovered() { GOLD } else { alpha(GOLD, if hot { 0.85 } else { 0.45 }) };
-    p.text(left.center(), Align2::CENTER_CENTER, "‹", FontId::new(30.0, heading()), arrow(&lr));
-    p.text(right.center(), Align2::CENTER_CENTER, "›", FontId::new(30.0, heading()), arrow(&rr));
-    p.text(Pos2::new(vx + vw / 2.0, r.center().y), Align2::CENTER_CENTER, value, FontId::new(20.0, heading()), tint);
-    let galley = ui.ctx().fonts_mut(|f| f.layout(desc.to_string(), FontId::proportional(13.5), TEXT, r.max.x - (vx + vw + 18.0) - 14.0));
-    let gh = galley.size().y;
-    p.galley(Pos2::new(vx + vw + 18.0, r.center().y - gh / 2.0), galley, TEXT);
-    let mut step = nav::stepper(&resp);
-    if lr.clicked() {
-        step = -1;
-    } else if rr.clicked() || (resp.clicked() && step == 0) {
-        step = 1;
+    if focus {
+        p.rect_filled(Rect::from_min_size(r.min, V2::new(4.0, r.height())), CornerRadius::same(2), GOLD);
     }
+    p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, label, FontId::new(17.0, heading()), if focus { GOLD } else { fade(DIM) });
+    let arrow = alpha(GOLD, if focus { 1.0 } else if hot { 0.7 } else { 0.3 });
+    let mut x = r.min.x + 150.0;
+    p.text(Pos2::new(x - 4.0, r.center().y), Align2::CENTER_CENTER, "‹", FontId::new(26.0, heading()), if enabled { arrow } else { Color32::TRANSPARENT });
+    x += 8.0;
+    let mut picked = None;
+    for (i, (text, tint)) in opts.iter().enumerate() {
+        let cw = ui.ctx().fonts_mut(|f| f.layout_no_wrap(text.clone(), FontId::proportional(15.0), TEXT).size().x) + 26.0;
+        let cr = Rect::from_min_size(Pos2::new(x, r.center().y - 15.0), V2::new(cw, 30.0));
+        let pill = ui.interact(cr, ui.id().with(("pill", key, i)), Sense::click());
+        let on = i == sel;
+        let fill = if on { fade(*tint) } else if enabled && pill.hovered() { Color32::from_rgba_unmultiplied(60, 52, 40, 240) } else { fade(Color32::from_rgba_unmultiplied(30, 27, 24, 230)) };
+        p.rect_filled(cr, CornerRadius::same(15), fill);
+        p.text(cr.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), if on { Color32::BLACK } else { fade(TEXT) });
+        if enabled && pill.clicked() && !on {
+            picked = Some(i);
+        }
+        x += cw + 6.0;
+    }
+    p.text(Pos2::new(x + 6.0, r.center().y), Align2::CENTER_CENTER, "›", FontId::new(26.0, heading()), if enabled { arrow } else { Color32::TRANSPARENT });
+    let dx = x + 26.0;
+    let galley = ui.ctx().fonts_mut(|f| f.layout(desc.to_string(), FontId::proportional(13.5), if enabled { TEXT } else { DIM }, (r.max.x - dx - 14.0).max(120.0)));
+    let gh = galley.size().y;
+    p.galley(Pos2::new(dx, r.center().y - gh / 2.0), galley, TEXT);
     if step != 0 {
+        picked = Some(wrap_step(sel, step, opts.len()));
+    }
+    if picked.is_some() {
         *clicked = true;
     }
-    step
+    picked
+}
+
+/// A mutator chip: a checkbox and its name (gold when on). Returns its response and width.
+fn check_chip(ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32, text: &str, on: bool) -> (egui::Response, f32) {
+    let cw = ui.ctx().fonts_mut(|f| f.layout_no_wrap(text.into(), FontId::proportional(14.0), TEXT).size().x) + 46.0;
+    let cr = Rect::from_min_size(Pos2::new(x, cy - 14.0), V2::new(cw, 28.0));
+    let resp = ui.interact(cr, ui.id().with(("mutator", text)), Sense::click());
+    let hot = resp.hovered() || nav::focused(&resp);
+    let fill = if on { GOLD } else if hot { Color32::from_rgba_unmultiplied(60, 52, 40, 240) } else { Color32::from_rgba_unmultiplied(30, 27, 24, 230) };
+    p.rect_filled(cr, CornerRadius::same(14), fill);
+    let ink = if on { Color32::BLACK } else { TEXT };
+    let b = Rect::from_center_size(Pos2::new(x + 17.0, cy), V2::splat(12.0));
+    p.rect_stroke(b, CornerRadius::same(2), Stroke::new(1.5, ink), StrokeKind::Inside);
+    if on {
+        p.line_segment([b.min + V2::new(2.0, 6.0), b.min + V2::new(5.0, 9.0)], Stroke::new(2.0, ink));
+        p.line_segment([b.min + V2::new(5.0, 9.0), b.min + V2::new(10.5, 2.5)], Stroke::new(2.0, ink));
+    }
+    p.text(Pos2::new(x + 30.0, cy), Align2::LEFT_CENTER, text, FontId::proportional(14.0), ink);
+    (resp, cw)
 }
 
 fn length_name(i: usize, n: usize) -> &'static str {
@@ -1258,13 +1312,16 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let m = &sim.maps[sim.map];
     p.text(Pos2::new(cx, my + card_h + pick(20.0, 15.0)), Align2::CENTER_CENTER, &m.desc, FontId::proportional(15.0), TEXT);
 
-    // Option rows.
-    let w = 860.0f32.min(screen.width() - 60.0);
+    // Option rows: each is one controller stop (left/right changes it) with every choice shown.
+    let w = 1000.0f32.min(screen.width() - 60.0);
     let x0 = cx - w / 2.0;
-    let rh = pick(58.0, 50.0);
-    let gap = pick(10.0, 6.0);
-    let mut y = my + card_h + pick(44.0, 32.0);
+    let rh = pick(54.0, 50.0);
+    let gap = pick(6.0, 5.0);
+    let group_gap = pick(10.0, 6.0);
+    let mut y = my + card_h + pick(40.0, 30.0);
     let row = |y: f32| Rect::from_min_size(Pos2::new(x0, y), V2::new(w, rh));
+    // The line under the rows: what the hovered or focused chip does.
+    let mut help = String::new();
 
     let nd = sim.bal.difficulties.len();
     let s = &mut sim.save.settings;
@@ -1273,9 +1330,9 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let d = &sim.bal.difficulties[di];
     let boss = if d.boss_lives >= d.lives { "An escaped boss ends the run".to_string() } else { format!("Escaped boss: −{} lives", d.boss_lives) };
     let desc = format!("{}\n{} lives · {boss}", d.desc, d.lives);
-    let step = stepper_row(ui, p, row(y), "Difficulty", &d.name, diff_color(di), &desc, "diff", clicked);
-    if step != 0 {
-        sim.save.settings.run_diff = (di as i32 + step).rem_euclid(nd as i32) as usize;
+    let opts: Vec<(String, Color32)> = sim.bal.difficulties.iter().enumerate().map(|(i, d)| (d.name.clone(), diff_color(i))).collect();
+    if let Some(i) = choice_row(ui, p, row(y), "Difficulty", &opts, di, &desc, "diff", true, clicked) {
+        sim.save.settings.run_diff = i;
     }
     y += rh + gap;
 
@@ -1283,21 +1340,18 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let length = sim.run_length();
     let li = lengths.iter().position(|&l| l == length).unwrap_or(0);
     let last_kind = &sim.bal.waves.kinds[sim.bal.kind_for_wave(length - 1, length)];
-    if sim.last_standing_picked() {
-        // No length to pick: the run plays on until you're out. The row stays, so the Mode
-        // row below doesn't jump under the cursor.
-        let r = row(y);
-        p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 225));
-        p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, "Length", FontId::new(17.0, heading()), DIM);
-        p.text(Pos2::new(r.min.x + 150.0, r.center().y), Align2::LEFT_CENTER, "Endless: plays on until you're out", FontId::proportional(15.0), DIM);
+    let desc = if sim.last_standing_picked() {
+        // No length to pick: the run plays on until you're out. The row stays (dimmed and
+        // skipped by the controller) so the rows below don't jump.
+        "Endless: Last One Standing plays on until you're out.".to_string()
     } else {
-        let desc = format!("{}: final wave {}, then endless if you like.", length_name(li, lengths.len()), last_kind.name);
-        let step = stepper_row(ui, p, row(y), "Length", &format!("{length} waves"), TEXT, &desc, "length", clicked);
-        if step != 0 {
-            sim.save.settings.run_length = lengths[(li as i32 + step).rem_euclid(lengths.len() as i32) as usize];
-        }
+        format!("{}: final wave {}, then endless if you like.", length_name(li, lengths.len()), last_kind.name)
+    };
+    let opts: Vec<(String, Color32)> = lengths.iter().map(|l| (format!("{l} waves"), GOLD)).collect();
+    if let Some(i) = choice_row(ui, p, row(y), "Length", &opts, li, &desc, "length", !sim.last_standing_picked(), clicked) {
+        sim.save.settings.run_length = lengths[i];
     }
-    y += rh + gap;
+    y += rh + group_gap;
 
     // Rivals: one chip per slot (click cycles its skill), then add / remove.
     let r = row(y);
@@ -1315,8 +1369,10 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     for k in 0..lineup.len() {
         let sk = lineup[k];
         let (resp, cw) = chip(ui, x, sk.name(), lerp32(skill_color(sk), Color32::BLACK, 0.55), lerp32(skill_color(sk), Color32::WHITE, 0.35));
-        let tip = format!("{}: {}. Click for another skill.", sk.name(), race::skill_blurb(sk));
-        if resp.on_hover_text(tip).nav_clicked() {
+        if resp.hovered() || nav::focused(&resp) {
+            help = format!("{}: {} Press to pick another skill.", sk.name(), race::skill_blurb(sk));
+        }
+        if resp.nav_clicked() {
             let i = race::RIVAL_SKILLS.iter().position(|&s| s == sk).unwrap_or(0);
             lineup[k] = race::RIVAL_SKILLS[(i + 1) % race::RIVAL_SKILLS.len()];
             changed = true;
@@ -1327,7 +1383,10 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     if lineup.len() < race::MAX_RIVALS {
         let label = if lineup.is_empty() { "+ Add a rival" } else { "+" };
         let (resp, cw) = chip(ui, x, label, plain, GOLD);
-        if resp.on_hover_text("Add a rival").nav_clicked() {
+        if resp.hovered() || nav::focused(&resp) {
+            help = "Add a rival: a bot that plays the same map and gems.".to_string();
+        }
+        if resp.nav_clicked() {
             lineup.push(lineup.last().copied().unwrap_or(bot::Skill::Proficient));
             changed = true;
         }
@@ -1335,7 +1394,10 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     }
     if !lineup.is_empty() {
         let (resp, _) = chip(ui, x, "−", plain, TEXT);
-        if resp.on_hover_text("Remove the last rival").nav_clicked() {
+        if resp.hovered() || nav::focused(&resp) {
+            help = "Remove the last rival.".to_string();
+        }
+        if resp.nav_clicked() {
             lineup.pop();
             changed = true;
         }
@@ -1350,7 +1412,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
 
     let contest = sim.save.settings.run_contest;
     let desc = match (lineup.is_empty(), contest) {
-        (true, _) => "Add a rival to race.".to_string(),
+        (true, _) => "Add a rival to choose how the race is won.".to_string(),
         (false, Contest::Showdown) => format!("Everyone plays the same {length} waves, wave for wave. Most lives left at the end wins."),
         (false, Contest::LastStanding) => "Endless: everyone plays on until they run out of lives. The last board standing wins; a tie goes to whoever held that wave longer.".to_string(),
         (false, Contest::Race) => format!(
@@ -1358,27 +1420,25 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
             facet_core::game::LIFE_PENALTY
         ),
     };
-    let tint = if lineup.is_empty() { DIM } else { INFO };
-    let step = stepper_row(ui, p, row(y), "Mode", contest.name(), tint, &desc, "contest", clicked);
-    if step != 0 {
-        let i = Contest::ALL.iter().position(|&c| c == contest).unwrap_or(0) as i32;
-        sim.save.settings.run_contest = Contest::ALL[(i + step).rem_euclid(Contest::ALL.len() as i32) as usize];
+    let opts: Vec<(String, Color32)> = Contest::ALL.iter().map(|c| (c.name().to_string(), INFO)).collect();
+    let ci = Contest::ALL.iter().position(|&c| c == contest).unwrap_or(0);
+    if let Some(i) = choice_row(ui, p, row(y), "Contest", &opts, ci, &desc, "contest", !lineup.is_empty(), clicked) {
+        sim.save.settings.run_contest = Contest::ALL[i];
     }
-    y += rh + gap;
+    y += rh + group_gap;
 
-    // Mutators: one chip each (controller: left/right between them, A toggles).
+    // Mutators: a checklist (controller: left/right between them, A toggles).
     let r = row(y);
     p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 225));
     p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, "Mutators", FontId::new(17.0, heading()), DIM);
     let mut x = r.min.x + 150.0;
     for m in Mutator::ALL {
         let on = sim.save.settings.run_mutators.contains(&m);
-        let cw = ui.ctx().fonts_mut(|f| f.layout_no_wrap(m.name().into(), FontId::proportional(14.0), TEXT).size().x) + 22.0;
-        let cr = Rect::from_min_size(Pos2::new(x, r.center().y - 13.0), V2::new(cw, 26.0));
-        let b = egui::Button::new(RichText::new(m.name()).size(14.0).color(if on { Color32::BLACK } else { TEXT }))
-            .fill(if on { GOLD } else { Color32::from_rgba_unmultiplied(30, 27, 24, 230) })
-            .corner_radius(CornerRadius::same(13));
-        if ui.put(cr, b).on_hover_text(m.desc()).nav_clicked() {
+        let (resp, cw) = check_chip(ui, p, x, r.center().y, m.name(), on);
+        if resp.hovered() || nav::focused(&resp) {
+            help = format!("{}: {}", m.name(), m.desc());
+        }
+        if resp.nav_clicked() {
             let list = &mut sim.save.settings.run_mutators;
             if on {
                 list.retain(|x| *x != m);
@@ -1389,7 +1449,20 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         }
         x += cw + 8.0;
     }
-    y += rh + pick(18.0, 10.0);
+    if sim.save.settings.run_mutators.is_empty() && help.is_empty() {
+        help = "Mutators change the rules of the run. Pick any, or none.".to_string();
+    }
+    y += rh + pick(6.0, 2.0);
+    p.text(Pos2::new(cx, y), Align2::CENTER_TOP, &help, FontId::proportional(13.5), INFO);
+    y += pick(24.0, 20.0);
+
+    // What you will start, its record, then Back / Start.
+    let s = &sim.save.settings;
+    let rival_n = lineup.len();
+    let muts: Vec<&str> = s.run_mutators.iter().map(|m| m.name()).collect();
+    let summary = run_summary(&m.name, &sim.bal.difficulties[s.run_diff].name, (!sim.last_standing_picked()).then_some(length), contest.name(), rival_n, &muts);
+    p.text(Pos2::new(cx, y), Align2::CENTER_TOP, summary, FontId::new(16.0, heading()), TEXT);
+    y += pick(24.0, 21.0);
 
     // Record for this exact choice, then Back / Start.
     let s = &sim.save.settings;
@@ -1422,7 +1495,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     if medal.is_some() {
         medal_icon(p, Pos2::new(tr.min.x - 14.0, tr.center().y), 8.0, medal);
     }
-    y += pick(30.0, 24.0);
+    y += pick(28.0, 22.0);
     let bh = pick(46.0, 40.0);
     let back = Rect::from_min_size(Pos2::new(cx - 230.0, y), V2::new(140.0, bh));
     let start = Rect::from_min_size(Pos2::new(cx - 70.0, y), V2::new(300.0, bh));
@@ -2950,5 +3023,31 @@ mod forge_tests {
         for q in ["Rough", "Cut", "Faceted", "Brilliant", "Radiant"] {
             assert!(bal.tier_names.iter().any(|n| n == q), "quality {q}");
         }
+    }
+}
+
+#[cfg(test)]
+mod new_run_tests {
+    use super::*;
+
+    /// Left/right on an option row wraps at both ends, and a one-choice row stays put.
+    #[test]
+    fn choices_wrap() {
+        assert_eq!(wrap_step(0, -1, 3), 2);
+        assert_eq!(wrap_step(2, 1, 3), 0);
+        assert_eq!(wrap_step(1, 1, 3), 2);
+        assert_eq!(wrap_step(0, 1, 1), 0);
+        assert_eq!(wrap_step(0, 1, 0), 0);
+    }
+
+    /// The summary names what will start: solo or against rivals, endless or a length.
+    #[test]
+    fn summary_text() {
+        assert_eq!(run_summary("Maze", "Normal", Some(20), "Showdown", 0, &[]), "Maze · Normal · 20 waves · Solo · No mutators");
+        assert_eq!(
+            run_summary("Maze", "Hard", None, "Last One Standing", 2, &["Horde", "Haste"]),
+            "Maze · Hard · Endless · Last One Standing vs 2 rivals · Horde, Haste"
+        );
+        assert!(run_summary("Maze", "Hard", Some(30), "Race", 1, &[]).contains("Race vs 1 rival ·"));
     }
 }
