@@ -649,15 +649,15 @@ pub fn interface(
                 sim.resume_prompt = false;
             }
             // Debug: FACET3D_NEWRUN=1 opens the New Run page.
-            if std::env::var_os("FACET3D_NEWRUN").is_some() && !st.new_run && !st.start_run && t < 3.0 {
+            if !st.new_run && !st.start_run && t < 3.0 && std::env::var_os("FACET3D_NEWRUN").is_some() {
                 st.new_run = true;
             }
             // Debug: FACET3D_SETTINGS=1 opens the Settings page.
-            if std::env::var_os("FACET3D_SETTINGS").is_some() && st.page.is_none() && !st.start_run && t < 3.0 {
+            if st.page.is_none() && !st.start_run && t < 3.0 && std::env::var_os("FACET3D_SETTINGS").is_some() {
                 st.page = Some(Page::Settings);
             }
             // Debug: FACET3D_TROPHIES=1 opens the Trophies page.
-            if std::env::var_os("FACET3D_TROPHIES").is_some() && st.page.is_none() && !st.start_run && t < 3.0 {
+            if st.page.is_none() && !st.start_run && t < 3.0 && std::env::var_os("FACET3D_TROPHIES").is_some() {
                 st.page = Some(Page::Trophies);
             }
             match st.page {
@@ -758,7 +758,7 @@ pub fn interface(
                 ctx.data_mut(|d| d.remove::<usize>(egui::Id::new("forge_menu_focus")));
             }
             // Debug: FACET3D_XMENU=1 opens the controller's X menu on the first placed tower.
-            if std::env::var_os("FACET3D_XMENU").is_some() && st.forge_menu.is_none() && t > 2.0 && t < 2.5 {
+            if st.forge_menu.is_none() && t > 2.0 && t < 2.5 && std::env::var_os("FACET3D_XMENU").is_some() {
                 let g = &sim.game;
                 if let Some(i) = (0..g.grid.len()).find(|&i| g.tower(i).is_some_and(|tw| !tw.fresh)) {
                     st.forge_menu = Some((i, true));
@@ -2919,5 +2919,21 @@ mod forge_tests {
         let opts = all_options(&g, fresh);
         assert_eq!(opts.first(), Some(&ForgeOpt::Keep), "{opts:?}");
         assert_eq!(g.phase, facet_core::game::Phase::Choose, "opening the menu changed nothing");
+    }
+
+    /// The help text and tips (menus.rs, forecast notes) name gems, specials and qualities by
+    /// hand; renaming one in balance.json must fail here, not leave stale text.
+    #[test]
+    fn help_text_names_exist_in_data() {
+        let (bal, _) = Balance::load();
+        for g in ["Ruby", "Sapphire", "Emerald", "Topaz", "Amethyst", "Diamond"] {
+            assert!(bal.gems.iter().any(|d| d.name == g), "gem {g}");
+        }
+        for s in ["Frostfire", "Ember Crown", "Inferno", "Obsidian Eye"] {
+            assert!(bal.specials.iter().any(|d| d.name == s), "special {s}");
+        }
+        for q in ["Rough", "Cut", "Faceted", "Brilliant", "Radiant"] {
+            assert!(bal.tier_names.iter().any(|n| n == q), "quality {q}");
+        }
     }
 }
