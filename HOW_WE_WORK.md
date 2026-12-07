@@ -6,7 +6,8 @@
      Written at install (interview) and edited in the same task as whatever changed it (H7). -->
 
 ## Project <!-- roles: claude expert coder planner review auditor curator -->
-Gem TD — <one line: what this project is -- edit me>. Constitution `PROJECT_CONTEXT.md`; roadmap `GENERATION_PLAN.md`;
+Gem TD — Facet: an original single-player gem maze tower defense (Rust; Bevy 0.20 3D client in `src/`, rules crate
+`core/`), shipped as a Linux AppImage and a Windows zip. Roadmap and open items: `TODO.md`. Constitution `PROJECT_CONTEXT.md`; roadmap `GENERATION_PLAN.md`;
 rules `rules/INDEX.md`; techniques `cookbook/INDEX.md`; ops detail `docs/ops/INDEX.md`.
 
 ## Developer <!-- roles: claude planner review auditor curator -->
@@ -14,6 +15,12 @@ Who: Austin Cox. Experience: advanced. Domain: Gem TD.
 Preferences: recommendations, not questions. Plain-English recaps at phase end. A notification
 whenever anything waits on them. Autonomy: full inside an approved plan; stop only at the two gates. Notification channel: toast.
 The developer pushes; agents never do. They ratify rules at the next plan approval.
+- Wants an original game evoking WC3/SC2 Gem TD (own name and art). Values maze and RNG decision depth most.
+- Playtests every release (PC, Steam Deck, 8BitDo Ultimate 2); ask for playtest feedback before big balance changes.
+- Plays maze-first and simply (keeps the biggest-damage gem, forges ready recipes, buys upgrades at once): design
+  help and info around that; bench bot `mazer` mimics it. Big Xbox-achievements fan. No Windows PC (VM later).
+- On hold by his choice: leaderboards, Versus, all multiplayer/online. No rival forecast; map editor mouse/touch only;
+  handheld work never changes the PC layout.
 
 ## Tools <!-- roles: expert coder planner review auditor curator -->
 PY = /usr/bin/python3
@@ -33,17 +40,19 @@ PY = /usr/bin/python3
 | commit_task | `bash tools/commit_task.sh` | the only commit path; explicit paths, no trailers, never pushes |
 | run | `bash tools/run.sh` | any command that may print >40 lines |
 | curate | `PY tools/curate.py` | `memory --route\|--reindex`, `rules --reseed\|--demote`, `cookbook --demote`, `claude-md\|card --refresh`, `living-docs --entry`, `how-we-work --retire`; `--dry-run` first |
-| <!-- TODO PROJECT_TOOL: no source found --> | `<!-- TODO PROJECT_TOOL_COMMAND: no source found -->` | <!-- TODO PROJECT_TOOL_PURPOSE: no source found --> |
+| bench | `cargo run --release -p facet-core --bin bench -- --skill all --len 20 --diff 0 --maps all --seeds 8` | bot win rates per skill; balance before/after (C0004) |
+| shot | `FACET3D_SHOT=out.png cargo run --release` | screenshot of the game framebuffer only (never a desktop capture) |
 
 ## Skills <!-- roles: expert planner -->
 <!-- one line per captured workflow; the SKILL.md is the canonical text -->
 - <!-- TODO SKILL_NAME: no source found --> — <what it automates, when to invoke it>
 
 ## Paths <!-- roles: claude expert coder planner review auditor curator -->
-- Oracles (the ground truth X3 names): <!-- TODO ORACLES: no source found -->
-- Data: <!-- TODO DATA_PATHS: no source found -->
-- Generated (never hand-edited, H1): <!-- TODO GENERATED_PATHS: no source found -->
-- Hand-edited: <!-- TODO HAND_EDITED_PATHS: no source found -->
+- Oracles (the ground truth X3 names): the developer's playtests; `core` rules tests; bench bot results
+- Data: `data/balance.json` (all numbers), `data/maps.json` (built-in maps): embedded, re-read from cwd at startup;
+  user data `~/.local/share/facet/` (custom maps, saves, records)
+- Generated (never hand-edited, H1): `target/`, `dist/` (AppImage)
+- Hand-edited: `src/`, `core/`, `data/`, `assets/` (credits `assets/CREDITS.md`), `scripts/`, `packaging/`, `TODO.md`
 - Scratch: all of a phase's work in `.run/` goes under `.run/<phase>/` (gitignored; never the system temp), nowhere
   else in `.run/`. It is a temp folder only, never a home for long-term content: what the project needs lives in its
   proper place in the repo, and nothing tracked points into `.run/`. A tool or coder deletes the copies it made
@@ -55,20 +64,26 @@ PY = /usr/bin/python3
 
 ## Build / run / test <!-- roles: claude expert coder planner review auditor curator -->
 - Build: `cargo build`
-- Run: `<!-- TODO RUN_COMMAND: no source found -->`
-- Test / the gate: `cargo test` — green means <!-- TODO GREEN_MEANS: no source found -->
-- Modes: <!-- TODO TEST_MODES: no source found -->
+- Run: `cargo run --release`; debug env vars `FACET3D_*` listed in `README.md` (Tests and balance)
+- Test / the gate: `cargo test --release -p facet-core -- --nocapture` — green means every test passes (the `bot_runs`
+  games are a balance readout, not the gate)
+- Modes: `MAP=n`, `DIFF=0|1|2`, `LEN=20|30|40`, `TRACE=1`, `ENDLESS=1`
+- Release: bump `version` in `Cargo.toml`, commit `Version 0.1.N`; the developer tags `v*` and pushes; CI
+  (`.github/workflows/release.yml`) builds AppImage + Windows zip + `SHA256SUMS` (fixed names; the updater needs them)
 Long gates go through `tools/run.sh` with a raised timeout, never a poll loop.
 
 ## Conventions & house style <!-- roles: claude expert coder planner review auditor curator -->
-- <!-- TODO PROJECT_CONVENTION: no source found -->
+- Balance numbers live in `data/balance.json`, never in code.
+- Debug runs (any `FACET3D_*` var) never write records; tests never write the real save.
+- `TODO.md`: check items off as they land; newest decisions in its Notes.
 <!-- project-specific only; the general house style is in the project-architect skill -->
 
 ## Environment <!-- roles: claude expert coder planner review auditor curator -->
 - OS / shells: Linux / bash
 - Python: /usr/bin/python3 (3.14.10)
-- Pins: <!-- TODO PINS_SUMMARY: no source found --> — detail in `docs/ops/INDEX.md`
-- Harness gotchas that bite here: <!-- TODO HARNESS_GOTCHAS: no source found -->
+- Pins: Bevy 0.20, bevy_egui 0.43, `symphonia-vorbis` (rodio 0.22); build deps alsa-lib-devel, systemd-devel — detail in `docs/ops/INDEX.md`
+- Harness gotchas that bite here: local glibc too new for SteamOS (Deck tests use the CI AppImage); auto mode blocks
+  downloading+running appimagetool: the developer runs `scripts/build-appimage.sh`
 
 ## Docs map <!-- roles: expert coder planner review auditor curator -->
 - `docs/ops/INDEX.md` — setup, env, pins, per-topic ops notes
