@@ -1058,23 +1058,27 @@ impl Game {
         out
     }
 
+    /// The ingredients of `recipe` that `pool` can't supply; the ones it can are taken out of it.
+    fn missing_from(pool: &mut Vec<Ing>, recipe: &[Ing]) -> Vec<Ing> {
+        recipe
+            .iter()
+            .copied()
+            .filter(|ing| match pool.iter().position(|o| o == ing) {
+                Some(k) => {
+                    pool.swap_remove(k);
+                    false
+                }
+                None => true,
+            })
+            .collect()
+    }
+
     /// Recipes where the player owns all but one ingredient: (recipe, missing ingredient).
     pub fn near_recipes(&self) -> Vec<(usize, Ing)> {
         let owned: Vec<Ing> = self.grid.iter().filter_map(|o| if let Occ::Tower(t) = o { Some(self.ing_of(t)) } else { None }).collect();
         let mut out = Vec::new();
         for (r, recipe) in self.bal.recipes.iter().enumerate() {
-            let mut pool = owned.clone();
-            let missing: Vec<Ing> = recipe
-                .iter()
-                .copied()
-                .filter(|ing| match pool.iter().position(|o| o == ing) {
-                    Some(k) => {
-                        pool.swap_remove(k);
-                        false
-                    }
-                    None => true,
-                })
-                .collect();
+            let missing = Self::missing_from(&mut owned.clone(), recipe);
             if missing.len() == 1 {
                 out.push((r, missing[0]));
             }
@@ -1230,13 +1234,7 @@ impl Game {
                     if let Some(k) = need.iter().position(|n| *n == missing) {
                         need.swap_remove(k);
                     }
-                    need.iter().all(|n| match pool.iter().position(|p| p == n) {
-                        Some(k) => {
-                            pool.swap_remove(k);
-                            true
-                        }
-                        None => false,
-                    })
+                    Self::missing_from(&mut pool, &need).is_empty()
                 })
                 .filter_map(|(i, ing)| if let Ing::Gem(_, rank) = ing { Some((*i, rank - tier)) } else { None })
                 .min_by_key(|&(_, steps)| steps);
