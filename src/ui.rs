@@ -1495,7 +1495,20 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     if medal.is_some() {
         medal_icon(p, Pos2::new(tr.min.x - 14.0, tr.center().y), 8.0, medal);
     }
-    y += pick(28.0, 22.0);
+    // Per rival skill in the lineup: contests settled and won (same record key), in Skill order.
+    let vs: Vec<String> = bot::Skill::ALL
+        .into_iter()
+        .chain([bot::Skill::Mazer])
+        .filter(|k| lineup.contains(k))
+        .filter_map(|k| rec.rivals.get(k.name()).filter(|c| c.races > 0).map(|c| format!("{} {} of {}", k.name(), c.wins, c.races)))
+        .collect();
+    if vs.is_empty() {
+        y += pick(28.0, 22.0);
+    } else {
+        y += pick(24.0, 19.0);
+        p.text(Pos2::new(cx, y), Align2::CENTER_TOP, format!("vs {}", vs.join("  ·  ")), FontId::new(16.0, heading()), TEXT);
+        y += pick(30.0, 24.0);
+    }
     let bh = pick(46.0, 40.0);
     let back = Rect::from_min_size(Pos2::new(cx - 230.0, y), V2::new(140.0, bh));
     let start = Rect::from_min_size(Pos2::new(cx - 70.0, y), V2::new(300.0, bh));

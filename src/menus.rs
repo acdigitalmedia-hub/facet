@@ -942,6 +942,17 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                             });
                         });
                     }
+                    // A settled win counts against every rival skill in the field (each once).
+                    let beat: Vec<&str> = facet_core::bot::Skill::ALL
+                        .into_iter()
+                        .chain([facet_core::bot::Skill::Mazer])
+                        .filter(|k| standings.iter().any(|s| s.skill == Some(*k)))
+                        .map(|k| k.name())
+                        .collect();
+                    if settled && me == 0 && !beat.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("Beat {}", beat.join(", "))).size(14.0).color(GOLD));
+                    }
                 }
                 if !towers.is_empty() {
                     ui.add_space(10.0);

@@ -46,6 +46,9 @@ one shared clock. Building counts, each life lost adds 5 seconds, and nobody wai
 the bots take human-like time to build (pausing stops the clock, but you can't build while
 paused). Your place shows on the HUD, rivals' forges
 and knockouts pop up on the right, and each wave ends with everyone's results.
+Each lineup keeps its own record per map, difficulty and contest: the New Run page shows your
+wins against each rival skill ("vs Amateur 2 of 3 · Expert 1 of 4"), and a win on the results
+screen credits the skills you beat.
 
 **Trophies:** winning a run without mutators earns a medal for that map, difficulty and run
 length (bronze: a win, silver: half your lives or more left, gold: no lives lost). There are

@@ -125,7 +125,9 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
 - [x] Expert deeper maze search (Gen 1 phase 1.1, T4 `9a9b68c`): Normal wins 47/45/26 of 48 at
       20/40/50 (was 47/39/16), seeds 7-18 92/76/32 of 96 (was 90/66/28); Mazer unchanged;
       Expert 50-wave decisions 33.1 ms mean / 151 ms max (budget 74 / 352). `docs/bench/README.md`
-- [ ] Later: race records (wins vs each skill)
+- [x] Later: race records (wins vs each skill)
+      Notes: `Record.rivals` per skill (core/save.rs), settled contests only; the New Run page shows
+      `vs Amateur 2 of 3 · Expert 1 of 4` under the record line; a won results screen adds `Beat ...`
 
 ## 10. Online leaderboards (on hold: user wants no multiplayer / online for now, 2026-12-04)
 - [ ] Deterministic runs: all randomness (crits etc.) from the run's own seeded stream, plus a
