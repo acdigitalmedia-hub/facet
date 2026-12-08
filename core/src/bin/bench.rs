@@ -1,7 +1,7 @@
 //! Balance bench: plays many bot games in parallel and prints how each skill level does.
 //!
 //! cargo run --release --bin bench -- [--skill all|amateur|proficient|expert] [--len 20|30|40|50]
-//!     [--diff 0] [--maps all|0,2,5] [--seeds 8] [--endless] [--muts Haste,Horde]
+//!     [--diff 0] [--maps all|0,2,5] [--seeds 8] [--seed-from 1] [--endless] [--muts Haste,Horde]
 //!
 //! Runs are fully determined by (map, difficulty, length, seed, skill), so a change to the
 //! balance or the bot can be compared before and after. Reads data/balance.json and
@@ -82,6 +82,7 @@ fn main() {
     let len: u32 = arg(&args, "--len").and_then(|v| v.parse().ok()).unwrap_or(bal.wave_count());
     let diff: usize = arg(&args, "--diff").and_then(|v| v.parse().ok()).unwrap_or(0);
     let seeds: u64 = arg(&args, "--seeds").and_then(|v| v.parse().ok()).unwrap_or(8);
+    let seed_from: u64 = arg(&args, "--seed-from").and_then(|v| v.parse().ok()).unwrap_or(1);
     let endless = args.iter().any(|a| a == "--endless");
     let builtin: Vec<usize> = (0..maps.len()).filter(|&i| !maps[i].custom).collect();
     let map_ids: Vec<usize> = match arg(&args, "--maps").as_deref() {
@@ -95,7 +96,7 @@ fn main() {
     let mut jobs = Vec::new();
     for &s in &skills {
         for &m in &map_ids {
-            for seed in 1..=seeds {
+            for seed in seed_from..seed_from + seeds {
                 jobs.push((s, m, seed));
             }
         }
@@ -119,12 +120,12 @@ fn main() {
                     let (cleared, won, lives) = play(&bal, &maps[map], diff, len, &muts, skill, seed, endless);
                     let mut r = results.lock().unwrap();
                     r.push(Run { skill, map, cleared, won, lives });
-                    eprint!("\r{}/{total}", r.len());
+                    eprintln!("PROGRESS: games {}/{total}", r.len());
                 }
             });
         }
     });
-    eprintln!("\r{total} games in {:.0}s", t0.elapsed().as_secs_f32());
+    eprintln!("{total} games in {:.0}s", t0.elapsed().as_secs_f32());
 
     let results = results.into_inner().unwrap();
     let name_w = map_ids.iter().map(|&m| maps[m].name.len()).max().unwrap_or(8).max(8);

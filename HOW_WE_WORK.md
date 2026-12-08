@@ -40,7 +40,7 @@ PY = /usr/bin/python3
 | commit_task | `bash tools/commit_task.sh` | the only commit path; explicit paths, no trailers, never pushes |
 | run | `bash tools/run.sh` | any command that may print >40 lines |
 | curate | `PY tools/curate.py` | `memory --route\|--reindex`, `rules --reseed\|--demote`, `cookbook --demote`, `claude-md\|card --refresh`, `living-docs --entry`, `how-we-work --retire`; `--dry-run` first |
-| bench | `cargo run --release -p facet-core --bin bench -- --skill all --len 20 --diff 0 --maps all --seeds 8` | bot win rates per skill; balance before/after (C0004) |
+| bench | `cargo run --release -p facet-core --bin bench -- --skill amateur,proficient,expert,mazer --len 20 --diff 0 --maps all --seeds 6` | 48 games per skill (8 maps × 6 seeds; `all` omits Mazer); `--seed-from 7 --seeds 12` = confirmation set (C0004) |
 | shot | `FACET3D_SHOT=out.png cargo run --release` | screenshot of the game framebuffer only (never a desktop capture) |
 
 ## Skills <!-- roles: expert planner -->
