@@ -6,3 +6,4 @@ T3 | done | Mazer freeze: give Mazer its own copy of today's spot search, result
 T4 | done | Cheap search levers: wider top-N and distinct-cell coverage for Expert, each benched | - | tasks/T4.md | logs/T4.md | R1.1-004,R1.1-005
 T5 | done | Two-step lookahead: plan the round's placements together for Expert | - | tasks/T5.md | logs/T5.md | -
 T6 | done | Cheaper route checks: speed up Expert's candidate evaluation to pay for deeper search | - | tasks/T6.md | logs/T6.md | -
+T7 | done | Anti-air gem value: weigh Expert's anti-air gems higher if search alone failed | - | tasks/T7.md | logs/T7.md | -
