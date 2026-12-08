@@ -1,0 +1,2 @@
+## Recap
+Phase 1.2 closed. Proficient's coverage weight went from 0.15 to 0.0 (core/src/bot.rs:431, commit 1d85ee6). Wins at 20/40 waves: seeds 1-6 of 48: 37/8 (was 45/7); seeds 7-18 of 96: 79/29. Ladder holds: 20 waves Amateur 24 < Proficient 37 < Expert 47 (band 32-42 met); 40 waves 5 < 8 < 45 and 3 < 29 < 76. Amateur, Expert and Mazer unchanged. Amateur fallback (T3) skipped. Tests 32 pass. Race records were not part of this phase and remain open for the next phase.

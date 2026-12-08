@@ -1,5 +1,5 @@
 # Journal records -- rebuilt by tools/records.py index; one line per outcome
-# filed through: 2026-12-08T03:29:10.403Z
+# filed through: 2026-12-08T04:31:24.422Z
 # id | date | kind | status | topic | first sentence | entry
 R1 | 2026-12-06 | decision | in force | Housekeeping audit and fixes (Facet) | Phase 2 fixed A-01 (save.json read field by field, bad file copied to save.json.bad), A-19, A-27, A… | .claude-state/journal/2026-12-06.md#205514-015r-claude-record
 R2 | 2026-12-06 | finding | in force | Housekeeping audit and fixes (Facet) | Architecture: Rust (edition 2024), Bevy 0.20 with egui; workspace of facet (client) and facet-core… | .claude-state/journal/2026-12-06.md#205514-015r-claude-record
@@ -20,9 +20,14 @@ R16 | 2026-12-06 | decision | in force | Bot improvements and New Run page redes
 R17 | 2026-12-06 | decision | in force | Bot improvements and New Run page redesign (Facet) | New Run page redesign, commit 9698ee2 (src/ui.rs and TODO.md). | .claude-state/journal/2026-12-06.md#234145-032r-claude-record
 R18 | 2026-12-06 | finding | in force | Bot improvements and New Run page redesign (Facet) | Visual check of the redesign was partial: layout rendered at about 1280x800 and a compact 1280x640… | .claude-state/journal/2026-12-06.md#234145-032r-claude-record
 R19 | 2026-12-06 | open | in force | Bot improvements and New Run page redesign (Facet) | Playtest races against Amateur, Proficient and Expert at 20 and 40 waves for bot feel, and the New… | .claude-state/journal/2026-12-06.md#234145-032r-claude-record
-R20 | 2026-12-06 | open | in force | Bot improvements and New Run page redesign (Facet) | Expert is not stronger than before; if it feels too easy in races, scope a separate task for a deep… | .claude-state/journal/2026-12-06.md#234145-032r-claude-record
+R20 | 2026-12-06 | open | superseded by R26 | Bot improvements and New Run page redesign (Facet) | Expert is not stronger than before; if it feels too easy in races, scope a separate task for a deep… | .claude-state/journal/2026-12-06.md#234145-032r-claude-record
 R21 | 2026-12-06 | open | superseded by R23 | Bot improvements and New Run page redesign (Facet) | If separation between Proficient and Expert at len 20 is wanted, lower the 0.15 coverage weight in… | .claude-state/journal/2026-12-06.md#234145-032r-claude-record
 R22 | 2026-12-07 | decision | in force | Generation 1 plan: bots and playtest follow-ups | Generation 1 is built around making Expert a real challenge (deeper maze search) and adding per-opp… | .claude-state/journal/2026-12-07/224416-021r-claude-record.md
 R23 | 2026-12-07 | decision | in force | Generation 1 plan: bots and playtest follow-ups | Proficient must win at least 5 of 48 fewer games than Expert and at least 8 more than Amateur at 20… | .claude-state/journal/2026-12-07/224416-021r-claude-record.md
 R24 | 2026-12-07 | decision | in force | Generation 1 plan: bots and playtest follow-ups | Phase 1.1 plan is approved. | .claude-state/journal/2026-12-07/224416-021r-claude-record.md
 R25 | 2026-12-07 | open | in force | Generation 1 plan: bots and playtest follow-ups | Playtest races against each skill, the New Run page on a controller, the 50-wave run and endless La… | .claude-state/journal/2026-12-07/224416-021r-claude-record.md
+R26 | 2026-12-07 | decision | in force | Generation 1 phases 1.1 and 1.2: bot ladder | Expert's tower-spot score is now keeper_view, which counts distinct path cells in range, weighted t… | .claude-state/journal/2026-12-07/234648-039r-claude-record.md
+R27 | 2026-12-07 | decision | in force | Generation 1 phases 1.1 and 1.2: bot ladder | Proficient's coverage weight went from 0.15 to 0.0 (core/src/bot.rs:431, old value in a comment). | .claude-state/journal/2026-12-07/234648-039r-claude-record.md
+R28 | 2026-12-07 | finding | in force | Generation 1 phases 1.1 and 1.2: bot ladder | Proficient's 40-wave wins do not move steadily with the coverage weight: 0.10 gave 16, 0.05 gave 13… | .claude-state/journal/2026-12-07/234648-039r-claude-record.md
+R29 | 2026-12-07 | open | in force | Generation 1 phases 1.1 and 1.2: bot ladder | Race records (per-opponent win records against Amateur, Proficient, Expert and Mazer) are still unb… | .claude-state/journal/2026-12-07/234648-039r-claude-record.md
+R30 | 2026-12-07 | open | in force | Generation 1 phases 1.1 and 1.2: bot ladder | Phase 1.2 close question was asked; the developer's answer is pending -> release close on yes | .claude-state/journal/2026-12-07/234648-039r-claude-record.md
