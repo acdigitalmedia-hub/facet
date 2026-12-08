@@ -1,3 +1,4 @@
 # Task summaries -- this phase
 # id | status | title | tags | summary | log | research
 T1 | done | Ladder before-numbers: capture Amateur and Proficient on the 12-seed confirmation set | - | tasks/T1.md | logs/T1.md | R1.2-001
+T2 | done | Proficient coverage weight | - | tasks/T2.md | logs/T2.md | R1.2-001,R1.2-002
