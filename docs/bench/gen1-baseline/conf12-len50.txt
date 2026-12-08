@@ -1,0 +1,19 @@
+$ bench --skill expert,mazer --seed-from 7 --seeds 12 --len 50 --diff 0 --maps all
+map              |           Expert            |           Mazer           
+                 |  wins   median lives (won)  |  wins   median lives (won)
+Crossroads       |  0/12       42           -  |  0/12       43           -
+The Coil         | 10/12       50         6.3  |  2/12       46        11.0
+Hourglass        |  2/12       47        11.0  |  1/12       41         1.0
+Shattered Lakes  |  4/12       39         6.2  |  0/12       41           -
+Serpent Pass     |  4/12       48         7.2  |  1/12       40         4.0
+Riverbend        |  5/12       48         8.6  |  3/12       32         8.3
+The Crucible     |  2/12       42         6.5  |  0/12       40           -
+Frozen Crossing  |  1/12       39        11.0  |  0/12       39           -
+all              | 28/96       44         7.4  |  7/96       40         7.4
+(median = waves cleared; 50 = won)
+
+losses by wave:
+  Expert     16 Warded ×1, 18 Flyers ×3, 20 Hydra ×2, 21 Slimes ×1, 23 Gremlins ×3, 28 Phantoms ×3, 30 Elder Dragon ×6, 33 Gremlins ×4, 35 Warlord ×1, 38 Phantoms ×2, 40 Leviathan ×4, 41 Flyers + Dread Guardians ×4, 42 Hellions + Gremlins ×5, 43 Ironclads + Gremlins ×4, 44 Ninjas + Flyers ×2, 45 Mushroom King + Gremlins ×5, 47 Hellions + Ironclads + Gremlins ×2, 48 Ironclads + Gremlins ×3, 49 Ninjas + Ironclads + Flyers ×5, 50 Leviathan + Flyers ×8
+  Mazer      15 Wraith ×1, 21 Slimes ×1, 22 Dread Guardians ×1, 23 Gremlins ×5, 24 Ninjas ×3, 26 Revenants ×3, 27 Hellions ×2, 28 Phantoms ×1, 30 Elder Dragon ×7, 33 Gremlins ×7, 34 Elder Shades ×1, 35 Warlord ×1, 38 Phantoms ×8, 39 Ninjas ×2, 40 Leviathan ×4, 41 Flyers + Dread Guardians ×8, 42 Hellions + Gremlins ×4, 43 Ironclads + Gremlins ×1, 44 Ninjas + Flyers ×2, 45 Mushroom King + Gremlins ×2, 46 Dread Guardians + Flyers ×3, 47 Hellions + Ironclads + Gremlins ×5, 48 Ironclads + Gremlins ×5, 49 Ninjas + Ironclads + Flyers ×4, 50 Leviathan + Flyers ×8
+bot decisions: 46452, average 26.3 ms, slowest 138.6 ms
+wall_s: 71

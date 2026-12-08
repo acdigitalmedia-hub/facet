@@ -1,0 +1,19 @@
+$ bench --skill expert,mazer --seed-from 7 --seeds 12 --len 20 --diff 0 --maps all
+map              |           Expert            |           Mazer           
+                 |  wins   median lives (won)  |  wins   median lives (won)
+Crossroads       | 11/12       20        17.0  | 12/12       20        18.4
+The Coil         | 12/12       20        17.3  | 12/12       20        17.8
+Hourglass        | 12/12       20        17.1  | 12/12       20        18.2
+Shattered Lakes  | 11/12       20        16.1  | 12/12       20        16.5
+Serpent Pass     | 12/12       20        18.9  | 12/12       20        17.8
+Riverbend        | 11/12       20        15.8  | 12/12       20        14.7
+The Crucible     | 12/12       20        15.2  | 12/12       20        16.0
+Frozen Crossing  |  9/12       20        14.9  | 11/12       20        14.0
+all              | 90/96       20        16.6  | 95/96       20        16.7
+(median = waves cleared; 20 = won)
+
+losses by wave:
+  Expert     16 Warded ×1, 18 Flyers ×3, 20 Hydra ×2
+  Mazer      15 Wraith ×1
+bot decisions: 22950, average 23.2 ms, slowest 111.4 ms
+wall_s: 29

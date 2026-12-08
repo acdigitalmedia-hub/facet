@@ -1,0 +1,21 @@
+$ bench --skill amateur,proficient,expert,mazer --len 40 --diff 0 --maps all --seeds 6
+map              |          Amateur            |         Proficient          |           Expert            |           Mazer           
+                 |  wins   median lives (won)  |  wins   median lives (won)  |  wins   median lives (won)  |  wins   median lives (won)
+Crossroads       |  1/6        25        13.0  |  1/6        34         9.0  |  5/6        40        11.8  |  5/6        40         7.4
+The Coil         |  1/6        27        19.0  |  1/6        22         3.0  |  6/6        40        17.2  |  6/6        40        11.8
+Hourglass        |  1/6        32         8.0  |  2/6        29         8.5  |  6/6        40        13.7  |  5/6        40        12.8
+Shattered Lakes  |  0/6        22           -  |  0/6        26           -  |  5/6        40        17.8  |  6/6        40        11.3
+Serpent Pass     |  0/6        16           -  |  1/6        29         3.0  |  6/6        40        15.0  |  4/6        40        14.2
+Riverbend        |  1/6        20        15.0  |  1/6        22         7.0  |  4/6        40        12.2  |  4/6        40        10.8
+The Crucible     |  1/6        27         1.0  |  1/6        32         3.0  |  3/6        40        18.7  |  3/6        40        14.7
+Frozen Crossing  |  0/6        15           -  |  0/6        27           -  |  4/6        40        12.5  |  2/6        39        13.0
+all              |  5/48       20        11.2  |  7/48       27         6.0  | 39/48       40        14.8  | 35/48       40        11.7
+(median = waves cleared; 40 = won)
+
+losses by wave:
+  Amateur    2 Runners ×1, 12 Broodmothers ×2, 13 Guardians ×1, 14 Flyers ×1, 15 Wraith ×5, 16 Warded ×3, 17 Shades ×5, 18 Flyers ×2, 19 Imps ×3, 20 Hydra ×1, 21 Slimes ×2, 23 Gremlins ×2, 24 Ninjas ×1, 26 Revenants ×1, 27 Hellions ×2, 28 Phantoms ×6, 30 Elder Dragon ×3, 33 Gremlins ×1, 40 Leviathan ×1
+  Proficient 16 Warded ×1, 17 Shades ×1, 20 Hydra ×1, 21 Slimes ×4, 22 Dread Guardians ×4, 23 Gremlins ×5, 24 Ninjas ×3, 27 Hellions ×2, 28 Phantoms ×5, 30 Elder Dragon ×5, 33 Gremlins ×3, 35 Warlord ×2, 38 Phantoms ×5
+  Expert     18 Flyers ×1, 23 Gremlins ×1, 28 Phantoms ×2, 30 Elder Dragon ×2, 33 Gremlins ×2, 38 Phantoms ×1
+  Mazer      23 Gremlins ×5, 30 Elder Dragon ×3, 36 Slimes ×1, 38 Phantoms ×2, 40 Leviathan ×2
+bot decisions: 36660, average 21.8 ms, slowest 136.3 ms
+wall_s: 46

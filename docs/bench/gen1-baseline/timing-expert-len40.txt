@@ -1,0 +1,18 @@
+$ bench --skill expert --len 40 --diff 0 --maps all --seeds 6
+map              |           Expert          
+                 |  wins   median lives (won)
+Crossroads       |  5/6        40        11.8
+The Coil         |  6/6        40        17.2
+Hourglass        |  6/6        40        13.7
+Shattered Lakes  |  5/6        40        17.8
+Serpent Pass     |  6/6        40        15.0
+Riverbend        |  4/6        40        12.2
+The Crucible     |  3/6        40        18.7
+Frozen Crossing  |  4/6        40        12.5
+all              | 39/48       40        14.8
+(median = waves cleared; 40 = won)
+
+losses by wave:
+  Expert     18 Flyers ×1, 23 Gremlins ×1, 28 Phantoms ×2, 30 Elder Dragon ×2, 33 Gremlins ×2, 38 Phantoms ×1
+bot decisions: 10926, average 24.1 ms, slowest 85.0 ms
+wall_s: 18

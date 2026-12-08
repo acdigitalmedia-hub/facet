@@ -1,0 +1,18 @@
+$ bench --skill mazer --len 40 --diff 0 --maps all --seeds 6
+map              |           Mazer           
+                 |  wins   median lives (won)
+Crossroads       |  5/6        40         7.4
+The Coil         |  6/6        40        11.8
+Hourglass        |  5/6        40        12.8
+Shattered Lakes  |  6/6        40        11.3
+Serpent Pass     |  4/6        40        14.2
+Riverbend        |  4/6        40        10.8
+The Crucible     |  3/6        40        14.7
+Frozen Crossing  |  2/6        39        13.0
+all              | 35/48       40        11.7
+(median = waves cleared; 40 = won)
+
+losses by wave:
+  Mazer      23 Gremlins ×5, 30 Elder Dragon ×3, 36 Slimes ×1, 38 Phantoms ×2, 40 Leviathan ×2
+bot decisions: 10782, average 26.0 ms, slowest 102.7 ms
+wall_s: 19

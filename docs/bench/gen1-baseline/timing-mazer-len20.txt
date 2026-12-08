@@ -1,0 +1,18 @@
+$ bench --skill mazer --len 20 --diff 0 --maps all --seeds 6
+map              |           Mazer           
+                 |  wins   median lives (won)
+Crossroads       |  6/6        20        17.7
+The Coil         |  6/6        20        19.2
+Hourglass        |  6/6        20        18.0
+Shattered Lakes  |  6/6        20        20.0
+Serpent Pass     |  6/6        20        18.7
+Riverbend        |  6/6        20        13.8
+The Crucible     |  6/6        20        14.2
+Frozen Crossing  |  6/6        20        12.2
+all              | 48/48       20        16.7
+(median = waves cleared; 20 = won)
+
+losses by wave:
+  Mazer      none
+bot decisions: 5760, average 21.0 ms, slowest 93.9 ms
+wall_s: 7

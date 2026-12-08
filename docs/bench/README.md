@@ -1,0 +1,58 @@
+# Bench results
+
+Raw outputs per capture live in subfolders; never edited. Bench: `core/src/bin/bench.rs` (card Tools row `bench`).
+
+## gen1-baseline (phase 1.1 T2)
+
+- Commit: `1b73e18` (code identical to T1's `d3ca116`: `git diff d3ca116 1b73e18 -- core src data Cargo.*` empty).
+- Build: `cargo clean --release -p facet-core && cargo build --release && cargo build --release -p facet-core --bin bench`
+  (root `cargo build --release` does not build the `bench` bin).
+- Machine: developer's Linux box, all cores (`available_parallelism`). Runs were sequential.
+- Script: each run is `target/release/bench <args>`; file = header line, stdout, `wall_s:`.
+
+Runs (all `--diff 0 --maps all`):
+
+| file | args | wall s |
+|---|---|---|
+| all6-len20 | `--skill amateur,proficient,expert,mazer --len 20 --seeds 6` | 22 |
+| all6-len40 | same, `--len 40` | 46 |
+| all6-len50 | same, `--len 50` | 53 |
+| conf12-len20 | `--skill expert,mazer --seed-from 7 --seeds 12 --len 20` | 29 |
+| conf12-len40 | same, `--len 40` | 63 |
+| conf12-len50 | same, `--len 50` | 71 |
+| expert6-len20 / -repeat | `--skill expert --len 20 --seeds 6` | 7 / 7 |
+| timing-{expert,mazer}-len{20,40,50} | `--skill <one> --len <L> --seeds 6` | 7-24 |
+
+Determinism: `expert6-len20` and `expert6-len20-repeat` win tables and loss lines are identical (only the timing lines differ).
+
+Wins, 6-seed set (48 games each):
+
+| skill | 20 | 40 | 50 |
+|---|---|---|---|
+| Amateur | 24 | 5 | 2 |
+| Proficient | 45 | 7 | 0 |
+| Expert | 47 | 39 | 16 |
+| Mazer | 48 | 35 | 6 |
+
+Wins, confirmation set (seeds 7-18, 96 games each):
+
+| skill | 20 | 40 | 50 |
+|---|---|---|---|
+| Expert | 90 | 66 | 28 |
+| Mazer | 95 | 49 | 7 |
+
+Decision times (`bot decisions` from the single-skill timing runs, 6 seeds; mixed-skill runs pool all skills):
+
+| skill | 20 mean/max ms | 40 mean/max ms | 50 mean/max ms |
+|---|---|---|---|
+| Expert | 20.0 / 79.1 | 24.1 / 85.0 | 24.7 / 117.4 |
+| Mazer | 21.0 / 93.9 | 26.0 / 102.7 | 25.4 / 100.8 |
+
+Timing noise: Expert len 20 measured twice more at 21.3/92.5 (expert6-len20) and in pooled runs; the max moves ~±15 ms run to run.
+
+## Decision-time budget (phase 1.1 Rationale: 3x the Expert 50-wave 6-seed baseline, this machine)
+
+- Expert mean at 50 waves ≤ **74 ms** (3 × 24.7)
+- Expert slowest decision at 50 waves ≤ **352 ms** (3 × 117.4)
+
+Measured with `--skill expert --len 50 --diff 0 --maps all --seeds 6` alone (not pooled with other skills).
