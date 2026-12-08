@@ -142,7 +142,7 @@ runs the rules tests and a headless bot through 6 games as a balance check
 
 Debug helpers (debug runs never write records): `FACET3D_MAP=n`, `FACET3D_PLAY=difficulty`
 (skip the title), `FACET3D_WAVE=n` (bot fast-forwards to wave n; `FACET3D_INTO=1` stops mid-wave, `FACET3D_PLACE=n` places n gems),
-`FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_NEWRUN=1` (open the New Run page), `FACET3D_XMENU=1` (open the controller's X menu),
+`FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_NEWRUN=1` (open the New Run page), `FACET3D_FOCUS=diff|length|contest` (focus that New Run row; use with `FACET3D_NEWRUN=1 FACET3D_PAD=1`), `FACET3D_XMENU=1` (open the controller's X menu),
 `FACET3D_RACE=expert,mazer` (race those rivals; `FACET3D_MODE=last|race` for Last One Standing or a timed Race), `FACET3D_TOAST=id,id` (preview achievement notices), `FACET3D_EDITOR=1`, `FACET_ASSETS=path` (assets folder),
 `FACET3D_SIZE=1280x800` (window size), `FACET3D_DECK=1` (imitate the Steam Deck: 1280x800 at one pixel per point, windowed, handheld layout), `FACET3D_SELECT=gem|special` (select the strongest built tower of that kind), `FACET3D_SETTINGS=1` (open Settings), `FACET3D_UISCALE=1.3`, `FACET3D_PADLOG=1` (print controller buttons), `FACET3D_FAKE_VERSION=0.0.1` (pretend to be old, to test
 updating; `FACET3D_UPDATE=1` also installs without asking), `FACET3D_NOUPDATE=1` (skip the check), `FACET3D_RUNSAVE=1` (debug runs normally leave the saved

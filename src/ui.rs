@@ -1057,6 +1057,14 @@ fn run_summary(map: &str, diff: &str, length: Option<u32>, contest: &str, rivals
 #[allow(clippy::too_many_arguments)]
 fn choice_row(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, label: &str, opts: &[(String, Color32)], sel: usize, desc: &str, key: &str, enabled: bool, clicked: &mut bool) -> Option<usize> {
     let resp = ui.interact(r, ui.id().with(("row", key)), Sense::hover());
+    // Debug: FACET3D_FOCUS=diff|length|contest focuses that row once per run.
+    if std::env::var("FACET3D_FOCUS").is_ok_and(|v| v == key) {
+        let flag = egui::Id::new("dbg_focus_done");
+        if ui.ctx().data(|d| d.get_temp::<bool>(flag)).is_none() {
+            nav::focus(ui.ctx(), resp.id);
+            ui.ctx().data_mut(|d| d.insert_temp(flag, true));
+        }
+    }
     let step = if enabled { nav::stepper(&resp) } else { 0 };
     let focus = enabled && nav::focused(&resp);
     let hot = enabled && (resp.hovered() || focus);
