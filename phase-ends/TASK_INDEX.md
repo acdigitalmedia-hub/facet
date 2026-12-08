@@ -9,3 +9,8 @@
 1.1 | T7 | done | Anti-air gem value: weigh Expert's anti-air gems higher if search alone failed | - | phase-1.1/tasks/T7.md | phase-1.1/logs/T7.md | -
 1.1 | T8 | done | Confirmation: rerun the final Expert on the disjoint seed set and record results | - | phase-1.1/tasks/T8.md | phase-1.1/logs/T8.md | -
 1.1 | T9 | done | Phase cleanup: move what the repo still needs out of .run/1.1/ | - | phase-1.1/tasks/T9.md | phase-1.1/logs/T9.md | -
+1.2 | T1 | done | Ladder before-numbers: capture Amateur and Proficient on the 12-seed confirmation set | - | phase-1.2/tasks/T1.md | phase-1.2/logs/T1.md | R1.2-001
+1.2 | T2 | done | Proficient coverage weight | - | phase-1.2/tasks/T2.md | phase-1.2/logs/T2.md | R1.2-001,R1.2-002
+1.2 | T3 | done | Amateur fallback (skipped) | - | phase-1.2/tasks/T3.md | phase-1.2/logs/T3.md | R1.2-001,R1.2-002
+1.2 | T4 | done | Ladder confirmation: clean rebuild, rerun all four skills on both seed sets, record | - | phase-1.2/tasks/T4.md | phase-1.2/logs/T4.md | R1.2-001
+1.2 | T5 | done | Phase cleanup: move what the repo still needs out of .run/1.2/ | - | phase-1.2/tasks/T5.md | phase-1.2/logs/T5.md | -
