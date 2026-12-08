@@ -1,7 +1,7 @@
 //! Persistent records and settings, stored as JSON in the user's data directory
 //! (`$XDG_DATA_HOME/facet/save.json`, usually `~/.local/share/facet/save.json`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,15 @@ pub struct Record {
     /// Fastest Race finish (whatever place), with its building time.
     #[serde(default)]
     pub best_race: Option<RaceBest>,
+    /// Settled contests per rival skill (`Skill::name()`), each skill once per contest.
+    #[serde(default)]
+    pub rivals: BTreeMap<String, RivalCount>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq)]
+pub struct RivalCount {
+    pub races: u32,
+    pub wins: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -256,6 +265,20 @@ impl Save {
         better
     }
 
+    /// Records a settled contest against `rivals`: each distinct skill gets a race, and a win when `won`.
+    pub fn record_rivals(&mut self, key: &str, rivals: &[crate::bot::Skill], won: bool) {
+        let r = self.records.entry(key.to_string()).or_default();
+        let names: std::collections::BTreeSet<&str> = rivals.iter().map(|s| s.name()).collect();
+        for n in names {
+            let c = r.rivals.entry(n.to_string()).or_default();
+            c.races += 1;
+            if won {
+                c.wins += 1;
+            }
+        }
+        self.store();
+    }
+
     /// Records a run ending in defeat. `counted` is false when the run was already
     /// counted by a win (an endless run after victory). Returns true if it's a new best.
     pub fn record_end(&mut self, difficulty: &str, cleared: u32, counted: bool) -> bool {
@@ -303,5 +326,55 @@ mod tests {
         assert_eq!(s.record("A / B").runs, 3);
         assert_eq!(s.settings.quality, Quality::High);
         assert!(Save::parse("{ not json").is_none());
+    }
+
+    /// A save.json in v0.1.15's Record shape (no per-rival counts).
+    const V0_1_15_SAVE: &str = r#"{"music":true,"sfx":false,"records":{
+        "Crossroads / Normal":{"runs":5,"wins":2,"best_cleared":20,"best_win_lives":12,"best_race":{"time":812.5,"build":301.0}},
+        "The Coil / Hard · 40 waves":{"runs":3,"wins":0,"best_cleared":27,"best_win_lives":null}}}"#;
+
+    #[test]
+    fn old_save_loads_with_empty_rivals() {
+        let s = Save::parse(V0_1_15_SAVE).unwrap();
+        assert_eq!(s.records.len(), 2);
+        let a = s.record("Crossroads / Normal");
+        assert_eq!((a.runs, a.wins, a.best_cleared, a.best_win_lives), (5, 2, 20, Some(12)));
+        assert_eq!(a.best_race, Some(RaceBest { time: 812.5, build: 301.0 }));
+        let b = s.record("The Coil / Hard · 40 waves");
+        assert_eq!((b.runs, b.wins, b.best_cleared, b.best_win_lives, b.best_race), (3, 0, 27, None, None));
+        assert!(a.rivals.is_empty() && b.rivals.is_empty());
+    }
+
+    #[test]
+    fn record_rivals_counts_each_skill_once() {
+        use crate::bot::Skill::*;
+        let mut s = Save::default();
+        let key = "Crossroads / Normal";
+        s.record_rivals(key, &[Amateur, Expert, Expert], true);
+        let r = s.record(key).rivals;
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[Amateur.name()], RivalCount { races: 1, wins: 1 });
+        assert_eq!(r[Expert.name()], RivalCount { races: 1, wins: 1 });
+        s.record_rivals(key, &[Expert], false);
+        let r = s.record(key).rivals;
+        assert_eq!(r[Expert.name()], RivalCount { races: 2, wins: 1 });
+        assert_eq!(r[Amateur.name()], RivalCount { races: 1, wins: 1 });
+    }
+
+    #[test]
+    fn rivals_round_trip() {
+        use crate::bot::Skill::*;
+        let mut s = Save::parse(V0_1_15_SAVE).unwrap();
+        let key = "Crossroads / Normal";
+        s.record_rivals(key, &[Mazer, Proficient], true);
+        s.record_rivals(key, &[Mazer], false);
+        let back = Save::parse(&serde_json::to_string_pretty(&s).unwrap()).unwrap();
+        let (a, b) = (s.record(key), back.record(key));
+        assert_eq!((a.runs, a.wins, a.best_cleared, a.best_win_lives, a.best_race), (b.runs, b.wins, b.best_cleared, b.best_win_lives, b.best_race));
+        assert_eq!(b.rivals[Mazer.name()], RivalCount { races: 2, wins: 1 });
+        assert_eq!(b.rivals[Proficient.name()], RivalCount { races: 1, wins: 1 });
+        assert_eq!(a.rivals, b.rivals);
+        assert_eq!(back.record("The Coil / Hard · 40 waves").best_cleared, 27);
+        assert!(back.music && !back.sfx);
     }
 }
