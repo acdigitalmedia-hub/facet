@@ -315,6 +315,8 @@ impl Sim {
         self.pending = true;
         self.resume_prompt = false;
         st.reset_run();
+        // A saved run that already meets settle was settled before it was saved, so it must not count again.
+        st.race_checked = race::settle(&self.game, &self.rivals).is_some();
         st.run_won = s.won;
         st.autosaved = Some(self.game.wave);
         Ok(())
@@ -1162,15 +1164,16 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     // A settled race: did the player come first, and against whom? A Showdown settles once
     // everyone's done; Last One Standing as soon as only one board is left.
     let mut race_won = None;
-    let last = sim.game.contest == Contest::LastStanding;
-    let done = matches!(sim.game.phase, Phase::GameOver | Phase::Victory) || last;
-    if !st.race_checked && done && !sim.rivals.is_empty() && sim.rivals.iter().all(|r| r.finished()) {
+    let mut settled = None;
+    if !st.race_checked
+        && let Some((won, skills)) = race::settle(&sim.game, &sim.rivals)
+    {
         st.race_checked = true;
         trigger = true;
-        let standings = race::standings("You", &sim.game, &sim.rivals);
-        if standings.first().is_some_and(|s| s.player) {
-            race_won = Some(trophy::RaceWin { contest: sim.game.contest, rivals: sim.lineup() });
+        if won {
+            race_won = Some(trophy::RaceWin { contest: sim.game.contest, rivals: skills.clone() });
         }
+        settled = Some((won, skills));
     }
     let builtin = sim.test_map.is_none() && sim.maps.iter().any(|m| !m.custom && m.name == sim.game.map.name);
     let custom_map = sim.test_map.is_none() && sim.daily.is_none() && sim.maps.iter().any(|m| m.custom && m.name == sim.game.map.name);
@@ -1183,6 +1186,9 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         // Lifetime counts, saved once a wave (a lost run is saved just below).
         if trophy::tally(save, &g.events) {
             save.store();
+        }
+        if let Some((won, skills)) = &settled {
+            save.record_rivals(&key, skills, *won);
         }
         if g.phase == Phase::Victory && !st.run_won {
             st.run_won = true;

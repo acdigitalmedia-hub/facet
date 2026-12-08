@@ -446,6 +446,17 @@ pub fn standings(player_name: &str, player: &Game, rivals: &[Rival]) -> Vec<Stan
     v
 }
 
+/// A settled contest: `Some((player came first, the rivals' skills))` once the player is done
+/// (or Last One Standing) and every rival has finished; None while it's still going.
+pub fn settle(player: &Game, rivals: &[Rival]) -> Option<(bool, Vec<Skill>)> {
+    let done = matches!(player.phase, Phase::GameOver | Phase::Victory) || player.contest == Contest::LastStanding;
+    if rivals.is_empty() || !done || !rivals.iter().all(|r| r.finished()) {
+        return None;
+    }
+    let won = standings("You", player, rivals).first().is_some_and(|s| s.player);
+    Some((won, rivals.iter().map(|r| r.skill).collect()))
+}
+
 /// Who ranks higher (see [`standings`]). In a race, finishers come first, fastest first.
 fn order(a: &Standing, b: &Standing, race: bool) -> std::cmp::Ordering {
     let (x, y) = (&a.status, &b.status);
@@ -523,6 +534,52 @@ mod tests {
         for r in &mut rivals {
             r.tick(player.wave, true, false, false);
             assert!(r.status().fighting, "{} should be fighting wave 1", r.name);
+        }
+    }
+
+    /// A settled contest reports win or loss once, and feeds the per-skill rival records.
+    #[test]
+    fn settle_reports_and_records() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        for contest in [Contest::Race, Contest::LastStanding] {
+            let mut player = Game::with_options(bal.clone(), map.clone(), 0, 20, Vec::new(), Some(99));
+            player.contest = contest;
+            let mut rivals = field(&player, &[Skill::Amateur, Skill::Expert], 5);
+            // Unfinished rivals: not settled, even with the player done.
+            player.phase = Phase::GameOver;
+            assert!(settle(&player, &rivals).is_none());
+            assert!(settle(&player, &[]).is_none());
+            // Hand-built state (the rivals' boards aren't played): both rivals are out, having cleared 5 waves.
+            for r in &mut rivals {
+                r.status = Status { cleared: 5, wave: 6, out: true, ..Status::default() };
+            }
+            let key = "k";
+            let mut save = crate::save::Save::default();
+            // Lost: the player fell on wave 0, the rivals got further.
+            let (won, skills) = settle(&player, &rivals).expect("settled");
+            assert!(!won);
+            assert_eq!(skills, vec![Skill::Amateur, Skill::Expert]);
+            save.record_rivals(key, &skills, won);
+            for s in [Skill::Amateur, Skill::Expert] {
+                let c = save.record(key).rivals[s.name()];
+                assert_eq!((c.races, c.wins), (1, 0), "{contest:?} loss");
+            }
+            // Won: the player cleared every wave; the rivals are out.
+            if contest == Contest::Race {
+                player.phase = Phase::Victory;
+            } else {
+                player.lives = 5;
+                player.wave = 20;
+                player.phase = Phase::Build;
+            }
+            let (won, skills) = settle(&player, &rivals).expect("settled");
+            assert!(won, "{contest:?} win");
+            save.record_rivals(key, &skills, won);
+            for s in [Skill::Amateur, Skill::Expert] {
+                let c = save.record(key).rivals[s.name()];
+                assert_eq!((c.races, c.wins), (2, 1), "{contest:?} win");
+            }
         }
     }
 
