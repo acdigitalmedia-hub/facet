@@ -217,6 +217,23 @@ fn coverage(route: &[Cell], c: Cell, range: f32) -> f32 {
         .count() as f32
 }
 
+/// Expert: distinct route cells within `range` of `c`, each counted once, weighted up to 2x
+/// for cells nearer the keeper (route end), where enemies are worth most to hit.
+fn keeper_view(route: &[Cell], c: Cell, range: f32) -> f32 {
+    let r2 = range * range;
+    let n = route.len() as f32;
+    let mut seen: Vec<Cell> = Vec::new();
+    let mut sum = 0.0f32;
+    for (idx, p) in route.iter().enumerate() {
+        let (dx, dy) = ((p.0 - c.0) as f32, (p.1 - c.1) as f32);
+        if dx * dx + dy * dy <= r2 && !seen.contains(p) {
+            seen.push(*p);
+            sum += 1.0 + idx as f32 / n;
+        }
+    }
+    sum
+}
+
 /// The same for flyers, which go straight from checkpoint to checkpoint.
 fn air_coverage(g: &Game, c: Cell, range: f32) -> f32 {
     let w = &g.map.waypoints;
@@ -460,7 +477,7 @@ fn expert_spot(g: &Game) -> Option<Cell> {
         .filter(|(c, r)| near_path(r, *c, 2))
         .map(|(c, r)| {
             let gain = r.len() as f32 - base;
-            (gain + tower_w * coverage(r, *c, 4.0), *c, &**r)
+            (gain + tower_w * keeper_view(r, *c, 4.0), *c, &**r)
         })
         .collect();
     if scored.is_empty() {
