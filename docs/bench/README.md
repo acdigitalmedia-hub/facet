@@ -86,3 +86,10 @@ Wins, seeds 7-18 /96 (6 seeds /48 from gen1-phase1.1):
 |---|---|---|
 | Amateur | 52 (24) | 3 (5) |
 | Proficient | 81 (45) | 33 (7) |
+
+## gen1-phase1.2 T2: Proficient coverage weight sweep (bot.rs `proficient_spot`, was 0.15)
+Seeds 1-6, `--skill proficient --diff 0 --maps all --seeds 6`, wins of 48 at len 20 / 40:
+- 0.15 (before): 45 / 7 · 0.10: 47 / 16 · 0.05: 46 / 13 · 0.0: 37 / 8
+- Band at 20 (Amateur 24 + 8 .. Expert 47 - 5) = 32..42: only 0.0 qualifies (margin min(5,5) = 5); 40w 8 < Expert 45, > Amateur 5.
+- Chosen: 0.0 (coverage term kept in the expression, multiplied by 0).
+- Confirmation seeds 7-18 (`--seed-from 7 --seeds 12`), wins of 96 at 20 / 40: Proficient 79 / 29, vs Amateur 52 / 3 (T1), Expert 92 / 76 (1.1 T8): order holds.

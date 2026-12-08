@@ -428,7 +428,7 @@ fn proficient_spot(g: &Game) -> Option<Cell> {
         if !near_path(&r, c, 2) {
             continue;
         }
-        let score = r.len() as f32 - base + 0.15 * coverage(&r, c, 4.0);
+        let score = r.len() as f32 - base + 0.0 * coverage(&r, c, 4.0); // was 0.15 (T2 phase 1.2 sweep)
         if best.is_none_or(|(b, _)| score > b) {
             best = Some((score, c));
         }
