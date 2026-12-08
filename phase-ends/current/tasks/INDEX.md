@@ -3,3 +3,4 @@
 T1 | done | Bench readiness: PROGRESS lines, run time, a disjoint seed offset, the corrected card line | - | tasks/T1.md | logs/T1.md | R1.1-004,R1.1-005
 T2 | done | Bench baseline: capture all four skills at 20/40/50 waves from a clean release build | - | tasks/T2.md | logs/T2.md | -
 T3 | done | Mazer freeze: give Mazer its own copy of today's spot search, results unchanged | - | tasks/T3.md | logs/T3.md | -
+T4 | done | Cheap search levers: wider top-N and distinct-cell coverage for Expert, each benched | - | tasks/T4.md | logs/T4.md | R1.1-004,R1.1-005
