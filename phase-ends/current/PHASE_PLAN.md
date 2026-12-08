@@ -47,7 +47,7 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 
 ## Tasks
 
-- T1 | next | title: New Run screenshots: capture focus ring, Last One Standing and no-rivals states at both sizes | files: src/ui.rs, README.md | coder: opus55 | verify: cargo build --release | done-when: PNGs from `FACET3D_SHOT` show (a) the focus ring and gold bar on a choice row, (b) Contest = Last One Standing with the Length row disabled and its Endless description, (c) no rivals with the Contest row dimmed, each at desktop size and with `FACET3D_DECK=1`, read by the expert, with no overlap or clipping; any layout defect found is fixed and re-shot
+- T1 | done | title: New Run screenshots: capture focus ring, Last One Standing and no-rivals states at both sizes | files: src/ui.rs, README.md | coder: opus55 | verify: cargo build --release | done-when: PNGs from `FACET3D_SHOT` show (a) the focus ring and gold bar on a choice row, (b) Contest = Last One Standing with the Length row disabled and its Endless description, (c) no rivals with the Contest row dimmed, each at desktop size and with `FACET3D_DECK=1`, read by the expert, with no overlap or clipping; any layout defect found is fixed and re-shot
   note: Research R1.4-001. (a) `FACET3D_NEWRUN=1 FACET3D_PAD=1`; if the first focus is not a choice row, add the debug-only `FACET3D_FOCUS=<row key>` hook in `choice_row` (Interfaces) and list it in README's debug vars. (b) seed `run_contest` = LastStanding plus two `run_rivals` in a save under `XDG_DATA_HOME=.run/1.4/t1/...`. (c) the default empty save. A hook or fix is a coder's job (opus55: one small UI edit, build-checked); shots alone the expert takes. PNGs stay in `.run/1.4/t1/` as evidence; the summary names them.
 
 - T2 | title: Release v0.1.16: bump the version, gate green, developer tags, pushes and checks CI | deps: T1 | files: Cargo.toml, Cargo.lock, TODO.md | coder: none | verify: cargo build --release && bash tools/run.sh gate -- cargo test --release -p facet-core -- --nocapture | review: yes | done-when: Cargo.toml and Cargo.lock say 0.1.16, the gate is green, the version is committed, and the developer confirms the `v0.1.16` tag is pushed and the release page has the AppImage, the Windows zip and SHA256SUMS
@@ -78,3 +78,4 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 - A playtest finding calls for a balance or bot change. It is filed (R22); the developer decides it in the next generation.
 
 ## Changes
+- 2026-12-08 router: T1 next -> done
