@@ -14,3 +14,7 @@
 1.2 | T3 | done | Amateur fallback (skipped) | - | phase-1.2/tasks/T3.md | phase-1.2/logs/T3.md | R1.2-001,R1.2-002
 1.2 | T4 | done | Ladder confirmation: clean rebuild, rerun all four skills on both seed sets, record | - | phase-1.2/tasks/T4.md | phase-1.2/logs/T4.md | R1.2-001
 1.2 | T5 | done | Phase cleanup: move what the repo still needs out of .run/1.2/ | - | phase-1.2/tasks/T5.md | phase-1.2/logs/T5.md | -
+1.3 | T1 | done | Rival record data: add per-skill race and win counts to Record, round-trip tested | - | phase-1.3/tasks/T1.md | phase-1.3/logs/T1.md | R1.3-001,R1.3-002
+1.3 | T2 | done | Settle wiring: credit every rival once per settled contest | - | phase-1.3/tasks/T2.md | phase-1.3/logs/T2.md | R1.3-001,R1.3-002
+1.3 | T3 | done | Records display: per-rival wins on New Run and results | - | phase-1.3/tasks/T3.md | phase-1.3/logs/T3.md | R1.3-001
+1.3 | T4 | done | Phase cleanup: move what the repo still needs out of .run/1.3/ | - | phase-1.3/tasks/T4.md | phase-1.3/logs/T4.md | -

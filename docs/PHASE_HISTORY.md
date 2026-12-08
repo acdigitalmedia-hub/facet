@@ -6,8 +6,13 @@ Built by `tools/phaseend_index.py history` from the PhaseEnds and rebuilt at eac
 
 - 1.1 | 2026-12-07 | Expert search: deepen Expert's maze search, benched against a captured baseline at 20/40/50 waves | Phase 1.1 closed.
 - 1.2 | 2026-12-08 | Bot ladder: lower Proficient's 20-wave strength so it sits clearly between Amateur and Expert | Phase 1.2 closed.
+- 1.3 | 2026-12-08 | Race records: count wins and races against each rival skill, shown on New Run | Phase 1.3 closed.
 
 ## This generation's recaps (1, newest first)
+
+### 1.3: Race records: count wins and races against each rival skill, shown on New Run (2026-12-08)
+
+Phase 1.3 closed. Per-opponent race records built: Record gains a rivals map (per skill: races, wins), Save::record_rivals counts each distinct skill once per settled contest (win credits all; loss adds races only), commits 809c4f1 and cdf6baa. race::settle in core decides settled and won; src/main.rs calls it once per finished run (Showdown, Race, Last One Standing) outside debug; resume sets race_checked so a finished run is not counted twice; no save-format flag added. v0.1.15 saves load with empty counts. New Run page shows "vs Amateur 2 of 3 · Expert 1 of 4" for lineup skills with counts; results screen shows "Beat ..." after a win (d9f6ac3). Tests 36 pass, no new warnings. Screenshots seen for New Run page (Race and LOS, desktop and Deck); results line checked in code only. Not yet playtested by the developer.
 
 ### 1.2: Bot ladder: lower Proficient's 20-wave strength so it sits clearly between Amateur and Expert (2026-12-08)
 
