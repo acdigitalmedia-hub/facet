@@ -1,5 +1,5 @@
 # Journal records -- rebuilt by tools/records.py index; one line per outcome
-# filed through: 2026-12-07T03:44:15.033Z
+# filed through: 2026-12-07T04:26:12.126Z
 # id | date | kind | status | topic | first sentence | entry
 R1 | 2026-12-06 | decision | in force | Housekeeping audit and fixes (Facet) | Phase 2 fixed A-01 (save.json read field by field, bad file copied to save.json.bad), A-19, A-27, A… | .claude-state/journal/2026-12-06/205514-015r-claude-record.md
 R2 | 2026-12-06 | finding | in force | Housekeeping audit and fixes (Facet) | Architecture: Rust (edition 2024), Bevy 0.20 with egui; workspace of facet (client) and facet-core… | .claude-state/journal/2026-12-06/205514-015r-claude-record.md
@@ -16,3 +16,9 @@ R12 | 2026-12-06 | open | in force | Run lengths, Last One Standing and bots (Fa
 R13 | 2026-12-06 | decision | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Bot improvement job started (coder a82b68d6b1591b786). | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
 R14 | 2026-12-06 | open | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Bot results (before/after bench at len 20 and 40, commits, how the bots feel) are pending from the… | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
 R15 | 2026-12-06 | open | in force | Run lengths, Last One Standing and bots (Facet gameplay changes) | Gameplay recommendations list (R6) still unscheduled: flyer interaction with the maze, other late-g… | .claude-state/journal/2026-12-06/225947-027r-claude-record.md
+R16 | 2026-12-06 | decision | in force | Bot improvements and New Run page redesign (Facet) | Bots, commits 609ebe1 and ecb14e3. | .claude-state/journal/2026-12-06/234145-032r-claude-record.md
+R17 | 2026-12-06 | decision | in force | Bot improvements and New Run page redesign (Facet) | New Run page redesign, commit 9698ee2 (src/ui.rs and TODO.md). | .claude-state/journal/2026-12-06/234145-032r-claude-record.md
+R18 | 2026-12-06 | finding | in force | Bot improvements and New Run page redesign (Facet) | Visual check of the redesign was partial: layout rendered at about 1280x800 and a compact 1280x640… | .claude-state/journal/2026-12-06/234145-032r-claude-record.md
+R19 | 2026-12-06 | open | in force | Bot improvements and New Run page redesign (Facet) | Playtest races against Amateur, Proficient and Expert at 20 and 40 waves for bot feel, and the New… | .claude-state/journal/2026-12-06/234145-032r-claude-record.md
+R20 | 2026-12-06 | open | in force | Bot improvements and New Run page redesign (Facet) | Expert is not stronger than before; if it feels too easy in races, scope a separate task for a deep… | .claude-state/journal/2026-12-06/234145-032r-claude-record.md
+R21 | 2026-12-06 | open | in force | Bot improvements and New Run page redesign (Facet) | If separation between Proficient and Expert at len 20 is wanted, lower the 0.15 coverage weight in… | .claude-state/journal/2026-12-06/234145-032r-claude-record.md
