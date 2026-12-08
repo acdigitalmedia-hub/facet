@@ -1,0 +1,19 @@
+args: --skill amateur,proficient --seed-from 7 --seeds 12 --len 20 --diff 0 --maps all
+map              |          Amateur            |         Proficient        
+                 |  wins   median lives (won)  |  wins   median lives (won)
+Crossroads       |  6/12       20        10.3  | 11/12       20        16.2
+The Coil         | 10/12       20        13.9  | 10/12       20        16.6
+Hourglass        |  7/12       20        14.7  | 12/12       20        16.4
+Shattered Lakes  |  5/12       17         8.4  |  9/12       20        15.8
+Serpent Pass     |  5/12       19         9.0  |  9/12       20        16.7
+Riverbend        |  5/12       19        14.2  | 10/12       20        15.3
+The Crucible     | 10/12       20        13.4  | 11/12       20        15.5
+Frozen Crossing  |  4/12       18         3.2  |  9/12       20        13.6
+all              | 52/96       20        11.7  | 81/96       20        15.8
+(median = waves cleared; 20 = won)
+
+losses by wave:
+  Amateur    2 Runners ×1, 10 Juggernaut ×1, 11 Shades ×1, 12 Broodmothers ×4, 13 Guardians ×2, 15 Wraith ×7, 16 Warded ×7, 17 Shades ×3, 18 Flyers ×5, 19 Imps ×4, 20 Hydra ×9
+  Proficient 16 Warded ×2, 17 Shades ×1, 18 Flyers ×6, 19 Imps ×4, 20 Hydra ×2
+bot decisions: 21864, average 12.1 ms, slowest 77.2 ms
+wall_s: 16

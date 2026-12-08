@@ -74,3 +74,15 @@ Wins, after (baseline):
 | Mazer | seeds 7-18 /96 | 95 (95) | 49 (49) | 7 (7) |
 
 Mazer per-map columns are identical to the baseline in all six runs. Expert decisions (timing-expert runs) are 24.3/110.3 ms at 20 waves, 33.6/273.1 at 40 and 33.1/151.1 at 50 (mean/max), which is inside the 74/352 ms budget.
+
+## gen1-phase1.2-before (phase 1.2 T1, ladder before-numbers)
+
+- Commit: `ea09a66`; `git diff 9a9b68c HEAD -- core data` empty (checked in `run.sh`). Incremental release build of `bench`.
+- Files: conf12-len{20,40}, `--skill amateur,proficient --seed-from 7 --seeds 12 --diff 0 --maps all`; same format as gen1-phase1.1.
+
+Wins, seeds 7-18 /96 (6 seeds /48 from gen1-phase1.1):
+
+| skill | 20 | 40 |
+|---|---|---|
+| Amateur | 52 (24) | 3 (5) |
+| Proficient | 81 (45) | 33 (7) |
