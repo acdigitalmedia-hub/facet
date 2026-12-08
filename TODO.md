@@ -357,3 +357,4 @@ wave lasts seconds).
       (`audio::Music`: a fresh decoder at the end, seekable); tests check that every file
       decodes fully and that a loop still has sound
 - [ ] Playtest the fix
+- v0.1.16 (Gen 1): audit fixes A-01..A-29, endless Last One Standing (R8), 50-wave runs (R9), bot changes (R16), New Run redesign (R17), Expert maze spot (R26), Proficient weight 0.0 (R27), race records per rival.
