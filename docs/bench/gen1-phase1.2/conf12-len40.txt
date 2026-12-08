@@ -1,0 +1,21 @@
+args: --skill amateur,proficient,expert,mazer --seed-from 7 --seeds 12 --len 40 --diff 0 --maps all
+map              |          Amateur            |         Proficient          |           Expert            |           Mazer           
+                 |  wins   median lives (won)  |  wins   median lives (won)  |  wins   median lives (won)  |  wins   median lives (won)
+Crossroads       |  0/12       20           -  |  4/12       37         8.8  |  6/12       40        12.7  |  9/12       40         7.7
+The Coil         |  2/12       36         2.5  |  6/12       40         9.2  | 11/12       40        13.9  |  7/12       40        12.6
+Hourglass        |  0/12       22           -  |  7/12       40        11.9  | 11/12       40        13.5  |  6/12       40         9.7
+Shattered Lakes  |  0/12       17           -  |  2/12       23         8.5  | 10/12       40        12.5  |  8/12       40         7.1
+Serpent Pass     |  0/12       19           -  |  5/12       37        13.2  | 11/12       40        13.2  |  6/12       40        10.7
+Riverbend        |  0/12       19           -  |  0/12       21           -  |  8/12       40        11.6  |  5/12       32        10.4
+The Crucible     |  1/12       27         3.0  |  0/12       20           -  | 11/12       40        13.3  |  6/12       40         8.0
+Frozen Crossing  |  0/12       18           -  |  5/12       37         7.2  |  8/12       40        13.1  |  2/12       39        17.0
+all              |  3/96       20         2.7  | 29/96       27        10.1  | 76/96       40        13.1  | 49/96       40         9.6
+(median = waves cleared; 40 = won)
+
+losses by wave:
+  Amateur    2 Runners ×1, 10 Juggernaut ×1, 11 Shades ×1, 12 Broodmothers ×4, 13 Guardians ×2, 15 Wraith ×7, 16 Warded ×7, 17 Shades ×3, 18 Flyers ×5, 19 Imps ×4, 20 Hydra ×9, 21 Slimes ×13, 22 Dread Guardians ×4, 23 Gremlins ×6, 24 Ninjas ×1, 25 Mushroom King ×1, 26 Revenants ×1, 27 Hellions ×3, 28 Phantoms ×4, 30 Elder Dragon ×4, 33 Gremlins ×3, 34 Elder Shades ×1, 37 Revenants ×1, 38 Phantoms ×6, 40 Leviathan ×1
+  Proficient 15 Wraith ×4, 16 Warded ×1, 17 Shades ×2, 18 Flyers ×3, 19 Imps ×5, 20 Hydra ×2, 21 Slimes ×9, 22 Dread Guardians ×4, 23 Gremlins ×5, 24 Ninjas ×1, 25 Mushroom King ×3, 26 Revenants ×1, 27 Hellions ×6, 28 Phantoms ×5, 29 Archmenders ×1, 30 Elder Dragon ×3, 33 Gremlins ×3, 38 Phantoms ×7, 40 Leviathan ×2
+  Expert     16 Warded ×1, 18 Flyers ×1, 19 Imps ×2, 21 Slimes ×1, 22 Dread Guardians ×1, 23 Gremlins ×3, 25 Mushroom King ×1, 28 Phantoms ×2, 29 Archmenders ×1, 30 Elder Dragon ×4, 33 Gremlins ×2, 38 Phantoms ×1
+  Mazer      15 Wraith ×1, 21 Slimes ×1, 22 Dread Guardians ×1, 23 Gremlins ×5, 24 Ninjas ×3, 26 Revenants ×3, 27 Hellions ×2, 28 Phantoms ×1, 30 Elder Dragon ×7, 33 Gremlins ×7, 34 Elder Shades ×1, 35 Warlord ×1, 38 Phantoms ×8, 39 Ninjas ×2, 40 Leviathan ×4
+bot decisions: 71838, average 24.8 ms, slowest 197.3 ms
+wall_s: 100

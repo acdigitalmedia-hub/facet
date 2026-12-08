@@ -339,6 +339,7 @@ default camera) and gems (bloom flattened them into bright discs).
 - Debug runs (any FACET3D_* env var) never write records.
 - Playtest feedback so far: Coil Normal lost at wave 20 (Hydra); synth audio replaced; likes 3D.
 - Crossroads got easier after the extra checkpoint (bot 6/6 on Normal) – watch in playtests.
+- Bot ladder (gen1 phase 1.2, docs/bench/gen1-phase1.2): Proficient spot coverage weight 0.15 -> 0.0. Wins /48 at 20/40/50: Amateur 24/5/2, Proficient 37/8/1, Expert 47/45/26, Mazer 48/35/6; seeds 7-18 /96 at 20/40: Amateur 52/3, Proficient 79/29, Expert 92/76, Mazer 95/49.
 
 ## 26. Music less repetitive (2026-12-05)
 User: the openings of the build and wave tracks repeat every phase (worse at 4x/8x, where a

@@ -93,3 +93,23 @@ Seeds 1-6, `--skill proficient --diff 0 --maps all --seeds 6`, wins of 48 at len
 - Band at 20 (Amateur 24 + 8 .. Expert 47 - 5) = 32..42: only 0.0 qualifies (margin min(5,5) = 5); 40w 8 < Expert 45, > Amateur 5.
 - Chosen: 0.0 (coverage term kept in the expression, multiplied by 0).
 - Confirmation seeds 7-18 (`--seed-from 7 --seeds 12`), wins of 96 at 20 / 40: Proficient 79 / 29, vs Amateur 52 / 3 (T1), Expert 92 / 76 (1.1 T8): order holds.
+
+## gen1-phase1.2 (phase 1.2 T4, ladder after; last bot commit `1d85ee6`, T3 skipped)
+
+- Commit: `a73e00c`. `run.sh`: clean build (`cargo clean --release -p facet-core`), then all6-len{20,40,50} and conf12-len{20,40} with all four skills; same format as gen1-phase1.1.
+- Amateur, Expert, Mazer per-map tables and losses by wave identical to gen1-phase1.1 in every shared run (Amateur 12-seed vs gen1-phase1.2-before).
+
+Wins, after (phase 1.1 / 1.2-before):
+
+| skill | set | 20 | 40 | 50 |
+|---|---|---|---|---|
+| Amateur | 6 seeds /48 | 24 (24) | 5 (5) | 2 (2) |
+| Proficient | 6 seeds /48 | 37 (45) | 8 (7) | 1 (0) |
+| Expert | 6 seeds /48 | 47 (47) | 45 (45) | 26 (26) |
+| Mazer | 6 seeds /48 | 48 (48) | 35 (35) | 6 (6) |
+| Amateur | seeds 7-18 /96 | 52 (52) | 3 (3) | - |
+| Proficient | seeds 7-18 /96 | 79 (81) | 29 (33) | - |
+| Expert | seeds 7-18 /96 | 92 (92) | 76 (76) | - |
+| Mazer | seeds 7-18 /96 | 95 (95) | 49 (49) | - |
+
+Ladder (R23): at 20 waves Proficient 37 is inside [Amateur+8 = 32, Expert-5 = 42]; at 40 waves Amateur < Proficient < Expert on both sets (5 < 8 < 45; 3 < 29 < 76).
