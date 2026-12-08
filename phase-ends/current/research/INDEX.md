@@ -1,2 +1,4 @@
 # Research reports -- this phase
 # id | task | title | tags | agent | date | lines
+R1.2-001 | map Proficient/Amateur code paths in core/src/bot.rs for a Proficient tune-down at 20 waves, without moving Expert or Mazer | Code paths for Proficient and Amateur bots (core/src/bot.rs) | bot, proficient, amateur, expert, mazer, balance, bench | retriever-code | 2026-12-07 | 79 lines
+R1.2-002 | Phase plan to bring Proficient at 20 waves from 45 to 32-42 of 48 (Amateur 24, Expert 47), keeping Proficient below Expert at 40 (Expert 39 per all6-len40; brief says 45) and above Amateur (5), editing only Proficient/Amateur code in core/src/bot.rs. Read-only. | Proficient and Amateur tuning: levers, bench numbers, loss patterns, noise | bots, proficient, amateur, bench, placement, coverage, noise, phase-plan | retriever-digest | 2026-12-07 | 55 lines
