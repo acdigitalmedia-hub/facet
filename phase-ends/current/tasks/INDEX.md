@@ -7,3 +7,4 @@ T4 | done | Cheap search levers: wider top-N and distinct-cell coverage for Expe
 T5 | done | Two-step lookahead: plan the round's placements together for Expert | - | tasks/T5.md | logs/T5.md | -
 T6 | done | Cheaper route checks: speed up Expert's candidate evaluation to pay for deeper search | - | tasks/T6.md | logs/T6.md | -
 T7 | done | Anti-air gem value: weigh Expert's anti-air gems higher if search alone failed | - | tasks/T7.md | logs/T7.md | -
+T8 | done | Confirmation: rerun the final Expert on the disjoint seed set and record results | - | tasks/T8.md | logs/T8.md | -

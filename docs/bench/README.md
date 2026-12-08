@@ -56,3 +56,21 @@ Timing noise: Expert len 20 measured twice more at 21.3/92.5 (expert6-len20) and
 - Expert slowest decision at 50 waves ≤ **352 ms** (3 × 117.4)
 
 Measured with `--skill expert --len 50 --diff 0 --maps all --seeds 6` alone (not pooled with other skills).
+
+## gen1-phase1.1 (phase 1.1 T8, after T4's Expert spot change `9a9b68c`)
+
+- Commit: `296c45e` (last bot commit `9a9b68c`). Same build line as the baseline, after `cargo clean --release -p facet-core`.
+- Files: same names as gen1-baseline (all6-, conf12-, timing-expert-len{20,40,50}); header `args:`, stdout without the `\r` counter, `wall_s:`.
+
+Wins, after (baseline):
+
+| skill | set | 20 | 40 | 50 |
+|---|---|---|---|---|
+| Amateur | 6 seeds /48 | 24 (24) | 5 (5) | 2 (2) |
+| Proficient | 6 seeds /48 | 45 (45) | 7 (7) | 0 (0) |
+| Expert | 6 seeds /48 | 47 (47) | 45 (39) | 26 (16) |
+| Mazer | 6 seeds /48 | 48 (48) | 35 (35) | 6 (6) |
+| Expert | seeds 7-18 /96 | 92 (90) | 76 (66) | 32 (28) |
+| Mazer | seeds 7-18 /96 | 95 (95) | 49 (49) | 7 (7) |
+
+Mazer per-map columns are identical to the baseline in all six runs. Expert decisions (timing-expert runs) are 24.3/110.3 ms at 20 waves, 33.6/273.1 at 40 and 33.1/151.1 at 50 (mean/max), which is inside the 74/352 ms budget.

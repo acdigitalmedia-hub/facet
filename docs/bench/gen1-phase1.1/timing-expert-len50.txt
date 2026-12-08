@@ -1,0 +1,18 @@
+args: --skill expert --len 50 --diff 0 --maps all --seeds 6
+map              |           Expert          
+                 |  wins   median lives (won)
+Crossroads       |  1/6        44         5.0
+The Coil         |  6/6        50         6.5
+Hourglass        |  3/6        50        11.7
+Shattered Lakes  |  3/6        50        12.0
+Serpent Pass     |  3/6        50         6.7
+Riverbend        |  2/6        48        12.5
+The Crucible     |  4/6        50        18.8
+Frozen Crossing  |  4/6        50        17.8
+all              | 26/48       50        11.8
+(median = waves cleared; 50 = won)
+
+losses by wave:
+  Expert     18 Flyers ×1, 33 Gremlins ×1, 38 Phantoms ×1, 41 Flyers + Dread Guardians ×2, 42 Hellions + Gremlins ×2, 44 Ninjas + Flyers ×2, 45 Mushroom King + Gremlins ×1, 47 Hellions + Ironclads + Gremlins ×3, 48 Ironclads + Gremlins ×4, 49 Ninjas + Ironclads + Flyers ×3, 50 Leviathan + Flyers ×2
+bot decisions: 13608, average 33.1 ms, slowest 151.1 ms
+wall_s: 36

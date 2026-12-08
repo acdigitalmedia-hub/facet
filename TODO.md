@@ -122,6 +122,9 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       gem that could both combine and forge no longer combines by accident; while choosing, the
       cursor selects the new gem it's on so the prompts match
 - [x] Playtest a race: fair rivals (user, 2026-12-04)
+- [x] Expert deeper maze search (Gen 1 phase 1.1, T4 `9a9b68c`): Normal wins 47/45/26 of 48 at
+      20/40/50 (was 47/39/16), seeds 7-18 92/76/32 of 96 (was 90/66/28); Mazer unchanged;
+      Expert 50-wave decisions 33.1 ms mean / 151 ms max (budget 74 / 352). `docs/bench/README.md`
 - [ ] Later: race records (wins vs each skill)
 
 ## 10. Online leaderboards (on hold: user wants no multiplayer / online for now, 2026-12-04)
