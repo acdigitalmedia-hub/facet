@@ -71,7 +71,8 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
             let spot = match skill {
                 Skill::Amateur => amateur_spot(g, seed),
                 Skill::Proficient => proficient_spot(g),
-                Skill::Expert | Skill::Mazer => expert_spot(g),
+                Skill::Expert => expert_spot(g),
+                Skill::Mazer => mazer_spot(g),
             };
             // Every spot near the path may be taken while room is left elsewhere: use that
             // rather than stalling the round.
@@ -502,6 +503,109 @@ fn follow_up(g: &Game, c: Cell, route: &[Cell]) -> f32 {
         }
     }
     best
+}
+
+// Mazer: a frozen copy of the Expert spot search as of phase 1.2 T3, so Expert tuning
+// never moves Mazer. Do not sync these with the Expert versions.
+fn mazer_spot(g: &Game) -> Option<Cell> {
+    let base = g.route.len() as f32;
+    let cands = mazer_candidates(g);
+    if cands.is_empty() {
+        return None;
+    }
+    // Is there already a gem this round worth keeping? Then build maze with the rest.
+    let ctx = Ctx::new(g);
+    let have_keeper = g.placed.iter().any(|&i| {
+        g.tower(i).is_some_and(|t| t.rank > typical_tier(g) || g.combine_steps(i) > 0 || (ctx.need_detect && g.stats(t).detect))
+    });
+    let tower_w = if have_keeper { 0.15 } else { 0.6 };
+    let mut scored: Vec<(f32, Cell, &[Cell])> = cands
+        .iter()
+        .filter(|(c, r)| near_path(r, *c, 2))
+        .map(|(c, r)| {
+            let gain = r.len() as f32 - base;
+            (gain + tower_w * mazer_coverage(r, *c, 4.0), *c, &**r)
+        })
+        .collect();
+    if scored.is_empty() {
+        return longest_spot(g);
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Look one gem ahead for the best few.
+    let mut best = (f32::MIN, scored[0].1);
+    for &(s, c, r) in scored.iter().take(8) {
+        let follow = mazer_follow_up(g, c, r);
+        let total = s + 0.5 * follow;
+        if total > best.0 {
+            best = (total, c);
+        }
+    }
+    Some(best.1)
+}
+
+fn mazer_follow_up(g: &Game, c: Cell, route: &[Cell]) -> f32 {
+    let len = route.len();
+    let ci = g.idx(c);
+    let mut best = 0.0f32;
+    let w = g.w();
+    // Only cells near the new path matter; sample them.
+    for i in 0..g.grid.len() {
+        if i == ci || !matches!(g.grid[i], Occ::Empty) || g.is_waypoint(g.cell_of(i)) {
+            continue;
+        }
+        let cell = g.cell_of(i);
+        if (cell.0 - c.0).abs() > 4 || (cell.1 - c.1).abs() > 4 || !route.contains(&cell) {
+            continue;
+        }
+        let blocked = |x: i32, y: i32| {
+            let k = (y * w + x) as usize;
+            k == ci || k == i || !matches!(g.grid[k], Occ::Empty)
+        };
+        if let Some(r) = crate::path::full_route(w, g.h(), &g.map.waypoints, &blocked) {
+            best = best.max(r.len() as f32 - len as f32);
+        }
+    }
+    best
+}
+
+fn mazer_candidates(g: &Game) -> Vec<(Cell, Cow<'_, [Cell]>)> {
+    let mut on_route = vec![false; g.grid.len()];
+    let mut near = vec![false; g.grid.len()];
+    for &p in &g.route {
+        on_route[g.idx(p)] = true;
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let q = (p.0 + dx, p.1 + dy);
+                if g.in_bounds(q) {
+                    near[g.idx(q)] = true;
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for i in 0..g.grid.len() {
+        let c = g.cell_of(i);
+        if !near[i] || !matches!(g.grid[i], Occ::Empty) || g.is_waypoint(c) || g.phase != Phase::Build {
+            continue;
+        }
+        if !on_route[i] {
+            out.push((c, Cow::Borrowed(g.route.as_slice())));
+        } else if let Some(r) = g.route_with(Some(i)) {
+            out.push((c, Cow::Owned(r)));
+        }
+    }
+    out
+}
+
+fn mazer_coverage(route: &[Cell], c: Cell, range: f32) -> f32 {
+    let r2 = range * range;
+    route
+        .iter()
+        .filter(|p| {
+            let (dx, dy) = ((p.0 - c.0) as f32, (p.1 - c.1) as f32);
+            dx * dx + dy * dy <= r2
+        })
+        .count() as f32
 }
 
 // ---------------------------------------------------------------------------------------------
