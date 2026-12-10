@@ -7,3 +7,4 @@ T4 | review | Bot races playtest: race each skill at 20 and 40 waves, check the 
 T5 | review | 50-wave playtest: mixed late waves, two bosses, hard maps and Deck frame rate | - | tasks/T5.md | logs/T5.md | R0-001,R1.4-002
 T6 | review | Endless Last One Standing playtest: both endings, resume, other contests unchanged | - | tasks/T6.md | logs/T6.md | R0-001,R1.4-002
 T7 | done | Playtest fixes: land the small findings from T3-T6, file the large ones in TODO.md | - | tasks/T7.md | logs/T7.md | R1.4-002
+T8 | done | Phase cleanup: move what the repo still needs out of .run/1.4/ | - | tasks/T8.md | logs/T8.md | -
