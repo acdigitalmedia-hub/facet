@@ -62,7 +62,7 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 - T5 | done | title: 50-wave playtest: mixed late waves, two bosses, hard maps and Deck frame rate | deps: T4 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
   note: Research R0-001, R1.4-002. Checklist: a 50-wave run; wave 41's mixed wave and its forecast read correctly; the boss at wave 45 (Mushroom King) and at 50 (Leviathan); trophy and endless after 50; Crossroads and Frozen Crossing difficulty (bench Expert 0 of 6 there before phase 1.1, R10); frame rate on the Deck in busy late waves (TODO.md:325). The forecast checks only the lead kind's invisibility (R12): note it if a mixed invisible wave misleads.
 
-- T6 | next | title: Endless Last One Standing playtest: both endings, resume, other contests unchanged | deps: T5 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
+- T6 | done | title: Endless Last One Standing playtest: both endings, resume, other contests unchanged | deps: T5 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
   note: Research R0-001, R1.4-002; R8. Checklist: a Last One Standing run with rivals runs endless; outlasting every rival ends as a win, losing all lives first ends as a loss (tie-break: time held, then damage); quit and resume mid-run continues; its record has its own ` · Last One Standing` key and the per-rival counts move; Showdown and Race still end at the chosen length.
 
 - T7 | title: Playtest fixes: land the small findings from T3-T6, file the large ones in TODO.md | deps: T6 | reads: tasks/T3.md, tasks/T4.md, tasks/T5.md, tasks/T6.md | coder: opus55 | verify: cargo build --release && bash tools/run.sh gate -- cargo test --release -p facet-core -- --nocapture | done-when: every `small fix` finding is committed with the gate green, every `large` finding is an item in `TODO.md`, the playtest items that passed are ticked in `TODO.md` (325 and 359 included when they passed), and if a player-visible fix landed the version is 0.1.17 and committed
@@ -83,3 +83,4 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 - 2026-12-09 router: T3 next -> done
 - 2026-12-09 router: T4 next -> done
 - 2026-12-09 router: T5 next -> done
+- 2026-12-09 router: T6 next -> done
