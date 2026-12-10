@@ -56,7 +56,7 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 - T3 | done | title: New Run playtest: controller and mouse on PC and Deck, title music, developer signs off | deps: T2 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
   note: Research R1.4-002; R17 for the layout. Checklist: focus highlight and gold bar move row to row; up/down skips the dimmed Contest row with no rivals; left/right wraps values; A toggles Rivals and Mutators chips; LT/RT change the map; Start starts, B goes back; mouse clicks every pill and chip; the summary and record lines read right; title music plays and build music loops past its first pass (TODO.md:359). Devices: PC with the 8BitDo Ultimate 2, Deck.
 
-- T4 | next | title: Bot races playtest: race each skill at 20 and 40 waves, check the records line | deps: T3 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
+- T4 | done | title: Bot races playtest: race each skill at 20 and 40 waves, check the records line | deps: T3 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
   note: Research R0-001, R0-003, R1.4-002. Checklist: a Race against Amateur, Proficient and Expert at 20 waves and at 40; does each feel like its name (bench wins of 48 at 20/40: 24/5, 37/8, 47/45); is Expert a real challenge; is Proficient at 40 waves distinguishable from Amateur (R28); any stutter or hitch when Expert decides (bench max 151 ms at 50 waves); build pace fair; after a settled race the New Run record line shows `vs <Skill> W of R` and the results screen `Beat <skills>` on a win.
 
 - T5 | title: 50-wave playtest: mixed late waves, two bosses, hard maps and Deck frame rate | deps: T4 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
@@ -81,3 +81,4 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 - 2026-12-08 router: T1 next -> done
 - 2026-12-08 router: T2 next -> done
 - 2026-12-09 router: T3 next -> done
+- 2026-12-09 router: T4 next -> done
