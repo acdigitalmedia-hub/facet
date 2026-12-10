@@ -53,7 +53,7 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 - T2 | done | title: Release v0.1.16: bump the version, gate green, developer tags, pushes and checks CI | deps: T1 | files: Cargo.toml, Cargo.lock, TODO.md | coder: none | verify: cargo build --release && bash tools/run.sh gate -- cargo test --release -p facet-core -- --nocapture | review: yes | done-when: Cargo.toml and Cargo.lock say 0.1.16, the gate is green, the version is committed, and the developer confirms the `v0.1.16` tag is pushed and the release page has the AppImage, the Windows zip and SHA256SUMS
   note: Research R1.4-001. Expert does it (under 10 tool calls). `cargo build` updates Cargo.lock:2837. Commit via `bash tools/commit_task.sh T2 "Version 0.1.16" Cargo.toml Cargo.lock TODO.md`; TODO.md Notes gains one line naming what 0.1.16 carries (Context). The `review` stop gives the developer the two commands (`git tag v0.1.16 && git push && git push origin v0.1.16`) and asks them to confirm CI and that the 0.1.15 build's updater offers 0.1.16.
 
-- T3 | next | title: New Run playtest: controller and mouse on PC and Deck, title music, developer signs off | deps: T2 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
+- T3 | done | title: New Run playtest: controller and mouse on PC and Deck, title music, developer signs off | deps: T2 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
   note: Research R1.4-002; R17 for the layout. Checklist: focus highlight and gold bar move row to row; up/down skips the dimmed Contest row with no rivals; left/right wraps values; A toggles Rivals and Mutators chips; LT/RT change the map; Start starts, B goes back; mouse clicks every pill and chip; the summary and record lines read right; title music plays and build music loops past its first pass (TODO.md:359). Devices: PC with the 8BitDo Ultimate 2, Deck.
 
 - T4 | title: Bot races playtest: race each skill at 20 and 40 waves, check the records line | deps: T3 | coder: none | review: yes | done-when: the developer has answered each item of the checklist and every answer is in the summary's Findings as pass, small fix or large
@@ -80,3 +80,4 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 ## Changes
 - 2026-12-08 router: T1 next -> done
 - 2026-12-08 router: T2 next -> done
+- 2026-12-09 router: T3 next -> done
