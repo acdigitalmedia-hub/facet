@@ -68,7 +68,7 @@ Approved: 2026-12-08   Planner: claude-sonnet-5-5/medium   Plan-hash: 29af86aa89
 - T7 | done | title: Playtest fixes: land the small findings from T3-T6, file the large ones in TODO.md | deps: T6 | reads: tasks/T3.md, tasks/T4.md, tasks/T5.md, tasks/T6.md | coder: opus55 | verify: cargo build --release && bash tools/run.sh gate -- cargo test --release -p facet-core -- --nocapture | done-when: every `small fix` finding is committed with the gate green, every `large` finding is an item in `TODO.md`, the playtest items that passed are ticked in `TODO.md` (325 and 359 included when they passed), and if a player-visible fix landed the version is 0.1.17 and committed
   note: Research R1.4-002; task summaries T3-T6. A fix that would touch rules, balance, creeps, towers, waves or bot behavior is filed, not made (R22). Coder opus55: each fix is a small, build-checked edit from a finding. With no findings, the task only ticks TODO.md. The 0.1.17 bump follows T2's pattern; tagging stays the developer's choice.
 
-- T8 | title: Phase cleanup: move what the repo still needs out of .run/1.4/ | deps: T7 | coder: none | done-when: what the project still needs from .run/1.4/ is in its proper place in the repo
+- T8 | next | title: Phase cleanup: move what the repo still needs out of .run/1.4/ | deps: T7 | coder: none | done-when: what the project still needs from .run/1.4/ is in its proper place in the repo
   note: T1's PNGs and seed saves are evidence named in T1's summary; they are expected to stay as scratch.
 
 ## Risks
