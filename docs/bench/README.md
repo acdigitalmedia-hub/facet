@@ -1,6 +1,6 @@
 # Bench results
 
-Raw outputs per capture live in subfolders; never edited. Bench: `core/src/bin/bench.rs` (card Tools row `bench`).
+Raw outputs per capture live in subfolders; never edited. Bench: `core/src/bin/bench.rs`.
 
 ## gen1-baseline (phase 1.1 T2)
 
