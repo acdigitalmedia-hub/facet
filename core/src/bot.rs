@@ -419,8 +419,9 @@ fn longest_spot(g: &Game) -> Option<Cell> {
     best.map(|b| b.1)
 }
 
-/// Proficient: lengthens the route like `longest_spot`, with a lean towards spots where a
-/// tower would see more of the road (the expert's idea, without its look-ahead).
+/// Proficient: lengthens the route like `longest_spot`, staying near the current path. (A lean
+/// towards spots with more road coverage, weight 0.15, was benched and dropped: the ladder
+/// Amateur < Proficient < Expert held better without it. See docs/bench/README.md.)
 fn proficient_spot(g: &Game) -> Option<Cell> {
     let base = g.route.len() as f32;
     let mut best: Option<(f32, Cell)> = None;
@@ -428,7 +429,7 @@ fn proficient_spot(g: &Game) -> Option<Cell> {
         if !near_path(&r, c, 2) {
             continue;
         }
-        let score = r.len() as f32 - base + 0.0 * coverage(&r, c, 4.0); // was 0.15 (T2 phase 1.2 sweep)
+        let score = r.len() as f32 - base;
         if best.is_none_or(|(b, _)| score > b) {
             best = Some((score, c));
         }
@@ -522,7 +523,7 @@ fn follow_up(g: &Game, c: Cell, route: &[Cell]) -> f32 {
     best
 }
 
-// Mazer: a frozen copy of the Expert spot search as of phase 1.2 T3, so Expert tuning
+// Mazer: a frozen copy of the Expert spot search from before its deeper search (22bee87), so Expert tuning
 // never moves Mazer. Do not sync these with the Expert versions.
 fn mazer_spot(g: &Game) -> Option<Cell> {
     let base = g.route.len() as f32;

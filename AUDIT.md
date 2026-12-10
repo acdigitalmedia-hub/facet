@@ -2,6 +2,8 @@
 
 Scope: read-only audit, 2026-12-06, commit 058c221 plus an untouched working tree. Findings carry an id (A-nn), a category tag and a severity. Approve by id or by category.
 
+**Status (2026-12-10):** fixed: A-01, 03, 04, 08, 09, 14, 19, 22, 23, 24, 27, 28, 29 (marked below). The rest are open.
+
 Category tags: **CH** code health, **PF** performance, **CR** correctness/robustness, **SC** security/data integrity, **HY** project hygiene.
 
 ## 1. What the project is
@@ -63,7 +65,7 @@ No critical findings.
 
 ### High
 
-**A-01 [SC] A corrupt or newer-format `save.json` silently resets all records, trophies and settings, and the next write overwrites it.**
+**A-01 [SC] A corrupt or newer-format `save.json` silently resets all records, trophies and settings, and the next write overwrites it.** **Fixed.**
 `core/src/save.rs:171-173`. `serde_json::from_str(...).ok()...unwrap_or_default()`. One bad field fails the whole parse. `Settings` is `#[serde(default)]`, but `music`, `sfx` and `records` are not, and an unknown enum value (a build with a newer `Quality` or `Layout` followed by a downgrade) also fails the whole file. `store()` is then called after every run and replaces the file. Verified by reading.
 Fix: on a parse error, copy the file to `save.json.bad` before continuing and show the load error once. Better, add `#[serde(default)]` to the top-level fields and use lenient per-field parsing for `records` and `trophies`.
 
@@ -73,11 +75,11 @@ Fix: on a parse error, copy the file to `save.json.bad` before continuing and sh
 `src/update.rs:134-178` (`install`/`download`). `SHA256SUMS` is fetched from the same GitHub release as the binary. Anyone who can publish to the release (a stolen token, a compromised CI action) controls both, and the game replaces its own AppImage or exe with that file. TLS and the 600 MB cap are fine, and the Windows unzip uses `enclosed_name` (checked). The player must click Update except with `FACET3D_UPDATE` set.
 Fix: sign `SHA256SUMS` in CI (minisign or ed25519) and pin the public key in the client. Or accept the risk and say so in README. Developer decision on effort.
 
-**A-03 [CR] `Game::rebind` validates a loaded run only partly, and `RunSave.version` is never read.**
+**A-03 [CR] `Game::rebind` validates a loaded run only partly, and `RunSave.version` is never read.** **Fixed.**
 `core/src/game.rs:664-686`, `src/run.rs:15`. Checked: tower kinds and ranks, creep kinds, diff, length, grid size, route. Not checked: `selected`, `placed`, `Projectile.src`, `Creep.poison_src`/`last_hit` against `grid.len()`; `creep.next` against the route; `wave` against the sequence; `lives` and `gold`. An edited or truncated `run.json` that still parses can panic on indexing (`grid[src]` in `damage_creep`, `grid[sel]` in `finish_choose`). Atomic writes make accidental corruption unlikely, so this is mostly self-inflicted. `grep` shows `.version` of the run save is not compared anywhere.
 Fix: add bounds checks in `rebind` (return `Err`, which `resume_saved` already surfaces). Reject a run whose `version` is newer than the build.
 
-**A-04 [HY] Release pipeline pulls unpinned code into shipped builds.**
+**A-04 [HY] Release pipeline pulls unpinned code into shipped builds.** **Fixed.**
 `scripts/build-appimage.sh:17-22` downloads and executes `appimagetool-…/continuous` with no checksum. `release.yml` uses `actions/*@v4`, `dtolnay/rust-toolchain@stable`, `softprops/action-gh-release@v2` by tag, with `contents: write` for the whole workflow (`release.yml:11-12`). The result is shipped and auto-installed (see A-02).
 Fix: pin the appimagetool release and verify its sha256. Pin actions to commit SHAs. Set `permissions: contents: read` per job and write only on the release job.
 
@@ -101,11 +103,11 @@ Fix: a `rules` block in `balance.json` (or one `const` module), same values.
 `src/menus.rs:265,273,277,309,704` (gem names, "Frostfire + Ember Crown + Brilliant Ruby makes Inferno", enemy names, quality order), `src/ui.rs:1920,1924` ("Amethyst or Obsidian Eye"). `src/mesh.rs:176-224` picks the gem mesh by string name and falls back to the Diamond shape for any other name. Renaming or adding a gem or special in `balance.json` leaves stale help text and a wrong mesh, silently. The test at `src/ui.rs:2863` shows that recipes themselves are read from data, which is good.
 Fix: generate the recipe and quality text from `bal`, or add a data-consistency test that checks the names these strings mention exist. Add a `mesh` key per gem in the data.
 
-**A-08 [CR] Gold-spending actions skip the `hold` guard that `place` and `keep` have.**
+**A-08 [CR] Gold-spending actions skip the `hold` guard that `place` and `keep` have.** **Fixed.**
 `core/src/game.rs:1097 (forge), 1125, 1147, 1176, 1285, 1307` versus `872` and `929`. `hold` is the paused-Race "no planning on a stopped clock" flag. `forge` from the Choose phase also calls `start_wave` (`game.rs:1112-1114`). Whether the UI lets a player reach these while paused was **not verified**; the guard belongs in core either way.
 Fix: early-return with the same flash and `Event::Error` when `self.hold`.
 
-**A-09 [CR] A few `unwrap` and `expect` calls can abort the game.**
+**A-09 [CR] A few `unwrap` and `expect` calls can abort the game.** **Fixed.**
 - `game.rs:1940`: `partial_cmp(...).unwrap()` in chain targeting panics on NaN positions.
 - `game.rs:772`: `expect("route must stay open")` in `board_changed`; unreachable today thanks to `can_place`, but it relies on A-03's invariants.
 - `race.rs:201`: `h.join().expect("rival thread panicked")` takes the whole game down if a rival's thread panics.
@@ -128,7 +130,7 @@ Fix: reuse scratch Vecs held on `Game`/`Scene`; return `&str` or an index from `
 `available_recipes`, `near_recipes`, `recut_paths` (each builds an ingredient pool) are called from `ui.rs:1133-1136, 1485-1493, 2353-2362, 2391`, `view.rs:1733` and the tip conditions `menus.rs:690`. The wave forecast is already keyed by a board hash and runs off-thread (`src/forecast.rs`), which is the right pattern.
 Fix: cache these three results on `Game` keyed by `rev` plus gold and phase, or in `UiState`.
 
-**A-14 [PF] `std::env::var_os("FACET3D_*")` is evaluated every frame inside the UI system.**
+**A-14 [PF] `std::env::var_os("FACET3D_*")` is evaluated every frame inside the UI system.** **Fixed.**
 `src/ui.rs:652, 656, 660, 761` (env check first, state check after) and `834`. Each lookup takes the environment lock and allocates.
 Fix: read them once into a `OnceLock` (the `no_ui()` helper at `main.rs:402` already does this).
 
@@ -147,7 +149,7 @@ Fix: wrap the updater overrides in `cfg(debug_assertions)` or an explicit `--dev
 `core/src/data.rs:386-394, 9, 112`. A shipped game launched from a folder with a `data/balance.json` plays that file instead of the embedded one (errors fall back to embedded and show a message). Harmless for single-player, but the behavior differs by launch directory.
 Fix: gate the CWD lookup on `cfg(debug_assertions)` or an env var.
 
-**A-19 [SC] Settings are not range-checked on load.**
+**A-19 [SC] Settings are not range-checked on load.** **Fixed.**
 `core/src/save.rs:55-80`. `music_volume` and `sfx_volume` come straight from JSON; sfx is multiplied by 1.25 (`audio.rs:569`) with no clamp. `ui_scale` is clamped where used (`ui.rs:117`). A hand-edited value can be extremely loud.
 Fix: clamp to 0..1 in `Save::load` or `apply_settings`.
 
@@ -158,13 +160,13 @@ Fix: clamp to 0..1 in `Save::load` or `apply_settings`.
 `cargo audit` and `cargo outdated` are not installed. From `Cargo.lock`: bevy 0.20.1, bevy_egui 0.43.1, egui 0.36.2, rodio 0.22.2, ureq 3.5.2, rustls 0.23.46, rustls-webpki 0.103.17, sha2 0.10.9, zip 9.8.2, serde_json 1.0.154. `Cargo.lock` is tracked and CI builds `--locked` (good). **Unverified**: any advisory status.
 Fix: with the developer's approval, install `cargo-audit` once and run it.
 
-**A-22 [HY] CI runs fewer tests than exist.**
+**A-22 [HY] CI runs fewer tests than exist.** **Fixed.**
 `release.yml:25` runs `cargo test --release --locked -p facet-core` only. The 10 tests in the `facet` crate (updater version parsing, audio, nav, glyph, ui) and the Windows job (`release.yml:34-50`) run none. Fix: `cargo test --release --locked --workspace` on Linux.
 
-**A-23 [HY] No direct tests for `path.rs` or `rng.rs`.**
+**A-23 [HY] No direct tests for `path.rs` or `rng.rs`.** **Fixed.**
 Counted `#[test]` per file: none in `core/src/path.rs`, `data.rs`, `rng.rs`, `view.rs`, `main.rs`. A* is covered indirectly by `maps_are_valid`, `full_board` and the bot runs. Fix: a handful of unit tests (unreachable goal, diagonal corner cutting, multi-waypoint chain).
 
-**A-24 [HY] `.gitignore` gaps.**
+**A-24 [HY] `.gitignore` gaps.** **Fixed.**
 Covers `target/`, `dist/`, `Reference/`, `.run/`, `*.bak`, `__pycache__/`. Missing: `.claude/settings.local.json` (the project instructions say never to commit it; the file does not exist now), editor folders (`.idea/`, `.vscode/`), `.DS_Store`. Engine caches are not an issue for Bevy. Fix: add those lines.
 
 **A-25 [HY] Repository weight and loose objects.**
@@ -174,10 +176,10 @@ Fix: run `git gc` once (harmless). Whether to move music to LFS or keep the clas
 **A-26 [HY] 16 unreferenced sfx files (about 170 KB).**
 `assets/sfx/`: bong_001, bookClose, bookOpen, confirmation_003, doorClose_1, glass_002, impactGlass_medium_000/001/002, impactPunch_heavy_000, maximize_001, maximize_006, pluck_001, pluck_002, select_001, select_002. Found by a name search of `src/`, `core/src/`, `data/`. Not exhaustive for names built at runtime (`audio.rs:392` builds paths from a list, which I matched by name). Fix: delete if the sound set is final, otherwise ignore.
 
-**A-27 [CR] Map file writes are not atomic.**
+**A-27 [CR] Map file writes are not atomic.** **Fixed.**
 `core/src/data.rs:53-80`. `std::fs::write` straight to `maps.json` (a `.bak` copy is made first). `save.json` and `run.json` use temp plus rename. Fix: same temp-and-rename pattern.
 
-**A-28 [CH] Small leftovers.**
+**A-28 [CH] Small leftovers.** **Fixed.**
 - `core/src/rng.rs:51`: "matches macroquad's semantics" (macroquad is gone; nothing else refers to it).
 - `scripts/music/render.py:7` hardcodes `/home/austin/Downloads/Projects/Gem TD/Reference/...`.
 - The asset import scripts (`scripts/convert.py`, `fixweights.py`, `import_ultimate.py`) depend on untracked `Reference/`.
@@ -185,7 +187,7 @@ Fix: run `git gc` once (harmless). Whether to move music to LFS or keep the clas
 - Five dev examples under `core/examples/` and `core/src/bin/bench.rs` are fine but undocumented outside README.
 Fix: edit the comment and path (take the path from an argument); leave the rest.
 
-**A-29 [CH] The three-way "do I own these ingredients" logic is written three times.**
+**A-29 [CH] The three-way "do I own these ingredients" logic is written three times.** **Fixed.**
 `recipe_ingredients_in`, `near_recipes` and the closure in `recut_paths` (`game.rs:1004-1070, 1204-1240`) each match a recipe against a multiset of towers. Fix: one helper. Low priority; all three are covered by tests (`recut_completes_a_recipe`).
 
 ## 4. Checked and found fine (so they are not re-audited)

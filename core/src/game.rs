@@ -882,10 +882,17 @@ impl Game {
         0
     }
 
-    pub fn place(&mut self, c: Cell) {
+    /// True, with a flash and an error sound, when a paused Race forbids building and spending.
+    fn on_hold(&mut self) -> bool {
         if self.hold {
             self.flash("Paused: the race clock is stopped");
             self.events.push(Event::Error);
+        }
+        self.hold
+    }
+
+    pub fn place(&mut self, c: Cell) {
+        if self.on_hold() {
             return;
         }
         if let Err(e) = self.can_place(c) {
@@ -940,9 +947,7 @@ impl Game {
     /// Keep the selected fresh gem (optionally upgrading it by combining identical ones).
     /// Every other fresh gem turns to rock and the wave begins.
     pub fn keep(&mut self, combine: bool) {
-        if self.hold {
-            self.flash("Paused: the race clock is stopped");
-            self.events.push(Event::Error);
+        if self.on_hold() {
             return;
         }
         let Some(sel) = self.selected else { return };
@@ -1113,6 +1118,9 @@ impl Game {
     }
 
     pub fn forge(&mut self, r: usize, sel: usize) {
+        if self.on_hold() {
+            return;
+        }
         let Some(ings) = self.recipe_ingredients(r, sel) else { return };
         let used_fresh = ings.iter().any(|&i| self.tower(i).is_some_and(|t| t.fresh));
         for &i in &ings[1..] {
@@ -1141,6 +1149,9 @@ impl Game {
     }
 
     pub fn buy_luck(&mut self) {
+        if self.on_hold() {
+            return;
+        }
         let Some(cost) = self.luck_cost() else { return };
         if self.gold < cost {
             self.flash("Not enough gold");
@@ -1163,6 +1174,9 @@ impl Game {
     }
 
     pub fn refine(&mut self, i: usize) {
+        if self.on_hold() {
+            return;
+        }
         let Some(cost) = self.refine_cost(i) else { return };
         if self.gold < cost {
             self.flash("Not enough gold");
@@ -1192,6 +1206,9 @@ impl Game {
     }
 
     pub fn recut(&mut self, i: usize) {
+        if self.on_hold() {
+            return;
+        }
         let Some(cost) = self.recut_cost(i) else { return };
         if self.gold < cost {
             self.flash("Not enough gold");
@@ -1295,6 +1312,9 @@ impl Game {
     }
 
     pub fn upgrade_special(&mut self, i: usize) {
+        if self.on_hold() {
+            return;
+        }
         let Some(cost) = self.special_upgrade_cost(i) else { return };
         if self.gold < cost {
             self.flash("Not enough gold");
@@ -1317,6 +1337,9 @@ impl Game {
     }
 
     pub fn remove_rock(&mut self, i: usize) {
+        if self.on_hold() {
+            return;
+        }
         if !self.is_rock(i) || !self.between_waves() {
             return;
         }
@@ -2300,6 +2323,31 @@ mod tests {
         let m = &bal.special_level_mult;
         let gains: Vec<f32> = m.windows(2).map(|w| w[1] / w[0]).collect();
         assert!(gains[2] < gains[1] && gains[3] < gains[2], "mastery adds less each level: {gains:?}");
+    }
+
+    #[test]
+    fn paused_race_blocks_spending() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::new(bal, map, 0);
+        let free: Vec<usize> = (0..g.grid.len()).filter(|&i| matches!(g.grid[i], Occ::Empty)).take(3).collect();
+        g.grid[free[0]] = Occ::Tower(Tower::new(Kind::Gem(0), 1, false));
+        g.grid[free[1]] = Occ::Tower(Tower::new(Kind::Special(0), 0, false));
+        g.grid[free[2]] = Occ::Rock;
+        g.gold = 10_000;
+        g.hold = true;
+        g.upgrade(free[0]);
+        g.recut(free[0]);
+        g.upgrade(free[1]);
+        g.remove_rock(free[2]);
+        g.buy_luck();
+        assert_eq!(g.gold, 10_000, "nothing spent while the race clock is stopped");
+        assert_eq!(g.tower(free[0]).unwrap().rank, 1);
+        assert_eq!(g.tower(free[1]).unwrap().rank, 0);
+        assert!(g.is_rock(free[2]));
+        g.hold = false;
+        g.upgrade(free[0]);
+        assert_eq!(g.tower(free[0]).unwrap().rank, 2, "spending works again once unpaused");
     }
 
     #[test]

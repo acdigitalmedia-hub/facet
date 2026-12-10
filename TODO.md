@@ -122,7 +122,7 @@ Check items off as they land. Newest decisions go in "Notes" at the bottom.
       gem that could both combine and forge no longer combines by accident; while choosing, the
       cursor selects the new gem it's on so the prompts match
 - [x] Playtest a race: fair rivals (user, 2026-12-04)
-- [x] Expert deeper maze search (Gen 1 phase 1.1, T4 `9a9b68c`): Normal wins 47/45/26 of 48 at
+- [x] Expert deeper maze search (`9a9b68c`): Normal wins 47/45/26 of 48 at
       20/40/50 (was 47/39/16), seeds 7-18 92/76/32 of 96 (was 90/66/28); Mazer unchanged;
       Expert 50-wave decisions 33.1 ms mean / 151 ms max (budget 74 / 352). `docs/bench/README.md`
 - [x] Later: race records (wins vs each skill)
@@ -322,8 +322,8 @@ default camera) and gems (bloom flattened them into bright discs).
 - [x] Boss death: flash, pillar, two rings, embers and a shower of gold coins; ordinary
       kills toss 3 coins (cap 24 kills' worth a frame)
 - [x] Forge: flare, sparks spiralling up, taller pillar, two rings; combines get a flare
-- [x] Playtest round 2, on the Deck too (frame rate in busy late waves) (v0.1.16, phase 1.4)
-- [ ] Playtest the v0.1.16 bot races (Amateur, Proficient, Expert at 20 and 40 waves; deferred in phase 1.4 T4)
+- [x] Playtest round 2, on the Deck too (frame rate in busy late waves) (v0.1.16)
+- [ ] Playtest the v0.1.16 bot races (Amateur, Proficient, Expert at 20 and 40 waves)
 
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
@@ -342,7 +342,7 @@ default camera) and gems (bloom flattened them into bright discs).
 - Debug runs (any FACET3D_* env var) never write records.
 - Playtest feedback so far: Coil Normal lost at wave 20 (Hydra); synth audio replaced; likes 3D.
 - Crossroads got easier after the extra checkpoint (bot 6/6 on Normal) – watch in playtests.
-- Bot ladder (gen1 phase 1.2, docs/bench/gen1-phase1.2): Proficient spot coverage weight 0.15 -> 0.0. Wins /48 at 20/40/50: Amateur 24/5/2, Proficient 37/8/1, Expert 47/45/26, Mazer 48/35/6; seeds 7-18 /96 at 20/40: Amateur 52/3, Proficient 79/29, Expert 92/76, Mazer 95/49.
+- Bot ladder (v0.1.16, docs/bench/gen1-phase1.2): Proficient spot coverage weight 0.15 -> 0.0. Wins /48 at 20/40/50: Amateur 24/5/2, Proficient 37/8/1, Expert 47/45/26, Mazer 48/35/6; seeds 7-18 /96 at 20/40: Amateur 52/3, Proficient 79/29, Expert 92/76, Mazer 95/49.
 
 ## 26. Music less repetitive (2026-12-05)
 User: the openings of the build and wave tracks repeat every phase (worse at 4x/8x, where a
@@ -357,5 +357,5 @@ wave lasts seconds).
       with Symphonia that buffer plays nothing (rodio 0.22). Fixed with our own looping source
       (`audio::Music`: a fresh decoder at the end, seekable); tests check that every file
       decodes fully and that a loop still has sound
-- [x] Playtest the fix (v0.1.16, phase 1.4)
-- v0.1.16 (Gen 1): audit fixes A-01..A-29, endless Last One Standing (R8), 50-wave runs (R9), bot changes (R16), New Run redesign (R17), Expert maze spot (R26), Proficient weight 0.0 (R27), race records per rival.
+- [x] Playtest the fix (v0.1.16)
+- v0.1.16: audit fixes (12 of 29; status in AUDIT.md), endless Last One Standing, 50-wave runs, bot changes, New Run redesign, Expert maze spot, Proficient coverage weight 0.0, race records per rival.
