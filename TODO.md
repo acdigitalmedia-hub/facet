@@ -322,7 +322,8 @@ default camera) and gems (bloom flattened them into bright discs).
 - [x] Boss death: flash, pillar, two rings, embers and a shower of gold coins; ordinary
       kills toss 3 coins (cap 24 kills' worth a frame)
 - [x] Forge: flare, sparks spiralling up, taller pillar, two rings; combines get a flare
-- [ ] Playtest round 2, on the Deck too (frame rate in busy late waves)
+- [x] Playtest round 2, on the Deck too (frame rate in busy late waves) (v0.1.16, phase 1.4)
+- [ ] Playtest the v0.1.16 bot races (Amateur, Proficient, Expert at 20 and 40 waves; deferred in phase 1.4 T4)
 
 ## Done
 - [x] M1–M3: core loop, recipes/specials, bosses, difficulties, endless, synth audio, records (2D)
@@ -356,5 +357,5 @@ wave lasts seconds).
       with Symphonia that buffer plays nothing (rodio 0.22). Fixed with our own looping source
       (`audio::Music`: a fresh decoder at the end, seekable); tests check that every file
       decodes fully and that a loop still has sound
-- [ ] Playtest the fix
+- [x] Playtest the fix (v0.1.16, phase 1.4)
 - v0.1.16 (Gen 1): audit fixes A-01..A-29, endless Last One Standing (R8), 50-wave runs (R9), bot changes (R16), New Run redesign (R17), Expert maze spot (R26), Proficient weight 0.0 (R27), race records per rival.
