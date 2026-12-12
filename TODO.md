@@ -359,3 +359,19 @@ wave lasts seconds).
       decodes fully and that a loop still has sound
 - [x] Playtest the fix (v0.1.16)
 - v0.1.16: audit fixes (12 of 29; status in AUDIT.md), endless Last One Standing, 50-wave runs, bot changes, New Run redesign, Expert maze spot, Proficient coverage weight 0.0, race records per rival.
+
+## 27. Readable board, first minutes, late-game specials (2026-12-11)
+- [x] Towers stand out from rocks: pedestals tinted with the tower's color, a soft glow on the
+      ground around them, gems about a quarter larger
+- [x] Preset views fit the board to the view left of the side panel (ultrawide too) and
+      reframe on resize unless the camera was moved
+- [x] Settings → Interface size → Auto (default): grows with the window's height up to 150%
+- [x] No forecast alarm on an empty board or in the first two build rounds; the panel explains
+      the forecast instead
+- [x] Four more first-game tips: forecast, emergency powers, upgrading specials, targeting
+- [x] New specials: Wayfinder (+5% per road cell in range), Bloodstone (+1% per kill, up to
+      +150%), Skyreaver (ascended anti-air); bench in docs/bench/v0.1.17
+- [x] A paused Race blocks every gold spend, not only placing and keeping
+- [ ] Playtest v0.1.17: board readability (gems vs rocks, framing on the ultrawide and the
+      Deck), Auto interface size, the new tips, and the three new specials
+- v0.1.17: readable board, Auto interface size, gentler first minutes, three new specials.
