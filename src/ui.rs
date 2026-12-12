@@ -1673,7 +1673,10 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                 if !wi.desc.is_empty() {
                     small(ui, &wi.desc, if wi.boss { BAD } else { INFO });
                 }
-                if g.phase != Phase::Wave
+                if g.phase != Phase::Wave && !forecast_ready(g) {
+                    ui.add_space(3.0);
+                    small(ui, "Forecast: once you've kept a gem, this plays each coming wave against your board and shows the lives it would cost.", DIM);
+                } else if g.phase != Phase::Wave
                     && let Some((f, fresh)) = st.forecast.get(g.wave)
                 {
                     ui.add_space(3.0);
@@ -1709,7 +1712,9 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                             } else if wi.elite {
                                 ui.label(RichText::new("ELITE").size(12.0).color(GOLD));
                             }
-                            if let Some((f, fresh)) = st.forecast.get(w) {
+                            if forecast_ready(g)
+                                && let Some((f, fresh)) = st.forecast.get(w)
+                            {
                                 let (txt, col) = if f.safe() { ("holds".to_string(), GOOD) } else { (format!("−{} {}", f.lives, if f.lives == 1 { "life" } else { "lives" }), if f.lives >= g.lives { BAD } else { GOLD }) };
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(RichText::new(txt).size(12.5).color(if fresh { col } else { alpha(col, 0.5) }));
@@ -1721,7 +1726,9 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                         if !wi.desc.is_empty() {
                             tip = format!("{tip}\n{}", wi.desc);
                         }
-                        if let Some((f, _)) = st.forecast.get(w) {
+                        if forecast_ready(g)
+                            && let Some((f, _)) = st.forecast.get(w)
+                        {
                             tip = format!("{tip}\n\n{}", forecast_head(g, f).0);
                             if let Some(a) = forecast_advice(g, f) {
                                 tip = format!("{tip}\n{a}");
@@ -2000,6 +2007,11 @@ pub(crate) fn toasts(ctx: &egui::Context, st: &mut UiState, audio: &mut crate::a
         trophy_icon(&painter, c, r, Some(a.tier));
     }
     ctx.request_repaint();
+}
+
+/// Whether forecasts are worth showing: an empty board loses every wave, which says nothing.
+fn forecast_ready(g: &Game) -> bool {
+    g.grid.iter().any(|o| matches!(o, facet_core::game::Occ::Tower(_)))
 }
 
 /// The forecast's verdict in a few words, and its colour.
@@ -2462,7 +2474,9 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
     let ready = g.available_recipes();
     // A coming wave the board can't handle for a reason you can prepare for (detection,
     // anti-air), or one that would end the run: the nearest such wave.
-    let threat = (g.wave..g.wave + crate::forecast::AHEAD).find_map(|w| {
+    // Quiet for the first two build rounds: a new board can't answer far-off waves yet.
+    let early = g.wave < 2 || !forecast_ready(g);
+    let threat = (g.wave..g.wave + crate::forecast::AHEAD).filter(|_| !early).find_map(|w| {
         let (f, fresh) = fc.get(w)?;
         let prep = !matches!(f.gap, Some(facet_core::game::Gap::Damage) | None);
         (fresh && !f.safe() && (prep || f.lives >= g.lives)).then(|| f.clone())

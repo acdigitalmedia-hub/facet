@@ -710,6 +710,26 @@ const TIPS: &[Tip] = &[
         when: |g| g.phase != Phase::Wave && g.wave_info(g.wave).boss,
     },
     Tip {
+        id: "forecast",
+        text: "The side panel's Next Wave forecast plays the coming waves against your board as it stands. Red means lives lost, with a hint at what's missing: more damage, anti-air or detection.",
+        when: |g| g.phase == Phase::Build && g.wave >= 2 && g.grid.iter().any(|o| matches!(o, Occ::Tower(_))),
+    },
+    Tip {
+        id: "powers",
+        text: "Things going wrong? The emergency powers on the bottom bar {5|Y} spend gold during a wave: Starfall, Frost, Revealing Light and Skyhook, each once per wave.",
+        when: |g| g.phase == Phase::Wave && g.wave >= 3 && g.gold >= g.power_price(facet_core::game::Power::Frost),
+    },
+    Tip {
+        id: "special_up",
+        text: "Special towers grow stronger with gold: select one and Upgrade {L|X}. Levels 4 and 5 are Mastery.",
+        when: |g| g.phase == Phase::Build && (0..g.grid.len()).any(|i| matches!(g.tower(i).map(|t| t.kind), Some(Kind::Special(_))) && g.upgrade_cost(i).is_some_and(|c| g.gold >= c)),
+    },
+    Tip {
+        id: "target",
+        text: "Select a tower to choose what it shoots at: First, Last, Strongest or Weakest {T|}. Strongest gangs your towers up on bosses.",
+        when: |g| g.phase == Phase::Build && g.wave >= 6,
+    },
+    Tip {
         id: "rocks",
         text: "Rocks can be removed between waves: select one, then Remove {X|X}. Handy for fixing a maze or making room.",
         when: |g| g.phase == Phase::Build && g.wave >= 3 && g.grid.iter().any(|o| matches!(o, Occ::Rock)),
