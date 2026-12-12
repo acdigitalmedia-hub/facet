@@ -317,7 +317,8 @@ pub fn gamepad(
     // R3: normal view ↔ top-down (each centred on the board).
     if pressed(B::RightThumb) {
         rig.top = !rig.top;
-        rig.target = Some(view_preset(w as f32, h as f32, rig.top));
+        rig.target = Some(view_preset(w as f32, h as f32, rig.top, rig.aspect));
+        rig.manual = false;
     }
     // L3 (or the D-pad's left / right): racing, watch the rivals' boards in turn.
     if pressed(B::LeftThumb) && rivals > 0 {
@@ -339,6 +340,7 @@ pub fn gamepad(
         let pull = off.normalize() * (off.length() - slack) * (1.0 - (-dt * 6.0).exp());
         rig.focus += pull;
         rig.target = None;
+        rig.manual = true;
     }
 }
 
@@ -348,15 +350,17 @@ fn stick_camera(rig: &mut CamRig, right: Vec2, w: f32, h: f32, dt: f32) {
     if right.x.abs() > 0.15 {
         rig.yaw -= right.x * 2.2 * dt;
         rig.target = None;
+        rig.manual = true;
     }
     if right.y.abs() > 0.15 {
         rig.dist = (rig.dist * (1.0 - right.y * 1.4 * dt)).clamp(6.0, 90.0);
         if !rig.top {
             // Through the default view's angle (58°) at its distance.
-            let (_, _, pitch, dist) = view_preset(w, h, false);
+            let (_, _, pitch, dist) = view_preset(w, h, false, rig.aspect);
             rig.pitch = (pitch - 0.46 + rig.dist / dist * 0.46).clamp(0.5, 1.3);
         }
         rig.target = None;
+        rig.manual = true;
     }
 }
 
@@ -385,7 +389,8 @@ fn watching(sim: &mut Sim, st: &mut UiState, rig: &mut CamRig, pressed: impl Fn(
     let (w, h) = (sim.game.map.w as f32, sim.game.map.h as f32);
     if pressed(B::RightThumb) {
         rig.top = !rig.top;
-        rig.target = Some(view_preset(w, h, rig.top));
+        rig.target = Some(view_preset(w, h, rig.top, rig.aspect));
+        rig.manual = false;
     }
     if let Some(v) = pad.dpad.step(dpad, dt, 0.35) {
         match (v.x, v.y) {
@@ -404,6 +409,7 @@ fn watching(sim: &mut Sim, st: &mut UiState, rig: &mut CamRig, pressed: impl Fn(
         rig.focus.x = rig.focus.x.clamp(0.0, w);
         rig.focus.z = rig.focus.z.clamp(0.0, h);
         rig.target = None;
+        rig.manual = true;
     }
 }
 

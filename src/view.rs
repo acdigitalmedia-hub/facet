@@ -79,6 +79,10 @@ pub struct Gfx {
     standing_stone: Handle<Mesh>,
     swirl: Handle<Mesh>,
     rune_ring: Handle<Mesh>,
+    /// A tower's ground disc and its brighter edge, in the tower's color: towers stand out
+    /// from the rocks of the maze at a glance.
+    socket: Handle<Mesh>,
+    socket_edge: Handle<Mesh>,
     pub(crate) sphere: Handle<Mesh>,
     pub(crate) cube: Handle<Mesh>,
     shock: Handle<Mesh>,
@@ -119,6 +123,8 @@ impl Gfx {
             standing_stone: meshes.add(mesh::standing_stone(4)),
             swirl: meshes.add(mesh::annulus(0.12, 0.42, 18, true)),
             rune_ring: meshes.add(mesh::annulus(0.3, 0.36, 24, true)),
+            socket: meshes.add(mesh::annulus(0.0, 0.47, 32, false)),
+            socket_edge: meshes.add(mesh::annulus(0.47, 0.6, 32, false)),
             sphere: meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap()),
             cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
             shock: meshes.add(mesh::annulus(0.82, 1.0, 40, false)),
@@ -211,6 +217,14 @@ impl Gfx {
                         ..default()
                         }
                     }
+                    // Stone tinted with a tower's color (gem pedestals), so towers stand out
+                    // from the gray rocks of the maze.
+                    7 => StandardMaterial {
+                        base_color: Color::srgb(0.55 + 0.45 * c.r, 0.55 + 0.45 * c.g, 0.55 + 0.45 * c.b),
+                        perceptual_roughness: 0.85,
+                        emissive: LinearRgba::rgb(l.red * glow, l.green * glow, l.blue * glow),
+                        ..default()
+                    },
                     // Very faint mist (marsh fog banks).
                     5 => StandardMaterial {
                         base_color: base.with_alpha(0.028),
@@ -362,8 +376,11 @@ pub fn build_map(
     scenery(commands, g, &th, &terrain, gfx, meshes, mats);
     checkpoints(commands, g, &terrain, gfx, mats);
 
-    rig.set(crate::view_preset(g.map.w as f32, g.map.h as f32, false));
+    let aspect = rig.aspect;
+    rig.set(crate::view_preset(g.map.w as f32, g.map.h as f32, false, aspect));
     rig.target = None;
+    rig.manual = false;
+    rig.top = false;
     // Debug: FACET3D_CAM="x,z,dist,pitch,yaw" (degrees) for screenshots.
     if let Ok(v) = std::env::var("FACET3D_CAM") {
         let f: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
@@ -1327,15 +1344,20 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
             let phase = rnd(cx, cy, 2) * TAU;
             let mut root = commands.spawn((Transform::from_translation(pos), Visibility::default(), Board));
             let mut gem_entity = None;
+            let (disc, edge) = (gfx.mat(mats, col, 6, 0.3), gfx.mat(mats, col, 6, 0.45));
+            root.with_children(|p| {
+                p.spawn((Mesh3d(gfx.socket.clone()), MeshMaterial3d(disc), Transform::from_xyz(0.0, 0.03, 0.0), NotShadowCaster));
+                p.spawn((Mesh3d(gfx.socket_edge.clone()), MeshMaterial3d(edge), Transform::from_xyz(0.0, 0.035, 0.0), NotShadowCaster));
+            });
             match t.kind {
                 Kind::Gem(n) => {
                     let tier = t.rank;
                     let gem_mat = gfx.mat(mats, col, 0, glow_for(col, tier_glow(tier)));
-                    let size = 0.28 + 0.045 * tier as f32;
+                    let size = 0.36 + 0.045 * tier as f32;
                     let gem_mesh = gfx.gems[n.min(gfx.gems.len() - 1)].clone();
                     let rim = gfx.metals[tier.min(4)].clone();
                     root.with_children(|p| {
-                        p.spawn((Mesh3d(gfx.pedestal.clone()), MeshMaterial3d(gfx.matte.clone()), Transform::default()));
+                        p.spawn((Mesh3d(gfx.pedestal.clone()), MeshMaterial3d(gfx.mat(mats, col, 7, 0.08)), Transform::default()));
                         p.spawn((Mesh3d(gfx.rim.clone()), MeshMaterial3d(rim), Transform::default()));
                         let ge = p.spawn((
                             Mesh3d(gem_mesh),
@@ -1401,7 +1423,7 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
                                 NotShadowCaster,
                             ));
                         }
-                        p.spawn((Mesh3d(gfx.special_base.clone()), MeshMaterial3d(gfx.matte.clone()), Transform::default()));
+                        p.spawn((Mesh3d(gfx.special_base.clone()), MeshMaterial3d(gfx.mat(mats, col, 7, 0.12)), Transform::default()));
                         p.spawn((Mesh3d(gfx.rim.clone()), MeshMaterial3d(gfx.metals[3].clone()), Transform::from_xyz(0.0, 0.26, 0.0).with_scale(Vec3::new(0.95, 1.0, 0.95))));
                         p.spawn((
                             Mesh3d(gfx.special_crystal.clone()),

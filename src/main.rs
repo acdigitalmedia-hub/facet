@@ -523,6 +523,12 @@ pub struct CamRig {
     pub target: Option<(Vec3, f32, f32, f32)>,
     /// Which preset was chosen last (false: angled, true: top-down).
     pub top: bool,
+    /// Width over height of the board view while playing (left of the side panel), for
+    /// framing the presets. 0 until the first frame.
+    pub aspect: f32,
+    /// The player has moved the camera since the last preset view: a change of window or
+    /// panel size then leaves it alone instead of reframing the board.
+    pub manual: bool,
 }
 
 impl CamRig {
@@ -531,15 +537,53 @@ impl CamRig {
     }
 }
 
-/// The preset camera views: an angled overview, or straight down. Both frame the board.
-pub fn view_preset(w: f32, h: f32, top: bool) -> (Vec3, f32, f32, f32) {
-    let center = Vec3::new(w / 2.0, 0.0, h / 2.0);
-    let size = w.max(h * 1.25);
-    if top {
-        (center, 0.0, 1.53, size * 1.12)
-    } else {
-        (center + Vec3::new(0.0, 0.0, h * 0.04), 0.0, 58f32.to_radians(), size * 1.12)
+/// The preset camera views: an angled overview, or straight down. Both frame the board as
+/// tightly as the view allows (`aspect`: the board view's width over height), centred on screen.
+pub fn view_preset(w: f32, h: f32, top: bool, aspect: f32) -> (Vec3, f32, f32, f32) {
+    let aspect = if aspect > 0.1 { aspect } else { 16.0 / 9.0 };
+    let pitch = if top { 1.53 } else { 58f32.to_radians() };
+    let (focus, dist) = fit_board(w, h, pitch, aspect);
+    (focus, 0.0, pitch, dist)
+}
+
+/// Finds a focus and distance at which the board's corners (and a little height for towers)
+/// fill the view with a small margin. Bevy's default 45° vertical field of view.
+fn fit_board(w: f32, h: f32, pitch: f32, aspect: f32) -> (Vec3, f32) {
+    let tan = (std::f32::consts::FRAC_PI_4 / 2.0).tan();
+    let dir = Vec3::new(0.0, pitch.sin(), pitch.cos());
+    let pts: Vec<Vec3> = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]
+        .iter()
+        .flat_map(|&(x, z)| [Vec3::new(x, 0.0, z), Vec3::new(x, 1.2, z)])
+        .collect();
+    // Screen extents (normalized device coordinates) of the board from a camera setup.
+    let extents = |focus: Vec3, dist: f32| {
+        let eye = focus + dir * dist;
+        let f = (focus - eye).normalize();
+        let r = f.cross(Vec3::Y).normalize();
+        let u = r.cross(f);
+        let (mut x, mut lo, mut hi) = (0f32, f32::MAX, f32::MIN);
+        for p in &pts {
+            let d = *p - eye;
+            let z = d.dot(f).max(0.01);
+            x = x.max((d.dot(r) / (z * tan * aspect)).abs());
+            let y = d.dot(u) / (z * tan);
+            lo = lo.min(y);
+            hi = hi.max(y);
+        }
+        (x, lo, hi)
+    };
+    const MARGIN: f32 = 0.9;
+    let mut focus = Vec3::new(w / 2.0, 0.0, h / 2.0);
+    let mut dist = w.max(h) * 1.2;
+    for _ in 0..60 {
+        let (x, lo, hi) = extents(focus, dist);
+        let need = x.max((hi - lo) / 2.0);
+        dist *= (need / MARGIN).powf(0.8);
+        // Positive mid: the board sits high on screen; move the focus away from the camera.
+        let mid = (hi + lo) / 2.0;
+        focus.z -= mid * dist * tan * 0.8 / pitch.sin().max(0.2);
     }
+    (focus, dist)
 }
 
 fn main() {
@@ -1288,12 +1332,14 @@ fn camera(
         let request = st.cam_request.take();
         if input.just_pressed(KeyCode::Home) || request == Some(false) {
             rig.top = false;
-            rig.target = Some(view_preset(w, h, false));
+            rig.target = Some(view_preset(w, h, false, rig.aspect));
+            rig.manual = false;
         }
         if input.just_pressed(KeyCode::KeyV) || request == Some(true) {
             let top = if request == Some(true) { true } else { !rig.top };
             rig.top = top;
-            rig.target = Some(view_preset(w, h, top));
+            rig.target = Some(view_preset(w, h, top, rig.aspect));
+            rig.manual = false;
         }
         let before = (rig.focus, rig.yaw, rig.pitch, rig.dist);
         let fwd = Vec3::new(-rig.yaw.sin(), 0.0, -rig.yaw.cos());
@@ -1341,6 +1387,7 @@ fn camera(
         // Any manual movement cancels an easing preset; otherwise ease towards it.
         if (rig.focus, rig.yaw, rig.pitch, rig.dist) != before {
             rig.target = None;
+            rig.manual = true;
         } else if let Some((f, yaw, pitch, dist)) = rig.target {
             let k = 1.0 - (-dt * 7.0).exp();
             let mut dy = (yaw - rig.yaw) % std::f32::consts::TAU;
@@ -1372,10 +1419,21 @@ fn camera(
 }
 
 /// While playing, the 3D view fills the space left of the side panel.
-fn viewport(sim: Res<Sim>, st: Res<UiState>, window: Query<&Window, With<PrimaryWindow>>, mut cam: Query<&mut Camera, With<Camera3d>>) {
+fn viewport(sim: Res<Sim>, st: Res<UiState>, window: Query<&Window, With<PrimaryWindow>>, mut cam: Query<&mut Camera, With<Camera3d>>, mut rig: ResMut<CamRig>) {
     let (Ok(win), Ok(mut cam)) = (window.single(), cam.single_mut()) else { return };
     let (w, h) = (win.physical_width(), win.physical_height());
     let ui_scale = ui::zoom(&sim, &st);
+    // The panel as it is while playing (the in-game UI scale), for framing the board.
+    let play_panel = if no_ui() { 0.0 } else { ui::panel_w(&sim.save.settings) * win.scale_factor() * sim.save.settings.ui_scale.clamp(0.75, 2.0) };
+    let aspect = (w as f32 - play_panel).max(1.0) / h.max(1) as f32;
+    if (aspect - rig.aspect).abs() > rig.aspect * 0.005 {
+        rig.aspect = aspect;
+        // Reframe the preset view for the new shape, unless the player has moved the camera.
+        if sim.screen == Screen::Playing && !rig.manual && sim.watch.is_none() {
+            let (mw, mh) = (sim.game.map.w as f32, sim.game.map.h as f32);
+            rig.target = Some(view_preset(mw, mh, rig.top, aspect));
+        }
+    }
     let panel = if sim.screen == Screen::Playing && !no_ui() { (ui::panel_w(&sim.save.settings) * win.scale_factor() * ui_scale) as u32 } else { 0 };
     let vw = w.saturating_sub(panel).max(1);
     let size = UVec2::new(vw, h.max(1));
