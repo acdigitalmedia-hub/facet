@@ -113,3 +113,23 @@ Wins, after (phase 1.1 / 1.2-before):
 | Mazer | seeds 7-18 /96 | 95 (95) | 49 (49) | - |
 
 Ladder (R23): at 20 waves Proficient 37 is inside [Amateur+8 = 32, Expert-5 = 42]; at 40 waves Amateur < Proficient < Expert on both sets (5 < 8 < 45; 3 < 29 < 76).
+
+## v0.1.17: three new specials (Wayfinder, Bloodstone, Skyreaver)
+
+- Files: all6-len{20,40,50}, `--skill amateur,proficient,expert,mazer --diff 0 --maps all --seeds 6`, run on
+  the working tree after `commit.txt` with the new specials in `data/balance.json`.
+- Bots forge any recipe the moment it's ready, so new recipes change their play.
+
+Wins /48 at 20 / 40 / 50 (v0.1.16 in brackets):
+
+| skill | 20 | 40 | 50 |
+|---|---|---|---|
+| Amateur | 22 (24) | 0 (5) | 0 (2) |
+| Proficient | 36 (37) | 9 (8) | 4 (1) |
+| Expert | 47 (47) | 44 (45) | 25 (26) |
+| Mazer | 48 (48) | 32 (35) | 8 (6) |
+
+Amateur's 40-wave loss comes from Wayfinder (benched with each new special left out: without Wayfinder
+4/48, without Bloodstone or Skyreaver 0/48): Amateur forges it wherever its ingredients lie, often with
+little road in range. Wayfinder's base damage was raised (40 → 80, +5% per road cell instead of 6%) so a
+poorly placed one still pays for its gems; the ladder Amateur < Proficient < Expert holds at every length.

@@ -1,0 +1,19 @@
+map              |          Amateur            |         Proficient          |           Expert            |           Mazer           
+                 |  wins   median lives (won)  |  wins   median lives (won)  |  wins   median lives (won)  |  wins   median lives (won)
+Crossroads       |  3/6        20        16.3  |  5/6        20        11.8  |  5/6        20        17.8  |  6/6        20        17.7
+The Coil         |  4/6        20        19.0  |  6/6        20        16.8  |  6/6        20        19.7  |  6/6        20        19.2
+Hourglass        |  3/6        20        18.3  |  6/6        20        18.2  |  6/6        20        17.3  |  6/6        20        18.2
+Shattered Lakes  |  2/6        19         6.0  |  4/6        20        16.5  |  6/6        20        19.8  |  6/6        20        19.5
+Serpent Pass     |  2/6        16        14.0  |  5/6        20        16.0  |  6/6        20        19.8  |  6/6        20        19.0
+Riverbend        |  3/6        20        14.0  |  4/6        20        11.5  |  6/6        20        19.3  |  6/6        20        15.7
+The Crucible     |  5/6        20        13.8  |  2/6        19        10.5  |  6/6        20        20.0  |  6/6        20        14.5
+Frozen Crossing  |  0/6        15           -  |  4/6        20        12.0  |  6/6        20        19.7  |  6/6        20        11.2
+all              | 22/48       19        15.0  | 36/48       20        14.7  | 47/48       20        19.2  | 48/48       20        16.9
+(median = waves cleared; 20 = won)
+
+losses by wave:
+  Amateur    2 Runners ×1, 12 Broodmothers ×2, 13 Guardians ×1, 14 Flyers ×2, 15 Wraith ×2, 16 Warded ×4, 17 Shades ×7, 18 Flyers ×2, 19 Imps ×3, 20 Hydra ×2
+  Proficient 13 Guardians ×1, 14 Flyers ×1, 15 Wraith ×1, 16 Warded ×1, 17 Shades ×1, 18 Flyers ×4, 19 Imps ×1, 20 Hydra ×2
+  Expert     18 Flyers ×1
+  Mazer      none
+bot decisions: 22182, average 18.2 ms, slowest 159.3 ms

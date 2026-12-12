@@ -17,6 +17,8 @@ pub use powers::{HOOK_DAMAGE, HOOK_SECS, Power, STARFALL_RADIUS};
 
 pub const STEP: f32 = 1.0 / 60.0;
 pub const AURA_RANGE: f32 = 3.0;
+/// The most a growing tower (`growth`) gains from its kills: +150%.
+pub const GROWTH_CAP: f32 = 1.5;
 const PROJECTILE_SPEED: f32 = 14.0;
 const SLOW_DURATION: f32 = 2.0;
 const POISON_DURATION: f32 = 4.0;
@@ -241,6 +243,8 @@ pub struct Stats {
     pub detect: bool,
     pub burn: f32,
     pub bounty: f32,
+    pub road: f32,
+    pub growth: f32,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -741,7 +745,30 @@ impl Game {
             detect: d.detect,
             burn: d.burn * mult,
             bounty: d.bounty * mult.sqrt(),
+            road: d.road,
+            growth: d.growth,
         }
+    }
+
+    /// Road cells within `range` of tower cell `i`.
+    pub fn road_in_range(&self, i: usize, range: f32) -> usize {
+        let c = self.center(i);
+        self.route.iter().filter(|&&q| self.center(self.idx(q)).distance(c) <= range).count()
+    }
+
+    /// The damage multiplier tower `i` earns from where it stands (road in range) and what it
+    /// has done (kills); 1.0 for most towers.
+    pub fn earned_mult(&self, i: usize) -> f32 {
+        let Some(t) = self.tower(i) else { return 1.0 };
+        let s = self.stats(t);
+        let mut m = 1.0;
+        if s.road > 0.0 {
+            m += s.road * self.road_in_range(i, s.range) as f32;
+        }
+        if s.growth > 0.0 {
+            m += (s.growth * t.kills as f32).min(GROWTH_CAP);
+        }
+        m
     }
 
     /// Total aura damage bonus that tower `i` receives from other towers.
@@ -1802,7 +1829,7 @@ impl Game {
                     vel: Vec2::ZERO,
                     target: cr.id,
                     src: i,
-                    damage: s.damage * (1.0 + bonus),
+                    damage: s.damage * (1.0 + bonus) * self.earned_mult(i),
                     color: self.color(t.kind),
                     size,
                 });
@@ -2348,6 +2375,33 @@ mod tests {
         g.hold = false;
         g.upgrade(free[0]);
         assert_eq!(g.tower(free[0]).unwrap().rank, 2, "spending works again once unpaused");
+    }
+
+    #[test]
+    fn road_and_kills_raise_damage() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut g = Game::new(bal.clone(), map, 0);
+        let sp = |n: &str| bal.specials.iter().position(|s| s.name == n).unwrap();
+        // Wayfinder: beside the road it earns 5% per road cell in range; far from it, nothing.
+        let near = (0..g.grid.len()).find(|&i| matches!(g.grid[i], Occ::Empty) && g.road_in_range(i, 4.5) >= 5).unwrap();
+        g.grid[near] = Occ::Tower(Tower::new(Kind::Special(sp("Wayfinder")), 0, false));
+        let cells = g.road_in_range(near, g.stats(g.tower(near).unwrap()).range);
+        assert!((g.earned_mult(near) - (1.0 + 0.05 * cells as f32)).abs() < 1e-4);
+        // Bloodstone: +1% per kill, capped at +150%.
+        let other = (0..g.grid.len()).find(|&i| matches!(g.grid[i], Occ::Empty)).unwrap();
+        let mut t = Tower::new(Kind::Special(sp("Bloodstone")), 0, false);
+        t.kills = 40;
+        g.grid[other] = Occ::Tower(t);
+        assert!((g.earned_mult(other) - 1.4).abs() < 1e-4);
+        if let Occ::Tower(t) = &mut g.grid[other] {
+            t.kills = 1000;
+        }
+        assert!((g.earned_mult(other) - (1.0 + GROWTH_CAP)).abs() < 1e-4);
+        // Ordinary towers earn nothing.
+        let gem = (0..g.grid.len()).find(|&i| matches!(g.grid[i], Occ::Empty)).unwrap();
+        g.grid[gem] = Occ::Tower(Tower::new(Kind::Gem(0), 2, false));
+        assert_eq!(g.earned_mult(gem), 1.0);
     }
 
     #[test]

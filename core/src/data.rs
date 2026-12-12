@@ -200,6 +200,13 @@ pub struct TowerDef {
     /// Extra gold for each enemy this tower finishes off.
     #[serde(default)]
     pub bounty: f32,
+    /// Damage bonus per road cell in range (0.05 = +5% each): rewards a tower set where the
+    /// maze winds past it.
+    #[serde(default)]
+    pub road: f32,
+    /// Damage bonus per kill (0.01 = +1% each), up to `game::GROWTH_CAP`.
+    #[serde(default)]
+    pub growth: f32,
     pub detail: String,
     /// Specials only: ingredients as (gem or special name, tier index; ignored for specials).
     #[serde(default)]

@@ -456,6 +456,12 @@ pub(crate) fn effects_text(s: &Stats) -> String {
     if s.detect {
         v.push("Reveals invisible".into());
     }
+    if s.road > 0.0 {
+        v.push(format!("+{:.0}% damage per road cell in range", s.road * 100.0));
+    }
+    if s.growth > 0.0 {
+        v.push(format!("+{:.0}% damage per kill (up to +{:.0}%)", s.growth * 100.0, facet_core::game::GROWTH_CAP * 100.0));
+    }
     v.join("  ·  ")
 }
 
@@ -2669,8 +2675,9 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
         tower_icon(ui, g, &tw, 36.0);
         ui.vertical(|ui| {
             ui.label(RichText::new(g.tower_name(&tw)).family(bold()).size(17.0).color(lerp32(col, Color32::WHITE, 0.3)));
-            let bonus = g.aura_bonus(sel);
-            let dmg = if bonus > 0.0 { format!("Dmg {:.0} (+{:.0}%)", s.damage, bonus * 100.0) } else { format!("Dmg {:.0}", s.damage) };
+            // Auras from nearby towers, times what this tower earns from road and kills.
+            let bonus = (1.0 + g.aura_bonus(sel)) * g.earned_mult(sel) - 1.0;
+            let dmg = if bonus > 0.005 { format!("Dmg {:.0} (+{:.0}%)", s.damage, bonus * 100.0) } else { format!("Dmg {:.0}", s.damage) };
             small(ui, format!("{dmg}    Range {:.1}    {:.1}s", s.range, s.cooldown), TEXT);
             small(ui, reach_text(g, sel, &s), DIM);
         });
@@ -2800,7 +2807,11 @@ fn book(ctx: &egui::Context, g: &Game, view: Rect, _t: f32, open: &mut bool, cli
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(view.height() - 150.0).min_scrolled_height(view.height() - 150.0).show(ui, |ui| {
                     nav::scroll(ui);
-                    for (r, sp) in g.bal.specials.iter().enumerate() {
+                    // Regular specials first, then the ascended ones (data order keeps saves'
+                    // indexes, so later additions would otherwise trail the ascended).
+                    let mut order: Vec<(usize, &facet_core::data::TowerDef)> = g.bal.specials.iter().enumerate().collect();
+                    order.sort_by_key(|(r, sp)| (sp.ascended, *r));
+                    for (r, sp) in order {
                         let col = c32(rgb(sp.color));
                         let probe = Tower::new(Kind::Special(r), 0, false);
                         ui.separator();
@@ -3052,7 +3063,7 @@ mod forge_tests {
         for g in ["Ruby", "Sapphire", "Emerald", "Topaz", "Amethyst", "Diamond"] {
             assert!(bal.gems.iter().any(|d| d.name == g), "gem {g}");
         }
-        for s in ["Frostfire", "Ember Crown", "Inferno", "Obsidian Eye"] {
+        for s in ["Frostfire", "Ember Crown", "Inferno", "Obsidian Eye", "Wayfinder", "Bloodstone", "Skyreaver"] {
             assert!(bal.specials.iter().any(|d| d.name == s), "special {s}");
         }
         for q in ["Rough", "Cut", "Faceted", "Brilliant", "Radiant"] {

@@ -629,6 +629,90 @@
       "air_mult": 2.0,
       "detect": true,
       "detail": "Ascended. Sees and strikes anything on the field. Reveals invisible enemies."
+    },
+    {
+      "name": "Wayfinder",
+      "color": [
+        60,
+        205,
+        170
+      ],
+      "recipe": [
+        [
+          "Emerald",
+          2
+        ],
+        [
+          "Sapphire",
+          2
+        ],
+        [
+          "Diamond",
+          1
+        ]
+      ],
+      "damage": 80,
+      "cooldown": 0.8,
+      "range": 4.5,
+      "road": 0.05,
+      "detail": "Draws strength from the road: every cell of path within its range adds 5% damage. Build it where your maze winds."
+    },
+    {
+      "name": "Bloodstone",
+      "color": [
+        160,
+        25,
+        50
+      ],
+      "recipe": [
+        [
+          "Ruby",
+          2
+        ],
+        [
+          "Amethyst",
+          1
+        ],
+        [
+          "Emerald",
+          1
+        ]
+      ],
+      "damage": 75,
+      "cooldown": 0.7,
+      "range": 4.5,
+      "crit": 0.1,
+      "growth": 0.01,
+      "detail": "Feeds on its kills: each one adds 1% damage, up to +150%. Forge it early and it keeps growing."
+    },
+    {
+      "name": "Skyreaver",
+      "color": [
+        130,
+        110,
+        255
+      ],
+      "recipe": [
+        [
+          "Sky Lance",
+          0
+        ],
+        [
+          "Glacier Arc",
+          0
+        ],
+        [
+          "Sapphire",
+          3
+        ]
+      ],
+      "damage": 800,
+      "cooldown": 0.5,
+      "range": 7.0,
+      "chain": 3,
+      "slow": 0.3,
+      "air_mult": 3.0,
+      "detail": "Ascended. Rules the sky: fast bolts that leap between enemies, slow them and hit flyers three times as hard."
     }
   ],
   "waves": {
