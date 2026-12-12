@@ -73,8 +73,11 @@ pub struct Settings {
     pub tips: bool,
     /// Tips already dismissed.
     pub seen_tips: Vec<String>,
-    /// Interface size (1.0 = 100%).
+    /// Interface size (1.0 = 100%), when not automatic.
     pub ui_scale: f32,
+    /// Interface size follows the window's height. `None` in saves from before the option:
+    /// resolved at load (automatic unless a size other than 100% was chosen).
+    pub ui_auto: Option<bool>,
     /// Desktop or handheld screen layout.
     pub layout: Layout,
     /// Look for a new release at startup.
@@ -106,6 +109,7 @@ impl Default for Settings {
             tips: true,
             seen_tips: Vec::new(),
             ui_scale: 1.0,
+            ui_auto: None,
             layout: Layout::Auto,
             check_updates: true,
             confirm_place: false,

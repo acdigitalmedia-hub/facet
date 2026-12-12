@@ -120,7 +120,12 @@ impl SidePage {
 /// screen); only the game itself, with no menu open, goes bigger.
 pub fn zoom(sim: &Sim, st: &UiState) -> f32 {
     let menu = sim.screen != Screen::Playing || st.page.is_some();
-    sim.save.settings.ui_scale.clamp(0.75, if menu { 1.3 } else { 2.0 })
+    base_scale(&sim.save.settings, st).clamp(0.75, if menu { 1.3 } else { 2.0 })
+}
+
+/// The chosen interface size, or the automatic one for this window.
+pub fn base_scale(s: &facet_core::save::Settings, st: &UiState) -> f32 {
+    if s.ui_auto == Some(true) { st.auto_scale } else { s.ui_scale }
 }
 
 /// The handheld layout is on (the setting, or "Auto" on a Steam Deck).
@@ -136,6 +141,8 @@ pub fn handheld(s: &facet_core::save::Settings) -> bool {
 /// Interface state shared between input, simulation and drawing.
 #[derive(Resource)]
 pub struct UiState {
+    /// The automatic interface size for the current window (see `base_scale`).
+    pub auto_scale: f32,
     pub speed: u32,
     pub paused: bool,
     pub book: bool,
@@ -206,6 +213,7 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> UiState {
         UiState {
+            auto_scale: 1.0,
             speed: 1,
             paused: false,
             book: false,

@@ -154,15 +154,21 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                 ui.horizontal(|ui| {
                     // Handheld screens are small and dense: a bigger size there.
                     let sizes: &[(f32, &str)] = if crate::ui::handheld(s) { &[(1.0, "100%"), (1.15, "115%"), (1.3, "130%"), (1.45, "145%")] } else { &[(1.0, "100%"), (1.15, "115%"), (1.3, "130%")] };
+                    let auto = s.ui_auto == Some(true);
+                    if ui.selectable_label(auto, RichText::new("Auto").size(15.0)).nav_clicked() {
+                        s.ui_auto = Some(true);
+                        *clicked = true;
+                    }
                     for &(k, name) in sizes {
-                        if ui.selectable_label((s.ui_scale - k).abs() < 0.01, RichText::new(name).size(15.0)).nav_clicked() {
+                        if ui.selectable_label(!auto && (s.ui_scale - k).abs() < 0.01, RichText::new(name).size(15.0)).nav_clicked() {
                             s.ui_scale = k;
+                            s.ui_auto = Some(false);
                             *clicked = true;
                         }
                     }
                 })
                 .response
-                .on_hover_text("Bigger text and buttons, e.g. for a handheld screen.");
+                .on_hover_text("Bigger text and buttons. Auto grows with the window's height (larger screens, handhelds).");
                 ui.end_row();
                 label(ui, "Layout");
                 ui.horizontal(|ui| {

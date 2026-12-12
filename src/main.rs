@@ -595,6 +595,9 @@ fn main() {
         eprintln!("data: {e}");
     }
     let mut save = Save::load();
+    if save.settings.ui_auto.is_none() {
+        save.settings.ui_auto = Some((save.settings.ui_scale - 1.0).abs() < 0.01);
+    }
     // Lineups replaced the fixed race fields: move an old choice over.
     if save.settings.run_race > 0 && save.settings.run_rivals.is_empty() {
         use bot::Skill::*;
@@ -656,6 +659,7 @@ fn main() {
     }
     if let Some(k) = std::env::var("FACET3D_UISCALE").ok().and_then(|v| v.parse().ok()) {
         sim.save.settings.ui_scale = k;
+        sim.save.settings.ui_auto = Some(false);
     }
     let (map_w, map_h) = (sim.maps[map].w, sim.maps[map].h);
     if std::env::var("FACET3D_EDITOR").is_ok() {
@@ -1419,12 +1423,18 @@ fn camera(
 }
 
 /// While playing, the 3D view fills the space left of the side panel.
-fn viewport(sim: Res<Sim>, st: Res<UiState>, window: Query<&Window, With<PrimaryWindow>>, mut cam: Query<&mut Camera, With<Camera3d>>, mut rig: ResMut<CamRig>) {
+fn viewport(sim: Res<Sim>, mut st: ResMut<UiState>, window: Query<&Window, With<PrimaryWindow>>, mut cam: Query<&mut Camera, With<Camera3d>>, mut rig: ResMut<CamRig>) {
     let (Ok(win), Ok(mut cam)) = (window.single(), cam.single_mut()) else { return };
     let (w, h) = (win.physical_width(), win.physical_height());
+    // Automatic interface size: 100% up to a 1080-pixel-tall window, growing with it to 150%;
+    // the handheld layout's own size on a handheld.
+    let auto = if ui::handheld(&sim.save.settings) { 1.45 } else { ((win.height() / 1080.0) * 20.0).round() / 20.0 }.clamp(1.0, 1.5);
+    if (st.auto_scale - auto).abs() > 0.001 {
+        st.auto_scale = auto;
+    }
     let ui_scale = ui::zoom(&sim, &st);
     // The panel as it is while playing (the in-game UI scale), for framing the board.
-    let play_panel = if no_ui() { 0.0 } else { ui::panel_w(&sim.save.settings) * win.scale_factor() * sim.save.settings.ui_scale.clamp(0.75, 2.0) };
+    let play_panel = if no_ui() { 0.0 } else { ui::panel_w(&sim.save.settings) * win.scale_factor() * ui::base_scale(&sim.save.settings, &st).clamp(0.75, 2.0) };
     let aspect = (w as f32 - play_panel).max(1.0) / h.max(1) as f32;
     if (aspect - rig.aspect).abs() > rig.aspect * 0.005 {
         rig.aspect = aspect;
