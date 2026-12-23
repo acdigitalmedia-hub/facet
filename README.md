@@ -41,8 +41,10 @@ of every round. Next time the title screen asks whether to continue it.
 click a rival to change its skill). They play the same map and gems on their own boards, wave
 for wave with you. **Showdown**: most lives left after the run's waves wins. **Last One
 Standing**: everyone plays on into endless, and the last board left wins (boards that fall on
-the same wave are split by who held it longer). **Race**: first to clear every wave wins, on
-one shared clock. Building counts, each life lost adds 5 seconds, and nobody waits for you;
+the same wave are split by who held it longer). **Race**: the lowest time wins. Your score is time building
+at 1× plus time fighting in game seconds plus 5 seconds per life lost. Fast-forward
+advances all boards together, so a 60-second wave counts for a minute even if you
+watch it in under two seconds at 32×. No one waits for you. On each round,
 the bots take human-like time to build (pausing stops the clock, but you can't build while
 paused). Your place shows on the HUD, rivals' forges
 and knockouts pop up on the right, and each wave ends with everyone's results.
@@ -68,6 +70,11 @@ invisible enemies, and Skyhook slows flyers and doubles the damage they take. Us
 `5`–`8`, the bottom bar or controller `Y`. By default the powers menu slows every board
 to 1× until you close it. You can switch this off in Settings.
 
+**Special towers ready** appears above the side panel's scrolling content whenever
+you can forge a special. Tap a name to preview it before confirming. Pink outlines
+mark eligible gems in the tray. On a controller, Y jumps to an ingredient and X
+opens its actions.
+
 **Planning** gets easier when you select a fresh gem. The Tower panel and controller
 `X` menu compare the next wave for Keep, Combine and available recipes that start the
 wave. While building, the X menu previews affordable upgrades, refining, recutting
@@ -88,7 +95,7 @@ Difficulties: Normal, Hard, Nightmare; Endless after a win; a daily challenge (s
 everyone that day) and run mutators on the title screen.
 
 Controls: click to place / select · `Tab`/`Shift+Tab` next / previous tower · `T` targeting · `K` keep · `C` combine · `F` forge a ready recipe · `U` quality · `X` remove rock ·
-`L` upgrade special · `B` recipe book · `1`/`2`/`3`/`4` speed (1×–8×) · `Space` pause · `M`/`N` music/sound ·
+`L` upgrade special · `B` recipe book · `1`/`2`/`3`/`4` speed (1×–8×) · `9`/`0` fast-forward (16×/32×) · `Space` pause · `M`/`N` music/sound ·
 `WASD` or arrows pan · `Q`/`E` or right-drag rotate · scroll zoom · middle-drag pan ·
 `Home` reset view · `V` top-down view · `F11` fullscreen · `Esc` menu.
 
@@ -97,7 +104,7 @@ Controller (Xbox, PlayStation or Steam Deck): left stick moves a cursor over the
 the cursor (keep, combine, forge, upgrade, refine, recut, targeting, remove), so no single press
 spends gold or ends a round · `Y` emergency powers during a wave, otherwise go to the next ready
 recipe or affordable upgrade (it only moves the cursor) · `LB`/`RB` jump between towers (the new
-gems while choosing) · `LT`/`RT` game speed · D-pad ↑ gem quality, ↓ pause, ←/→ watch rivals (handheld layout: side panel page) ·
+gems while choosing) · `LT`/`RT` game speed (1×–32×) · D-pad ↑ gem quality, ↓ pause, ←/→ watch rivals (handheld layout: side panel page) ·
 right stick turns (left/right) and zooms (up/down) · `R3` top-down view and back · `L3` watch
 rivals · `Start` menu · `Select` recipe book. In menus the
 stick or D-pad moves the highlight, `A` chooses, `B` goes back. Touching the mouse or trackpad

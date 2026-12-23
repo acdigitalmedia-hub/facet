@@ -47,6 +47,8 @@ pub struct Status {
     /// Game clock (seconds), and the race time once every wave is cleared (lives lost add
     /// [`crate::game::LIFE_PENALTY`] each).
     pub clock: f32,
+    pub build_time: f32,
+    pub life_penalty: f32,
     pub time: Option<f32>,
 }
 
@@ -65,6 +67,8 @@ impl Status {
             damage: g.stats.damage,
             forged: g.stats.forged,
             clock: g.stats.clock as f32,
+            build_time: g.stats.build_time as f32,
+            life_penalty: g.stats.lives_lost as f32 * crate::game::LIFE_PENALTY,
             time: g.stats.race_time(),
         }
     }
@@ -134,7 +138,7 @@ pub struct Rival {
     news: Vec<News>,
     /// Race: build time when this round began, and clock time owed while thinking.
     round_from: Option<f64>,
-    owed: f32,
+    pending_ticks: u32,
 }
 
 /// Saved form of a rival (for saved runs). Rivals that were thinking are saved as they were
@@ -148,6 +152,9 @@ pub struct RivalSave {
     /// Timed races must credit build time already spent before saving.
     #[serde(default)]
     pub round_from: Option<f64>,
+    /// Ticks still due on the pre-placement snapshot, possibly extending into combat.
+    #[serde(default)]
+    pub pending_ticks: u32,
 }
 
 impl Rival {
@@ -164,7 +171,7 @@ impl Rival {
             specials: Vec::new(),
             news: Vec::new(),
             round_from: None,
-            owed: 0.0,
+            pending_ticks: 0,
         };
         r.refresh();
         r.news.clear();
@@ -241,26 +248,36 @@ impl Rival {
     /// `player_fighting` whether it is underway; `free` lifts the lockstep (the player's run
     /// is over). `endless` mirrors the player continuing past the last wave.
     pub fn tick(&mut self, player_wave: u32, player_fighting: bool, free: bool, endless: bool) {
-        if let Some(h) = &self.thinking {
-            // In step with the player the clock runs on while it thinks (one tick per step).
-            // Played out freely (`free`), ticks come as fast as the loop spins, so thinking
-            // must cost nothing: counting them made 14-hour race times.
-            if !free {
-                self.owed += STEP;
-            }
-            if !h.is_finished() {
+        // A background job can span many ticks at fast-forward. Replay those exact ticks
+        // once the board is ready. Polls during the free play-out aren't race ticks.
+        let race = self.game.contest == Contest::Race;
+        if let Some(job) = &self.thinking {
+            if !job.is_finished() {
+                if race && !free {
+                    self.pending_ticks = self.pending_ticks.saturating_add(1);
+                }
                 return;
             }
             self.game_now();
         }
+        self.pending_ticks = self.pending_ticks.saturating_add(1);
+        // Bound catch-up work after a delayed worker or an interrupted save.
+        for _ in 0..self.pending_ticks.min(128) {
+            self.pending_ticks -= 1;
+            self.tick_ready(player_wave, player_fighting, free, endless);
+            if self.thinking.is_some() {
+                break;
+            }
+        }
+    }
+
+    fn tick_ready(&mut self, player_wave: u32, player_fighting: bool, free: bool, endless: bool) {
         let g = &mut self.game;
         let race = g.contest == Contest::Race;
-        if race {
-            // Building doesn't step the game, so the clock is run here.
-            let dt = std::mem::take(&mut self.owed) + if g.phase == Phase::Wave { 0.0 } else { STEP };
-            g.tick_clock(dt);
-        } else {
-            self.owed = 0.0;
+        if race && matches!(g.phase, Phase::Build | Phase::Choose) {
+            // A wave advances its own clock in step(). Start timing before the first placement.
+            self.round_from.get_or_insert(g.stats.build_time);
+            g.tick_clock(STEP);
         }
         // A race waits for nobody; otherwise rivals keep in step with the player.
         let go = |g: &Game| race || may_start(g.wave, player_wave, player_fighting, free);
@@ -278,28 +295,13 @@ impl Rival {
                 g.step();
             }
             Phase::Build => {
-                if self.round_from.is_none() {
-                    self.round_from = Some(g.stats.build_time);
-                }
                 if g.no_room && g.placed.is_empty() {
                     if go(g) {
                         g.skip_round();
                         self.round_from = None;
                     }
                 } else {
-                    // Keep a save point so a wave-end autosave never has to join this job.
-                    // Send the live board (including watched effects) to the worker.
-                    let before = Box::new(g.sim_copy());
-                    let mut g = std::mem::replace(g, before);
-                    let (skill, seed) = (self.skill, self.seed);
-                    self.thinking = Some(std::thread::spawn(move || {
-                        while g.phase == Phase::Build && !(g.no_room && g.placed.is_empty()) {
-                            if !bot::act_as(&mut g, skill, seed) {
-                                break;
-                            }
-                        }
-                        g
-                    }));
+                    self.start_placement();
                     return;
                 }
             }
@@ -321,18 +323,31 @@ impl Rival {
         self.refresh();
     }
 
+    fn start_placement(&mut self) {
+        let g = &mut self.game;
+        // Keep a save point so a wave-end autosave never has to join this job.
+        // Send the live board (including watched effects) to the worker.
+        let before = Box::new(g.sim_copy());
+        let mut g = std::mem::replace(g, before);
+        let (skill, seed) = (self.skill, self.seed);
+        self.thinking = Some(std::thread::spawn(move || {
+            while g.phase == Phase::Build && !(g.no_room && g.placed.is_empty()) {
+                if !bot::act_as(&mut g, skill, seed) {
+                    break;
+                }
+            }
+            g
+        }));
+    }
+
     pub fn save(&self) -> RivalSave {
-        let mut game = self.game.sim_copy();
-        // The worker's clock catches up on its next tick. Credit only the snapshot here.
-        if game.contest == Contest::Race {
-            game.tick_clock(self.owed);
-        }
         RivalSave {
             name: self.name.clone(),
             skill: self.skill.name().to_string(),
             seed: self.seed,
-            game,
+            game: self.game.sim_copy(),
             round_from: self.round_from,
+            pending_ticks: self.pending_ticks,
         }
     }
 
@@ -347,6 +362,13 @@ impl Rival {
         let skill = Skill::parse(&s.skill).ok_or("unknown rival skill")?;
         let mut rival = Rival::new(s.name, skill, s.seed, game);
         rival.round_from = s.round_from;
+        if rival.game.contest == Contest::Race {
+            rival.pending_ticks = s.pending_ticks;
+            if rival.game.phase == Phase::Build && s.round_from.is_some() {
+                // Restart the interrupted job without charging another placement tick.
+                rival.start_placement();
+            }
+        }
         Ok(rival)
     }
 }
@@ -541,16 +563,21 @@ mod tests {
         player.contest = Contest::Race;
         let mut r = field(&player, &[Skill::Amateur], 99).remove(0);
         r.tick(0, false, false, false);
-        r.owed = 2.0;
+        r.pending_ticks = 120;
         let save = r.save();
-        assert_eq!(save.game.stats.build_time, STEP as f64 + 2.0);
-        assert_eq!(r.owed, 2.0);
-        let resumed = Rival::load(save, bal.clone()).unwrap();
+        assert_eq!(save.pending_ticks, 120);
+        assert_eq!(r.pending_ticks, 120);
+        let mut resumed = Rival::load(save, bal.clone()).unwrap();
         assert_eq!(resumed.round_from, r.round_from);
+        resumed.game_now();
+        resumed.tick(0, false, false, false);
+        assert_eq!(resumed.game_now().stats.build_time, 122.0 * STEP as f64);
 
         // Older saves have no start time and may already be waiting to choose.
         assert_eq!(r.game_now().phase, Phase::Choose);
+        r.pending_ticks = 0;
         let mut legacy = serde_json::to_value(r.save()).unwrap();
+        legacy.as_object_mut().unwrap().remove("pending_ticks");
         legacy.as_object_mut().unwrap().remove("round_from");
         let mut old = Rival::load(serde_json::from_value(legacy).unwrap(), bal).unwrap();
         for _ in 0..60 * 45 {
@@ -753,6 +780,32 @@ mod tests {
             assert!(!st[0].player, "a finisher ranks above a player who never started: {st:?}");
         }
         assert_eq!(e.time, eg.race_time());
+    }
+
+    #[test]
+    fn delayed_placement_replays_the_same_build_and_wave_ticks() {
+        let mut player = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(0), 0, 20, vec![], Some(11));
+        player.contest = Contest::Race;
+        let make = || field(&player, &[Skill::Expert], 4).remove(0);
+        let (mut timely, mut delayed) = (make(), make());
+        timely.tick(0, false, false, false);
+        delayed.tick(0, false, false, false);
+        let pace = round_pace(timely.skill, timely.seed, timely.game_now());
+        let ticks = (pace / STEP).ceil() as u32 + 60;
+        let catch_up = 12;
+        for _ in 1..ticks {
+            timely.tick(0, false, false, false);
+        }
+        // Simulate a slow placement job returning a second after the wave was due.
+        delayed.pending_ticks = ticks - 1 - catch_up;
+        while !delayed.thinking.as_ref().unwrap().is_finished() {
+            std::thread::yield_now();
+        }
+        for _ in 0..catch_up { delayed.tick(0, false, false, false); }
+        assert!(delayed.status().fighting);
+        assert_eq!(delayed.game.stats.clock, ticks as f64 * STEP as f64);
+        assert_eq!(delayed.game.stats.build_time, timely.game.stats.build_time);
+        assert_eq!(delayed.game.stats.wave_time, timely.game.stats.wave_time);
     }
 
     /// Played out freely after the player's done, ticks come as fast as the loop spins; a

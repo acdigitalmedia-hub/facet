@@ -248,7 +248,7 @@ pub fn gamepad(
         st.speed = (st.speed / 2).max(1);
     }
     if pressed(B::RightTrigger2) {
-        st.speed = (st.speed * 2).min(8);
+        st.speed = (st.speed * 2).min(crate::MAX_SPEED);
     }
 
     // LB / RB: jump between towers (this round's new gems while choosing).
@@ -281,7 +281,7 @@ pub fn gamepad(
         match target {
             Some(at) if !crate::ui::all_options(g, at).is_empty() => {
                 g.selected = Some(at);
-                st.forge_menu = Some((at, true));
+                st.forge_menu = Some((at, crate::ui::ForgeMenu::All));
                 audio.click();
             }
             Some(at) if g.phase == Phase::Build && g.tower(at).is_some_and(|t| t.fresh) => g.flash("Place all your gems, then choose one to keep"),
@@ -377,7 +377,7 @@ fn watching(sim: &mut Sim, st: &mut UiState, rig: &mut CamRig, pressed: impl Fn(
         st.speed = (st.speed / 2).max(1);
     }
     if pressed(B::RightTrigger2) {
-        st.speed = (st.speed * 2).min(8);
+        st.speed = (st.speed * 2).min(crate::MAX_SPEED);
     }
     if pressed(B::East) {
         sim.watch = None;

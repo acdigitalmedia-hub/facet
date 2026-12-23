@@ -15,7 +15,8 @@ mod powers;
 pub use forecast::{Forecast, Gap};
 pub use powers::{HOOK_DAMAGE, HOOK_SECS, Power, STARFALL_RADIUS};
 
-pub const STEP: f32 = 1.0 / 60.0;
+pub const TICKS_PER_SECOND: u32 = 60;
+pub const STEP: f32 = 1.0 / TICKS_PER_SECOND as f32;
 pub const AURA_RANGE: f32 = 3.0;
 /// The most a growing tower (`growth`) gains from its kills: +150%.
 pub const GROWTH_CAP: f32 = 1.5;

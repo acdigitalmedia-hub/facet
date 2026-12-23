@@ -69,7 +69,8 @@ pub struct Sim {
     pub map: usize,
     /// Set to rebuild the scene for the current game.
     pending: bool,
-    acc: f32,
+    /// Fractional simulation ticks carried to the next frame.
+    acc: f64,
     think: f32,
     ended: f32,
     pub time: f32,
@@ -893,7 +894,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     if st.page.is_some() {
         return;
     }
-    for (key, sp) in [(KeyCode::Digit1, 1), (KeyCode::Digit2, 2), (KeyCode::Digit3, 4), (KeyCode::Digit4, 8)] {
+    for (key, (sp, _)) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit9, KeyCode::Digit0].into_iter().zip(SPEEDS) {
         if input.just_pressed(key) {
             st.speed = sp;
         }
@@ -931,7 +932,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         if g.selected == Some(at) {
             let forges = crate::ui::forge_options(g, at).iter().filter(|o| matches!(o, crate::ui::ForgeOpt::Forge(_))).count();
             if forges > 1 {
-                st.forge_menu = Some((at, false));
+                st.forge_menu = Some((at, ui::ForgeMenu::Forges));
             } else {
                 g.forge(r, at);
             }
@@ -1070,6 +1071,32 @@ fn rebuild(
     }
 }
 
+// Keys 5–8 are reserved for emergency powers.
+const SPEEDS: [(u32, char); 6] = [(1, '1'), (2, '2'), (4, '3'), (8, '4'), (16, '9'), (32, '0')];
+const MAX_SPEED: u32 = SPEEDS[SPEEDS.len() - 1].0;
+
+/// Fast-forward schedules more fixed steps, never larger steps or a separate race clock.
+/// Bound long stalls (including suspend) to a quarter second of real time.
+fn advance_play(g: &mut Game, rivals: &mut [Rival], acc: &mut f64, delta: f64, requested: u32, slow: bool) {
+    let speed = if race_building(g, !rivals.is_empty()) || slow { 1 } else { requested };
+    *acc += delta.min(0.25) * facet_core::game::TICKS_PER_SECOND as f64 * speed as f64;
+    while *acc >= 1.0 {
+        *acc -= 1.0;
+        let fighting = g.phase == Phase::Wave;
+        g.step();
+        let endless = g.endless || g.contest == Contest::LastStanding;
+        let free = g.phase == Phase::GameOver || (g.phase == Phase::Victory && !endless);
+        for r in &mut *rivals {
+            r.tick(g.wave, g.phase == Phase::Wave, free, endless);
+        }
+        // Stop everyone on the clearing tick. The next build starts when it is displayed.
+        if fighting && g.phase != Phase::Wave {
+            *acc = 0.0;
+            break;
+        }
+    }
+}
+
 fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
     let real = time.delta_secs().min(0.1);
     sim.time = time.elapsed_secs();
@@ -1102,37 +1129,17 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
             if st.blocking() {
                 return;
             }
-            // At 8× a slow frame can owe more steps than one frame should run: drop the excess
-            // rather than let it pile up.
-            // In a Race your building runs at 1x whatever the speed setting: the clock is
-            // shared, and placing gems takes real time, so 8x would burn your time 8x faster.
-            let speed = if race_building(&sim.game, !sim.rivals.is_empty()) || (st.powers_menu && sim.save.settings.slow_power_menu) {
-                1
-            } else {
-                st.speed
-            };
-            sim.acc = (sim.acc + real * speed as f32).min(STEP * 64.0);
-            let mut steps = 0;
-            while sim.acc >= STEP && steps < 64 {
-                sim.game.step();
-                sim.acc -= STEP;
-                steps += 1;
-                let g = &sim.game;
-                let last = g.contest == Contest::LastStanding;
-                let (wave, fighting, endless) = (g.wave, g.phase == Phase::Wave, g.endless || last);
-                let free = matches!(g.phase, Phase::GameOver) || (g.phase == Phase::Victory && !endless);
-                for r in &mut sim.rivals {
-                    r.tick(wave, fighting, free, endless);
-                }
-            }
+            let slow = st.powers_menu && sim.save.settings.slow_power_menu;
+            let Sim { game, rivals, acc, .. } = &mut *sim;
+            advance_play(game, rivals, acc, time.delta_secs_f64(), st.speed, slow);
         }
         Screen::Editor => {}
         Screen::Title => {
             // The bot plays behind the menu.
-            sim.acc += real;
+            sim.acc += real as f64 * facet_core::game::TICKS_PER_SECOND as f64;
             let mut thought = false;
-            while sim.acc >= STEP {
-                sim.acc -= STEP;
+            while sim.acc >= 1.0 {
+                sim.acc -= 1.0;
                 let g = &mut sim.game;
                 match g.phase {
                     Phase::Build | Phase::Choose => {
@@ -1564,4 +1571,91 @@ pub fn click_cell(g: &mut Game, c: (i32, i32), audio: &mut Audio) {
 
 fn draw_overlays(sim: Res<Sim>, st: Res<UiState>, mut gizmos: Gizmos, mut bolts: Gizmos<view::BoltGizmos>) {
     view::overlays(&sim, &st, &mut gizmos, &mut bolts);
+}
+
+#[cfg(test)]
+mod speed_tests {
+    use super::*;
+
+    fn race_board() -> Game {
+        let mut g = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(1), 0, 20, vec![], Some(9));
+        g.set_contest(Contest::Race);
+        g
+    }
+
+    #[test]
+    fn fast_forward_stops_on_the_clearing_tick() {
+        let mut g = race_board();
+        let mut rivals = race::field(&g, &[bot::Skill::Expert], 9);
+        let mut acc = 0.0;
+        for _ in 0..5 {
+            advance_play(&mut g, &mut rivals, &mut acc, 0.2, MAX_SPEED, false);
+        }
+        assert_eq!(g.stats.build_time, STEP as f64 * 60.0);
+        g.phase = Phase::Wave;
+        // No queued enemies. Even a large fast-forward frame should consume one tick.
+        advance_play(&mut g, &mut rivals, &mut acc, 0.2, MAX_SPEED, false);
+        assert_eq!((g.phase, acc), (Phase::Build, 0.0));
+        assert_eq!(g.stats.build_time, STEP as f64 * 60.0);
+        assert_eq!(g.stats.clock, STEP as f64 * 61.0);
+        rivals[0].game_now();
+        advance_play(&mut g, &mut rivals, &mut acc, 0.1, MAX_SPEED, false);
+        assert_eq!(rivals[0].game_now().stats.clock, g.stats.clock);
+    }
+
+    #[test]
+    fn identical_race_scores_at_normal_and_fast_speeds() {
+        let play = |speed| {
+            let mut g = race_board();
+            let mut rivals = race::field(&g, &race::RIVAL_SKILLS, 9);
+            let mut acc = 0.0;
+            let mut frames = 0u32;
+            while !matches!(g.phase, Phase::Victory | Phase::GameOver) {
+                if g.phase == Phase::Build {
+                    // Identical time to place and choose on every round.
+                    for _ in 0..50 {
+                        advance_play(&mut g, &mut rivals, &mut acc, 0.2, speed, false);
+                    }
+                    while matches!(g.phase, Phase::Build | Phase::Choose) {
+                        assert!(bot::act(&mut g));
+                    }
+                }
+                advance_play(&mut g, &mut rivals, &mut acc, 1.0 / 30.0, speed, false);
+                g.events.clear();
+                frames += 1;
+                assert!(frames < 500_000);
+            }
+            for r in &mut rivals {
+                while !r.finished() {
+                    r.game_now();
+                    r.tick(0, false, true, false);
+                }
+            }
+            let scores = race::standings("You", &g, &rivals).into_iter().map(|s| {
+                (s.name, s.status.build_time, s.status.clock, s.status.life_penalty, s.status.time, s.status.cleared)
+            }).collect::<Vec<_>>();
+            eprintln!("{speed}× at 30 FPS, {frames} combat frames, {scores:?}");
+            assert!(g.stats.finish.is_some());
+            (frames, scores)
+        };
+        let (frames, scores) = play(1);
+        for speed in [8, MAX_SPEED] {
+            let (fast_frames, fast_scores) = play(speed);
+            assert_eq!(fast_scores, scores);
+            assert!(fast_frames.abs_diff(frames / speed) <= 20);
+        }
+    }
+
+    #[test]
+    fn frame_rate_and_powers_menu_control_steps() {
+        for (speed, _) in SPEEDS {
+            let mut g = race_board();
+            while g.phase != Phase::Wave { assert!(bot::act(&mut g)); }
+            let mut acc = 0.0;
+            advance_play(&mut g, &mut [], &mut acc, 0.2, speed, false);
+            assert_eq!(g.stats.clock, (12 * speed) as f64 * STEP as f64);
+            advance_play(&mut g, &mut [], &mut acc, 0.2, speed, true);
+            assert_eq!(g.stats.clock, (12 * speed + 12) as f64 * STEP as f64);
+        }
+    }
 }

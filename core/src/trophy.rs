@@ -135,7 +135,7 @@ pub const ALL: &[Achievement] = &[
     h("spirit_ward", "Spirit Ward", "Clear the Phantoms wave without losing a life."),
     m("beyond", "Beyond the End", "Clear 50 waves in one run (endless counts)."),
     h("endless_night", "Endless Night", "Clear 75 waves in one run."),
-    e("fast_forward", "Fast Forward", "Clear a wave at 8× speed."),
+    e("fast_forward", "Fast Forward", "Clear a wave at 8× speed or faster."),
     // Gold
     e("hoard", "Dragon's Hoard", "Hold 750 gold at once."),
     e("all_in", "All In", "Start a boss wave with less than 10 gold to your name."),
@@ -189,7 +189,7 @@ pub struct Facts<'a> {
     pub race_won: Option<RaceWin>,
     /// Played on one of the player's own maps (not an editor playtest).
     pub custom_map: bool,
-    /// The game speed (1, 2, 4 or 8).
+    /// The selected game speed.
     pub speed: u32,
 }
 

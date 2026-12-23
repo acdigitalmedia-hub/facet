@@ -168,15 +168,18 @@ pub fn rank_line(ui: &mut egui::Ui, race_ui: &RaceUi, sim: &Sim, t: f32) {
     }
     let what = sim.game.contest.name();
     ui.label(egui::RichText::new(text).family(bold()).size(18.0).color(col)).on_hover_text(format!("Your place in the race ({what})."));
-    if sim.game.contest == Contest::Race {
+}
+
+pub fn race_clock(ui: &mut egui::Ui, sim: &Sim) {
+    if sim.game.contest == Contest::Race && !sim.rivals.is_empty() {
         // The race clock: your time so far (or your finish, with the lives penalty).
         let st = &sim.game.stats;
         let (shown, tip) = match st.race_time() {
             Some(t) => (format!("Time {}", clock_text(t)), format!("Your race time: {} plus {}s per life lost.", clock_text(st.finish.map_or(t, |f| f as f32)), LIFE_PENALTY)),
-            None => (format!("Clock {}", clock_text(st.clock as f32)), format!("The race clock. Building counts, and every life lost adds {LIFE_PENALTY}s at the finish.")),
+            None => (format!("Clock {}", clock_text(st.clock as f32)), format!("Building runs at 1×. Fast-forward advances all boards together. Each life lost adds {LIFE_PENALTY}s.")),
         };
         let col = if sim.game.hold { DIM } else { TEXT };
-        ui.label(egui::RichText::new(shown).family(bold()).size(18.0).color(col)).on_hover_text(tip);
+        ui.label(egui::RichText::new(shown).family(bold()).size(14.0).color(col)).on_hover_text(tip);
     }
 }
 

@@ -307,7 +307,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Racing",
-        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (everyone plays the same waves; most lives left wins), Last One Standing (endless: no length to pick, everyone plays on until out of lives; the last board left wins) or Race (first to clear every wave on one shared clock; building counts, lost lives add time). Your place shows on the HUD; click a name, press {O|L3} (or the D-pad left / right, except in the handheld layout) to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
+        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (everyone plays the same waves; most lives left wins), Last One Standing (endless: no length to pick, everyone plays on until out of lives; the last board left wins) or Race (lowest time wins. Building runs at 1×, fast-forward speeds up all boards, and each lost life adds 5 seconds). Your place shows on the HUD; click a name, press {O|L3} (or the D-pad left / right, except in the handheld layout) to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
     ),
     (
         "Daily challenge and mutators",
@@ -341,7 +341,7 @@ const KEYS: &[(&str, &str)] = &[
     ("{k:U}", "Upgrade gem quality"),
     ("{k:X}  {k:L}", "Remove the selected rock / upgrade the selected special"),
     ("{k:B}", "Recipe book"),
-    ("{k:1}{k:2}{k:3}{k:4}  {k:Space}", "Game speed (1×–8×) / pause"),
+    ("{k:1}{k:2}{k:3}{k:4}  {k:Space}", "Game speed / pause (9 for 16×, 0 for 32×)"),
     ("{k:Esc}", "Deselect, back, menu"),
     ("{k:WASD}  {k:Q}{k:E}", "Pan / rotate the camera (or middle- / right-drag)"),
     ("Scroll", "Zoom"),
@@ -895,6 +895,44 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2,
 // ---------------------------------------------------------------------------------------------
 // End of run
 
+/// A shared clock advances all boards. Show where each racer spent their time.
+fn race_table(ui: &mut egui::Ui, standings: &[Standing], watch: &mut Option<String>, clicked: &mut bool) {
+    use facet_core::game::clock_text;
+    egui::Grid::new("race_results").num_columns(8).spacing(V2::new(8.0, 4.0)).striped(true).show(ui, |ui| {
+        for label in ["#", "Racer", "Skill", "Build", "Waves", "Penalty", "Total", ""] {
+            small(ui, label, DIM);
+        }
+        ui.end_row();
+        for (rank, s) in standings.iter().enumerate() {
+            let col = if s.player { GOLD } else { TEXT };
+            let stats = &s.status;
+            ui.label(RichText::new((rank + 1).to_string()).size(14.0).color(DIM));
+            ui.label(RichText::new(&s.name).size(14.0).family(bold()).color(s.skill.map_or(col, crate::ui::skill_color)));
+            ui.label(RichText::new(s.skill.map_or("–", |skill| skill.name())).size(12.0).color(DIM));
+            for value in [clock_text(stats.build_time), clock_text(stats.clock - stats.build_time), format!("+{:.0}s", stats.life_penalty)] {
+                ui.label(RichText::new(value).size(13.0).color(col));
+            }
+            let total = if let Some(time) = stats.time {
+                let cs = (time as f64 * 100.0).round() as u64;
+                format!("{}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+            } else if stats.out {
+                format!("Out W{}", stats.wave)
+            } else {
+                format!("Wave {}", stats.wave)
+            };
+            ui.label(RichText::new(total).family(bold()).size(13.5).color(col));
+            if !s.player {
+                let b = egui::Button::new(RichText::new("Watch").size(13.0).color(INFO)).min_size(V2::new(54.0, 22.0));
+                if ui.add(b).nav_clicked() {
+                    *watch = Some(s.name.clone());
+                    *clicked = true;
+                }
+            }
+            ui.end_row();
+        }
+    });
+}
+
 /// The victory / defeat summary with the run's best towers. Returns a request from its buttons.
 /// `watch` is set to a rival's name when its "Watch" button is pressed.
 #[allow(clippy::too_many_arguments)]
@@ -903,7 +941,9 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
     dim_behind(ctx, view, "summary_dim");
     let mut req = None;
     let won = g.phase == Phase::Victory;
+    let timed = g.contest == facet_core::game::Contest::Race && !standings.is_empty();
     let (title, col) = match (won, g.endless) {
+        (true, false) if timed => ("Race results", GOLD),
         (true, _) => ("Victory", GOLD),
         (false, true) => ("Endless Run Over", INFO),
         _ => ("Defeat", BAD),
@@ -918,6 +958,9 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
         .show(ctx, |ui| {
             frame().show(ui, |ui| {
                 ui.set_width(456.0);
+                if timed {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                }
                 ui.vertical_centered(|ui| {
                     let pulse = 0.7 + 0.3 * (t * 4.0).sin();
                     if race_best.is_some_and(|b| b.1) {
@@ -925,40 +968,11 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     } else if new_best {
                         ui.label(RichText::new("New Personal Best!").family(heading()).size(22.0).color(alpha(GOLD, pulse)));
                     }
-                    ui.label(RichText::new(title).family(heading()).size(52.0).color(col));
+                    ui.label(RichText::new(title).family(heading()).size(if timed { 36.0 } else { 52.0 }).color(col));
                     let diff = &g.bal.difficulties[g.diff];
                     ui.label(RichText::new(format!("{}  ·  {}", g.map.name, diff.name)).size(16.0).color(diff_color(g.diff)));
                 });
                 ui.add_space(8.0);
-                let reached = if won { format!("Cleared all {} waves", g.wave_count()) } else { format!("Reached wave {}", g.wave + 1) };
-                egui::Grid::new("summary_stats").num_columns(2).spacing(V2::new(24.0, 4.0)).show(ui, |ui| {
-                    let row = |ui: &mut egui::Ui, k: &str, v: String| {
-                        ui.label(RichText::new(k).size(15.0).color(DIM));
-                        ui.label(RichText::new(v).family(bold()).size(15.0));
-                        ui.end_row();
-                    };
-                    row(ui, "Result", reached);
-                    row(ui, "Lives left", g.lives.max(0).to_string());
-                    row(ui, "Enemies defeated", g.total_kills.to_string());
-                    row(ui, "Tower damage", format!("{total:.0} (+{:.0} overkill)", g.stats.overkill));
-                    row(ui, "Towers standing", g.grid.iter().filter(|o| matches!(o, Occ::Tower(_))).count().to_string());
-                    if g.contest == facet_core::game::Contest::Race && !standings.is_empty() {
-                        let st = &g.stats;
-                        let clock = facet_core::game::clock_text;
-                        row(ui, "Time building", clock(st.build_time as f32));
-                        row(ui, "Time in waves", clock((st.clock - st.build_time) as f32));
-                        if let Some(t) = st.race_time() {
-                            let pen = st.lives_lost as f32 * facet_core::game::LIFE_PENALTY;
-                            row(ui, "Race time", if pen > 0.0 { format!("{} (+{pen:.0}s for lives)", clock(t)) } else { clock(t) });
-                            if let Some((best, new)) = race_best {
-                                row(ui, "Best race time", if new { format!("{} (new!)", clock(best)) } else { clock(best) });
-                            }
-                        }
-                    }
-                });
-                if !won && let Some(e) = g.escapes.iter().max_by_key(|e| e.lives) {
-                    small(ui, crate::ui::escape_text(g, e), BAD);
-                }
                 if !standings.is_empty() {
                     ui.add_space(10.0);
                     let me = standings.iter().position(|s| s.player).unwrap_or(0);
@@ -977,39 +991,40 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         format!("{what}: you finished {place} of {}", standings.len())
                     };
                     ui.label(RichText::new(head).family(heading()).size(18.0).color(if settled && me == 0 { GOLD } else { INFO }));
-                    for (rank, s) in standings.iter().enumerate() {
-                        let race_time = if g.contest == facet_core::game::Contest::Race { s.status.time } else { None };
-                        let how = if let Some(time) = race_time {
-                            format!("Finished in {}", facet_core::game::clock_text(time))
-                        } else if s.status.out {
-                            // How long the last wave was held: the tiebreak between boards
-                            // that fell on the same wave.
-                            format!("Out on wave {} (held {:.0}s)", s.status.wave, s.status.survived)
-                        } else if s.status.won && s.playing {
-                            format!("Endless, wave {}", s.status.wave)
-                        } else if s.status.won {
-                            format!("Cleared all {} waves", s.status.cleared.min(g.wave_count()))
-                        } else {
-                            format!("Playing wave {}…", s.status.wave)
-                        };
-                        let col = if s.player { GOLD } else { TEXT };
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{}.", rank + 1)).size(15.0).color(DIM));
-                            ui.label(RichText::new(&s.name).size(15.0).family(bold()).color(s.skill.map_or(col, crate::ui::skill_color)));
-                            if let Some(sk) = s.skill {
-                                ui.label(RichText::new(sk.name()).size(12.0).color(DIM));
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if !s.player {
-                                    let b = egui::Button::new(RichText::new("Watch").size(13.0).color(INFO)).min_size(V2::new(58.0, 22.0));
-                                    if ui.add(b).on_hover_text("See this board in full, and follow it to the end").nav_clicked() {
-                                        *watch = Some(s.name.clone());
-                                        *clicked = true;
-                                    }
+                    if timed {
+                        race_table(ui, standings, watch, clicked);
+                    } else {
+                        for (rank, s) in standings.iter().enumerate() {
+                            let how = if s.status.out {
+                                // How long the last wave was held: the tiebreak between boards
+                                // that fell on the same wave.
+                                format!("Out on wave {} (held {:.0}s)", s.status.wave, s.status.survived)
+                            } else if s.status.won && s.playing {
+                                format!("Endless, wave {}", s.status.wave)
+                            } else if s.status.won {
+                                format!("Cleared all {} waves", s.status.cleared.min(g.wave_count()))
+                            } else {
+                                format!("Playing wave {}…", s.status.wave)
+                            };
+                            let col = if s.player { GOLD } else { TEXT };
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{}.", rank + 1)).size(15.0).color(DIM));
+                                ui.label(RichText::new(&s.name).size(15.0).family(bold()).color(s.skill.map_or(col, crate::ui::skill_color)));
+                                if let Some(sk) = s.skill {
+                                    ui.label(RichText::new(sk.name()).size(12.0).color(DIM));
                                 }
-                                ui.label(RichText::new(format!("{how} · {} lives", s.status.lives)).size(14.0).color(TEXT));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if !s.player {
+                                        let b = egui::Button::new(RichText::new("Watch").size(13.0).color(INFO)).min_size(V2::new(58.0, 22.0));
+                                        if ui.add(b).on_hover_text("See this board in full, and follow it to the end").nav_clicked() {
+                                            *watch = Some(s.name.clone());
+                                            *clicked = true;
+                                        }
+                                    }
+                                    ui.label(RichText::new(format!("{how} · {} lives", s.status.lives)).size(14.0).color(TEXT));
+                                });
                             });
-                        });
+                        }
                     }
                     // A settled win counts against every rival skill in the field (each once).
                     let beat: Vec<&str> = facet_core::bot::Skill::ALL
@@ -1023,20 +1038,62 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         ui.label(RichText::new(format!("Beat {}", beat.join(", "))).size(14.0).color(GOLD));
                     }
                 }
-                if !towers.is_empty() {
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("Top towers").family(heading()).size(18.0).color(GOLD));
-                    for (rank, (_, tw)) in towers.iter().take(5).enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{}.", rank + 1)).size(15.0).color(DIM));
-                            tower_icon(ui, g, tw, 22.0);
-                            ui.label(RichText::new(g.tower_name(tw)).size(15.0).color(lerp32(c32(g.color(tw.kind)), Color32::WHITE, 0.3)));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let share = if total > 0.0 { tw.damage_dealt / total * 100.0 } else { 0.0 };
-                                ui.label(RichText::new(format!("{:.0} dmg ({share:.0}%) · {} kills", tw.damage_dealt, tw.kills)).size(14.0).color(TEXT));
-                            });
-                        });
+                let stats = |ui: &mut egui::Ui| {
+                    let reached = if won { format!("Cleared all {} waves", g.wave_count()) } else { format!("Reached wave {}", g.wave + 1) };
+                    egui::Grid::new("summary_stats").num_columns(2).spacing(V2::new(24.0, 4.0)).show(ui, |ui| {
+                        let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                            ui.label(RichText::new(k).size(15.0).color(DIM));
+                            ui.label(RichText::new(v).family(bold()).size(15.0));
+                            ui.end_row();
+                        };
+                        row(ui, "Result", reached);
+                        row(ui, "Lives left", g.lives.max(0).to_string());
+                        row(ui, "Enemies defeated", g.total_kills.to_string());
+                        row(ui, "Tower damage", format!("{total:.0} (+{:.0} overkill)", g.stats.overkill));
+                        row(ui, "Towers standing", g.grid.iter().filter(|o| matches!(o, Occ::Tower(_))).count().to_string());
+                        if timed {
+                            let st = &g.stats;
+                            let clock = facet_core::game::clock_text;
+                            row(ui, "Time building", clock(st.build_time as f32));
+                            row(ui, "Time in waves", clock((st.clock - st.build_time) as f32));
+                            if let Some(t) = st.race_time() {
+                                let pen = st.lives_lost as f32 * facet_core::game::LIFE_PENALTY;
+                                row(ui, "Race time", if pen > 0.0 { format!("{} (+{pen:.0}s for lives)", clock(t)) } else { clock(t) });
+                                if let Some((best, new)) = race_best {
+                                    row(ui, "Best race time", if new { format!("{} (new!)", clock(best)) } else { clock(best) });
+                                }
+                            }
+                        }
+                    });
+                    if !won && let Some(e) = g.escapes.iter().max_by_key(|e| e.lives) {
+                        small(ui, crate::ui::escape_text(g, e), BAD);
                     }
+                    if !towers.is_empty() {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Top towers").family(heading()).size(18.0).color(GOLD));
+                        for (rank, (_, tw)) in towers.iter().take(5).enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{}.", rank + 1)).size(15.0).color(DIM));
+                                tower_icon(ui, g, tw, 22.0);
+                                ui.label(RichText::new(g.tower_name(tw)).size(15.0).color(lerp32(c32(g.color(tw.kind)), Color32::WHITE, 0.3)));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let share = if total > 0.0 { tw.damage_dealt / total * 100.0 } else { 0.0 };
+                                    ui.label(RichText::new(format!("{:.0} dmg ({share:.0}%) · {} kills", tw.damage_dealt, tw.kills)).size(14.0).color(TEXT));
+                                });
+                            });
+                        }
+                    }
+                };
+                if timed {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    let room = (view.height() - (ui.cursor().min.y - ui.min_rect().top()) - 122.0).max(76.0);
+                    egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                        nav::scroll(ui);
+                        stats(ui);
+                    });
+                } else {
+                    stats(ui);
                 }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {

@@ -211,8 +211,8 @@ pub struct UiState {
     pub watch_req: Option<Option<usize>>,
     /// A rock waiting for removal confirmation.
     pub confirm_rock: Option<usize>,
-    /// A choice menu is open for this tower: what to forge (false), or refine / recut (true).
-    pub forge_menu: Option<(usize, bool)>,
+    /// Board cell and the choices to show for it.
+    pub(crate) forge_menu: Option<(usize, ForgeMenu)>,
     /// The emergency powers menu is open (controller, during a wave).
     pub powers_menu: bool,
     /// A text field has keyboard focus (so shortcuts are ignored).
@@ -521,7 +521,9 @@ fn short_num(x: f32) -> String {
 }
 
 fn wave_label(g: &Game) -> String {
-    if g.endless || g.wave >= g.wave_count() {
+    if g.phase == Phase::Victory {
+        format!("Wave {}/{}", g.wave, g.wave_count())
+    } else if g.endless || g.wave >= g.wave_count() {
         format!("Wave {}", g.wave + 1)
     } else {
         format!("Wave {}/{}", g.wave + 1, g.wave_count())
@@ -817,7 +819,7 @@ pub fn interface(
             if st.forge_menu.is_none() && t > 2.0 && t < 2.5 && std::env::var_os("FACET3D_XMENU").is_some() {
                 let g = &sim.game;
                 if let Some(i) = g.selected.or_else(|| (0..g.grid.len()).find(|&i| g.tower(i).is_some_and(|tw| !tw.fresh))) {
-                    st.forge_menu = Some((i, true));
+                    st.forge_menu = Some((i, ForgeMenu::All));
                 }
             }
             if st.powers_menu {
@@ -830,10 +832,9 @@ pub fn interface(
                     st.powers_menu = false;
                 }
             }
-            if let Some((at, cut)) = st.forge_menu {
+            if let Some((at, menu)) = st.forge_menu {
                 let g = &mut sim.game;
-                // X on a controller: everything; F / "Forge…": what to forge.
-                let opts = if cut { all_options(g, at) } else { forge_options(g, at) };
+                let opts = menu.options(g, at);
                 if opts.is_empty() {
                     st.forge_menu = None;
                 } else if let Some(pick) = menus::forge_menu(ctx, view, g, at, &opts, &st.forecast, &mut clicked) {
@@ -1474,7 +1475,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         (false, Contest::Showdown) => format!("Everyone plays the same {length} waves, wave for wave. Most lives left at the end wins."),
         (false, Contest::LastStanding) => "Endless: everyone plays on until they run out of lives. The last board standing wins; a tie goes to whoever held that wave longer.".to_string(),
         (false, Contest::Race) => format!(
-            "First to clear all {length} waves wins, on one shared clock: building counts, and every life lost adds {}s. Nobody waits for you.",
+            "Fastest time over {length} waves wins. Building runs at 1×. Fast-forward speeds up every board. Each life lost adds {}s.",
             facet_core::game::LIFE_PENALTY
         ),
     };
@@ -1627,20 +1628,25 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                     ui.add(egui::ProgressBar::new(fraction).fill(Color32::from_rgb(185, 44, 32)).show_percentage());
                     ui.add_space(4.0);
                 }
-                if racing && st.side_page == SidePage::Rivals {
-                    scoreboard(ui, sim, st, clicked);
-                    glyph::rich(ui, "Watch a board  {O|L3}", 13.5, INFO);
-                    if let Some((wave, _)) = st.race.strip {
-                        section(ui, &format!("Wave {} results", wave + 1));
-                        for name in std::iter::once("You").chain(sim.rivals.iter().map(|r| r.name.as_str())) {
-                            if let Some(lost) = st.race.lost.get(&(name.to_string(), wave)) {
-                                let result = if *lost == 0 { "Clean".into() } else { format!("−{lost}") };
-                                small(ui, format!("{name}   {result}"), if *lost == 0 { GOOD } else { BAD });
-                            }
+            }
+            // Outside the scrolling body, so a tip, tab or unrelated selection can't hide it.
+            let ready = sim.game.available_recipes();
+            if watched.is_none() && !ready.is_empty() {
+                ready_specials(ui, &mut sim.game, st, &ready, clicked);
+            }
+            if hh && racing && st.side_page == SidePage::Rivals {
+                scoreboard(ui, sim, st, clicked);
+                glyph::rich(ui, "Watch a board  {O|L3}", 13.5, INFO);
+                if let Some((wave, _)) = st.race.strip {
+                    section(ui, &format!("Wave {} results", wave + 1));
+                    for name in std::iter::once("You").chain(sim.rivals.iter().map(|r| r.name.as_str())) {
+                        if let Some(lost) = st.race.lost.get(&(name.to_string(), wave)) {
+                            let result = if *lost == 0 { "Clean".into() } else { format!("−{lost}") };
+                            small(ui, format!("{name}   {result}"), if *lost == 0 { GOOD } else { BAD });
                         }
                     }
-                    return;
                 }
+                return;
             }
             // The body scrolls if it doesn't fit above the bottom block (small screens, big
             // interface sizes).
@@ -1657,7 +1663,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
             }
             let g = &mut sim.game;
             if hh && watched.is_none() && matches!(g.phase, Phase::Build | Phase::Choose) {
-                handheld_reminders(ui, g, st, clicked);
+                handheld_reminders(ui, g, st, ready.is_empty(), clicked);
             }
             let show_tower = !hh || st.side_page == SidePage::Tower;
             let show_waves = !hh || st.side_page == SidePage::Waves;
@@ -1696,15 +1702,10 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                 }
             }
 
-            // Recipes: ready to forge, or one ingredient away.
-            let ready: Vec<usize> = g.available_recipes().into_iter().map(|(r, _)| r).collect();
+            // Ready recipes have a dedicated panel above the tabs' contents.
             let close = if matches!(g.phase, Phase::Build | Phase::Choose) { g.near_recipes().into_iter().take(3).collect() } else { Vec::new() };
-            if !ready.is_empty() || !close.is_empty() {
-                section(ui, "Recipes");
-                for r in &ready {
-                    let how = if pad::active() { "Press {p:Y} to go to a pink-ringed gem, then {p:X} to forge it." } else { "Press {k:F} or click a pink-ringed gem." };
-                    glyph::rich(ui, &format!("Ready: {}. {how}", g.bal.specials[*r].name), 13.5, RECIPE);
-                }
+            if !close.is_empty() {
+                section(ui, "Almost ready");
                 let cuts = g.recut_paths();
                 for (r, missing) in close {
                     match cuts.iter().find(|p| p.0 == r) {
@@ -2262,7 +2263,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
     let wave = egui::Area::new("hud".into()).fixed_pos(view.min + V2::new(12.0, inset)).show(ctx, |ui| {
         card.show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
+                ui.spacing_mut().item_spacing.x = if view.width() < 700.0 { 8.0 } else { 16.0 };
                 ui.label(RichText::new(wave_label(g)).family(bold()).size(18.0));
                 let lives_col = if g.lives <= 5 { BAD } else { TEXT };
                 ui.label(RichText::new(format!("{} lives", g.lives)).family(bold()).size(18.0).color(lives_col));
@@ -2285,9 +2286,15 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 mode = format!("Daily · {mode}");
             }
             ui.horizontal(|ui| {
+                crate::rivals::race_clock(ui, sim);
                 ui.label(RichText::new(mode).size(13.0).color(diff_color(g.diff)));
                 let ratio = g.route.len() as f32 / bare.max(1) as f32;
-                ui.label(RichText::new(format!("·  Path {} ({:.1}×)", g.route.len(), ratio)).size(13.0).color(TEXT)).on_hover_text(format!(
+                let path = if view.width() < 700.0 && g.contest == Contest::Race {
+                    format!("Path {}", g.route.len())
+                } else {
+                    format!("·  Path {} ({:.1}×)", g.route.len(), ratio)
+                };
+                ui.label(RichText::new(path).size(13.0).color(TEXT)).on_hover_text(format!(
                     "The enemies' path is {} cells long: {:.1}× the shortest it could be on this map ({} cells). Every gem and rock can make it longer.",
                     g.route.len(),
                     ratio,
@@ -2321,7 +2328,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                     let label = format!("{{|LT}} {speed}× {{|RT}}");
                     let r = glyph::button(ui, &label, 15.0, V2::new(if pad::active() { 92.0 } else { 44.0 }, 28.0), true, None, Some(if on { Color32::from_rgb(70, 58, 36) } else { STONE }), Some(if on { GOLD } else { TEXT }));
                     if r.on_hover_text("Game speed").nav_clicked() {
-                        st.speed = if st.speed >= 8 { 1 } else { st.speed * 2 };
+                        st.speed = if st.speed >= crate::MAX_SPEED { 1 } else { st.speed * 2 };
                         st.paused = false;
                         *clicked = true;
                     }
@@ -2343,12 +2350,13 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
             }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for (k, (label, sp)) in [("1×", 1u32), ("2×", 2), ("4×", 4), ("8×", 8)].into_iter().enumerate() {
+                for (sp, key) in crate::SPEEDS {
+                    let label = format!("{sp}×");
                     let on = st.speed == sp && !st.paused;
-                    let b = egui::Button::new(RichText::new(label).size(15.0).color(if on { GOLD } else { TEXT }))
+                    let b = egui::Button::new(RichText::new(&label).size(15.0).color(if on { GOLD } else { TEXT }))
                         .min_size(V2::new(40.0, 28.0))
                         .fill(if on { Color32::from_rgb(70, 58, 36) } else { STONE });
-                    let tip = format!("Game speed {label}  {{{}|LT}}{{|RT}}", k + 1);
+                    let tip = format!("Game speed {label}  {{{key}|LT}}{{|RT}}");
                     if ui.add(b).on_hover_ui(|ui| glyph::rich(ui, &tip, 14.0, TEXT)).nav_clicked() {
                         st.speed = sp;
                         st.paused = false;
@@ -2570,6 +2578,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
     }
     nav::group(ctx, Group::None);
     let padded = pad::active();
+    let ready = if g.phase == Phase::Choose { g.available_recipes() } else { Vec::new() };
     let card = egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(12, 11, 10, 225))
         .inner_margin(Margin::symmetric(14, if hh { 5 } else { 9 }))
@@ -2601,6 +2610,11 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                     let hovered = resp.hovered() && tw.is_some();
                     let p = ui.painter();
                     p.rect_filled(r, CornerRadius::same(4), if sel { Color32::from_rgb(52, 44, 30) } else { Color32::from_rgb(16, 15, 13) });
+                    // Any matching duplicate may serve as the forge location.
+                    let ingredient = tw.as_ref().is_some_and(|t| ready.iter().any(|(id, _)| g.bal.recipes[*id].contains(&g.ing_of(t))));
+                    if ingredient {
+                        p.rect_stroke(r.shrink(3.5), CornerRadius::same(3), Stroke::new(2.0, RECIPE), StrokeKind::Inside);
+                    }
                     let border = if sel { Stroke::new(2.0, GOLD) } else if hovered { Stroke::new(1.5, alpha(GOLD, 0.8)) } else { Stroke::new(1.0, alpha(GOLD, 0.3)) };
                     p.rect_stroke(r, CornerRadius::same(4), border, StrokeKind::Inside);
                     match &tw {
@@ -2639,7 +2653,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                                 glyph::rich(ui, "Compare  {p:LB} {p:RB}", 14.0, TEXT);
                             }
                             if button_tip(ui, "Gem actions  {p:X}", sel_fresh.is_some(), GOLD, clicked, "Keep, combine or forge the selected gem.") {
-                                st.forge_menu = sel_fresh.map(|i| (i, true));
+                                st.forge_menu = sel_fresh.map(|i| (i, ForgeMenu::All));
                             }
                             return;
                         }
@@ -2746,23 +2760,71 @@ fn coming_threat(g: &Game, fc: &crate::forecast::Forecaster) -> Option<facet_cor
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ForgeMenu {
+    All,
+    Forges,
+    Recipe(usize),
+}
+
+impl ForgeMenu {
+    fn options(self, g: &Game, at: usize) -> Vec<ForgeOpt> {
+        match self {
+            Self::All => all_options(g, at),
+            Self::Forges => forge_options(g, at),
+            Self::Recipe(r) => g.recipe_ingredients(r, at).map_or_else(Vec::new, |_| vec![ForgeOpt::Forge(r)]),
+        }
+    }
+}
+
+/// Show every craftable special, including recipes sharing the same ingredient.
+/// Tapping one previews that exact forge. Only confirmation consumes the ingredients.
+fn ready_specials(ui: &mut egui::Ui, g: &mut Game, st: &mut UiState, ready: &[(usize, Vec<usize>)], clicked: &mut bool) {
+    let width = ui.available_width();
+    egui::Frame::new()
+        .fill(Color32::from_rgb(47, 22, 46))
+        .inner_margin(Margin::symmetric(9, 7))
+        .stroke(Stroke::new(1.5, alpha(RECIPE, 0.9)))
+        .corner_radius(CornerRadius::same(5))
+        .show(ui, |ui| {
+            ui.set_width(width - 21.0);
+            let title = if ready.len() == 1 { "Special tower ready".into() } else { format!("{} special towers ready", ready.len()) };
+            ui.label(RichText::new(title).family(bold()).size(16.0).color(RECIPE));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = V2::new(5.0, 4.0);
+                for (r, cells) in ready {
+                    let label = RichText::new(&g.bal.specials[*r].name).family(bold()).size(14.5).color(TEXT);
+                    let b = egui::Button::new(label).fill(Color32::from_rgb(88, 40, 81))
+                        .stroke(Stroke::new(1.0, alpha(RECIPE, 0.7))).min_size(V2::new(0.0, 26.0));
+                    let ingredients = g.bal.recipes[*r].iter().map(|&ing| g.ing_name(ing)).collect::<Vec<_>>().join(" + ");
+                    if ui.add(b).on_hover_text(ingredients).clicked() && st.forge_menu.is_none() {
+                        let at = g.selected.filter(|&i| g.recipe_ingredients(*r, i).is_some()).unwrap_or(cells[0]);
+                        g.selected = Some(at);
+                        st.forge_menu = Some((at, ForgeMenu::Recipe(*r)));
+                        *clicked = true;
+                    }
+                }
+            });
+            let hint = if pad::active() { "{p:Y} Find gem    {p:X} Actions" } else { "Click a name to preview the forge." };
+            glyph::rich(ui, hint, 13.0, TEXT);
+        });
+    ui.add_space(3.0);
+}
+
 /// Keep the board clear on narrow screens. Y cycles through recipes and recuts.
-fn handheld_reminders(ui: &mut egui::Ui, g: &mut Game, st: &mut UiState, clicked: &mut bool) {
+fn handheld_reminders(ui: &mut egui::Ui, g: &mut Game, st: &mut UiState, show_recut: bool, clicked: &mut bool) {
     if let Some(cost) = g.luck_cost()
         && st.side_page == SidePage::Tower && g.phase == Phase::Build && g.placed.is_empty() && g.gold >= cost && !g.no_room
         && button_tip(ui, &format!("Upgrade quality ({cost} gold)  {{U|Up}}"), true, GOLD, clicked, "Improve the odds before placing this round’s gems.")
     {
         g.buy_luck();
     }
-    let recipe = g.ready_forge().map(|(r, i)| (r, i, "Forge")).or_else(|| {
-        g.recut_paths().into_iter().next().map(|(r, i, _)| (r, i, "Recut for"))
-    });
-    if let Some((r, i, action)) = recipe {
+    if show_recut && let Some((r, i, _)) = g.recut_paths().into_iter().next() {
         let name = &g.bal.specials[r].name;
         let hint = if g.selected == Some(i) { "X" } else { "Y" };
-        if button_tip(ui, &format!("{action} {name}  {{|{hint}}}"), true, RECIPE, clicked, "Select the ingredient and show its actions.") {
+        if button_tip(ui, &format!("Recut for {name}  {{|{hint}}}"), true, RECIPE, clicked, "Select the ingredient and show its actions.") {
             g.selected = Some(i);
-            st.forge_menu = Some((i, true));
+            st.forge_menu = Some((i, ForgeMenu::All));
         }
     }
     if let Some(f) = coming_threat(g, &st.forecast) {
@@ -2772,7 +2834,7 @@ fn handheld_reminders(ui: &mut egui::Ui, g: &mut Game, st: &mut UiState, clicked
 
 /// Reminders above the tray for things that are easy to miss: a gem quality upgrade you can
 /// afford before placing this round's gems, and recipes ready to forge. Returns their top.
-fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, forge_req: &mut Option<(usize, bool)>, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
+fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, forge_req: &mut Option<(usize, ForgeMenu)>, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
     let upgrade = match g.luck_cost() {
         Some(c) if g.phase == Phase::Build && g.placed.is_empty() && g.gold >= c && !g.no_room => Some(c),
         _ => None,
@@ -2843,7 +2905,7 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
                         let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.5), TEXT).size().x + 48.0;
                         if glyph::button(ui, &label, 14.5, V2::new(w.max(150.0), 30.0), true, Some(stroke), None, None).nav_clicked() {
                             if several {
-                                *forge_req = Some((at, false));
+                                *forge_req = Some((at, ForgeMenu::Forges));
                             } else if here {
                                 g.forge(r, at);
                             } else {
@@ -3323,6 +3385,14 @@ mod forge_tests {
         let at = at.unwrap();
         let opts = forge_options(&g, at);
         assert!(opts.contains(&ForgeOpt::Forge(a)) && opts.contains(&ForgeOpt::Forge(b)), "{opts:?}");
+        // Both names stay available with nothing selected. Each opens only its own confirmation.
+        g.selected = None;
+        let ready = g.available_recipes();
+        for id in [a, b] {
+            assert!(ready.iter().any(|(r, _)| *r == id));
+            assert_eq!(ForgeMenu::Recipe(id).options(&g, at), [ForgeOpt::Forge(id)]);
+        }
+        assert_eq!(g.stats.forged, 0);
         // The controller's X menu: the forges first, then refine / recut / targeting.
         let all = all_options(&g, at);
         assert!(matches!(all[0], ForgeOpt::Forge(_)), "{all:?}");
