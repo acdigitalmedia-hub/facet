@@ -277,8 +277,8 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
         if towers().count() <= 10 {
             hit.push("minimalist");
         }
-        let total: f32 = towers().map(|t| t.damage_dealt).sum();
-        let top = towers().map(|t| t.damage_dealt).fold(0.0, f32::max);
+        let total = g.stats.damage as f32;
+        let top = towers().map(|t| t.damage_dealt).fold(g.stats.best_ingredient_damage, f32::max);
         if total > 0.0 && top <= total * 0.25 {
             hit.push("team_effort");
         }

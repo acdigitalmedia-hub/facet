@@ -105,7 +105,7 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
             let label = |ui: &mut egui::Ui, t: &str| {
                 ui.add_sized(V2::new(150.0, 22.0), egui::Label::new(RichText::new(t).size(16.0)));
             };
-            egui::Grid::new("settings_grid").num_columns(2).spacing(V2::new(12.0, 10.0)).show(ui, |ui| {
+            egui::Grid::new("settings_grid").num_columns(2).spacing(V2::new(12.0, 5.0)).show(ui, |ui| {
                 label(ui, "Music");
                 ui.horizontal(|ui| {
                     let r = ui.checkbox(music, "");
@@ -155,7 +155,12 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                     // Handheld screens are small and dense: a bigger size there.
                     let sizes: &[(f32, &str)] = if crate::ui::handheld(s) { &[(1.0, "100%"), (1.15, "115%"), (1.3, "130%"), (1.45, "145%")] } else { &[(1.0, "100%"), (1.15, "115%"), (1.3, "130%")] };
                     let auto = s.ui_auto == Some(true);
-                    if ui.selectable_label(auto, RichText::new("Auto").size(15.0)).nav_clicked() {
+                    let label = if crate::ui::handheld(s) {
+                        format!("Auto ({:.0}%)", crate::ui::HANDHELD_SCALE * 100.0)
+                    } else {
+                        "Auto".into()
+                    };
+                    if ui.selectable_label(auto, RichText::new(label).size(15.0)).nav_clicked() {
                         s.ui_auto = Some(true);
                         *clicked = true;
                     }
@@ -168,7 +173,7 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                     }
                 })
                 .response
-                .on_hover_text("Bigger text and buttons. Auto grows with the window's height (larger screens, handhelds).");
+                .on_hover_text("Auto uses the handheld default or scales with window height on desktop.");
                 ui.end_row();
                 label(ui, "Layout");
                 ui.horizontal(|ui| {
@@ -194,6 +199,16 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                 let r = ui.checkbox(&mut s.floating_text, "");
                 nav::toggle(&r, &mut s.floating_text);
                 ui.end_row();
+                for (name, setting) in [
+                    ("Screen shake", &mut s.screen_shake),
+                    ("Fewer particles", &mut s.reduced_fx),
+                    ("1× in powers menu", &mut s.slow_power_menu),
+                ] {
+                    label(ui, name);
+                    let r = ui.checkbox(setting, "");
+                    nav::toggle(&r, setting);
+                    ui.end_row();
+                }
                 label(ui, "Click twice to place");
                 let r = ui.checkbox(&mut s.confirm_place, "");
                 nav::toggle(&r, &mut s.confirm_place);
@@ -276,7 +291,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Special enemies",
-        "Shades are invisible: only towers near an Amethyst (or Obsidian Eye) can see them, plus towers they pass right next to. Menders heal enemies around them that haven't been hit for a second (poison stops the healing). Guardians carry a recharging shield (the blue bar). Imps sprint in bursts. Broodmothers split into hatchlings. Warded enemies ignore slows, poison and armor shred.",
+        "Amethyst and Obsidian Eye reveal Shades within range to all towers. Any tower reveals Shades passing right beside it. Menders heal enemies around them that haven't been hit for a second (poison stops the healing). Guardians carry a recharging shield (the blue bar). Imps sprint in bursts. Broodmothers split into hatchlings. Warded enemies ignore slows, poison and armor shred.",
     ),
     (
         "Ascended specials",
@@ -482,7 +497,7 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
 
 /// What to make of a tower when there's a choice: each ready recipe, or combining. Returns
 /// Some(Some(option)) when one is picked, Some(None) to cancel.
-pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, at: usize, opts: &[crate::ui::ForgeOpt], clicked: &mut bool) -> Option<Option<crate::ui::ForgeOpt>> {
+pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, at: usize, opts: &[crate::ui::ForgeOpt], forecast: &crate::forecast::Forecaster, clicked: &mut bool) -> Option<Option<crate::ui::ForgeOpt>> {
     use crate::ui::{ForgeOpt, option_ok};
     use facet_core::game::Target;
     nav::group(ctx, Group::Modal);
@@ -514,6 +529,9 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, at: usize, opts: &[
                     let col = if making { RECIPE } else { tower.map_or(DIM, |t| lerp32(c32(g.color(t.kind)), Color32::WHITE, 0.3)) };
                     ui.label(RichText::new(title).family(heading()).size(22.0).color(col));
                     small(ui, format!("You have {} gold.", g.gold), DIM);
+                    if g.phase == Phase::Build && let Some((f, true)) = forecast.get(g.wave) {
+                        small(ui, format!("Next wave with current towers · {}", crate::ui::outcome(f, g.lives)), if f.safe() { GOOD } else { GOLD });
+                    }
                 });
                 ui.add_space(8.0);
                 for &o in opts {
@@ -565,6 +583,11 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, at: usize, opts: &[
                             };
                             (format!("{} to {tier} ({cost} gold)", if up { "Refine" } else { "Recut" }), if up { GOLD } else { TEXT }, desc)
                         }
+                    };
+                    let (label, desc) = match forecast.choice(g, at, o) {
+                        Some(f) if g.phase == Phase::Build => (label, format!("{desc}  ·  {}", crate::ui::outcome(f, g.lives))),
+                        Some(f) => (format!("{label}  ·  {}", crate::ui::outcome(f, g.lives)), desc),
+                        None => (label, desc),
                     };
                     let resp = glyph::button(ui, &label, 16.0, V2::new(364.0, 32.0), ok, Some(Stroke::new(1.5, alpha(col, if ok { 0.8 } else { 0.25 }))), None, Some(if ok { lerp32(col, Color32::WHITE, 0.25) } else { DIM }));
                     ui.vertical_centered(|ui| small(ui, if ok { desc } else { "Not enough gold".to_string() }, DIM));
@@ -707,7 +730,7 @@ const TIPS: &[Tip] = &[
     },
     Tip {
         id: "invisible",
-        text: "Invisible Shades are next! Only towers near an Amethyst (or Obsidian Eye) can see them, so make sure one covers the path.",
+        text: "Shades are next! An Amethyst or Obsidian Eye reveals enemies on the path in range. Any tower can spot a Shade right beside it.",
         when: |g| g.phase != Phase::Wave && g.bal.waves.kinds[g.kind_for_wave(g.wave)].invisible,
     },
     Tip {
@@ -744,42 +767,46 @@ const TIPS: &[Tip] = &[
 
 /// Shows the first relevant tip the player hasn't dismissed. Returns true if settings changed.
 /// `dismiss` (B on a controller) acts like "Got it".
-pub fn tips(ctx: &egui::Context, view: Rect, g: &Game, s: &mut Settings, dismiss: bool, clicked: &mut bool) -> bool {
+pub fn tips(ui: &mut egui::Ui, g: &Game, s: &mut Settings, dismiss: bool, clicked: &mut bool) -> bool {
     if !s.tips || matches!(g.phase, Phase::GameOver | Phase::Victory) {
         return false;
     }
     let Some(tip) = TIPS.iter().find(|t| !s.seen_tips.iter().any(|x| x == t.id) && (t.when)(g)) else { return false };
-    nav::group(ctx, Group::None);
     if dismiss {
         s.seen_tips.push(tip.id.to_string());
         return true;
     }
     let mut changed = false;
-    egui::Area::new("tip".into()).order(egui::Order::Foreground).fixed_pos(view.min + V2::new(12.0, 96.0)).show(ctx, |ui| {
-        egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(14, 12, 10, 235))
-            .inner_margin(Margin::same(12))
-            .stroke(Stroke::new(1.2, alpha(INFO, 0.7)))
-            .corner_radius(CornerRadius::same(4))
-            .show(ui, |ui| {
-                ui.set_width(330.0);
-                ui.label(RichText::new("Tip").family(heading()).size(17.0).color(INFO));
-                glyph::rich(ui, tip.text, 14.5, TEXT);
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if glyph::button(ui, "Got it {|B}", 14.0, V2::new(80.0, 26.0), true, None, None, None).nav_clicked() {
-                        s.seen_tips.push(tip.id.to_string());
-                        changed = true;
-                        *clicked = true;
-                    }
-                    if ui.button(RichText::new("Hide all tips").size(13.0)).nav_clicked() {
-                        s.tips = false;
-                        changed = true;
-                        *clicked = true;
-                    }
-                });
+    let width = (ui.available_width() - 28.0).max(120.0);
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(14, 12, 10, 235))
+        .inner_margin(Margin::same(12))
+        .stroke(Stroke::new(1.2, alpha(INFO, 0.7)))
+        .corner_radius(CornerRadius::same(4))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.label(RichText::new("Tip").family(heading()).size(17.0).color(INFO));
+            let text = match (pad::active(), tip.id) {
+                (true, "place") => "Move with the left stick. Press {p:A} on empty ground to place a gem. Use all five to bend the dotted path.",
+                (true, "choose") => "Use {p:LB} and {p:RB} to compare gems. Press {p:X} for Keep, Combine or Forge. Other gems become rocks.",
+                _ => tip.text,
+            };
+            glyph::rich(ui, text, 14.5, TEXT);
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if glyph::button(ui, "Got it {|B}", 14.0, V2::new(80.0, 26.0), true, None, None, None).nav_clicked() {
+                    s.seen_tips.push(tip.id.to_string());
+                    changed = true;
+                    *clicked = true;
+                }
+                if ui.button(RichText::new("Hide all tips").size(13.0)).nav_clicked() {
+                    s.tips = false;
+                    changed = true;
+                    *clicked = true;
+                }
             });
-    });
+        });
+    ui.add_space(5.0);
     changed
 }
 
@@ -787,8 +814,8 @@ pub fn tips(ctx: &egui::Context, view: Rect, g: &Game, s: &mut Settings, dismiss
 // Board tooltip
 
 /// A small info box next to the cursor for the tower or rock under it.
-/// `preview`: the path length with a gem on this empty cell (None inside: it would block).
-pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2, preview: Option<Option<usize>>) {
+/// `preview`: the path with a gem on this empty cell (None inside: it would block).
+pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2, view: Rect, preview: Option<Option<&[(i32, i32)]>>) {
     let i = g.idx(cell);
     let mut lines: Vec<(String, Color32, bool)> = Vec::new();
     match &g.grid[i] {
@@ -818,16 +845,29 @@ pub fn board_tooltip(ctx: &egui::Context, g: &Game, cell: (i32, i32), pos: Pos2,
         }
         Occ::Empty => {
             let now = g.route.len();
-            match preview {
+            match preview.map(|r| r.map(|path| path.len())) {
                 Some(Some(n)) if n > now => lines.push((format!("Path +{}  ({now} → {n})", n - now), crate::ui::GOOD, true)),
                 Some(Some(_)) => lines.push((format!("Path unchanged ({now})"), DIM, true)),
                 Some(None) => lines.push(("Can't go here: it would block the path".into(), crate::ui::BAD, true)),
                 None => return,
             }
+            if let Some(Some(route)) = preview {
+                let reach = route.iter().filter(|&&(x, y)| (x - cell.0).pow(2) + (y - cell.1).pow(2) <= 16).count();
+                lines.push((format!("{reach} road cells within range 4"), INFO, false));
+            }
         }
         _ => return,
     }
-    egui::Area::new("board_tip".into()).order(egui::Order::Tooltip).fixed_pos(pos + V2::new(18.0, 14.0)).interactable(false).show(ctx, |ui| {
+    let left = pos.x > view.center().x;
+    let above = pos.y > view.center().y;
+    let pivot = match (left, above) {
+        (true, true) => Align2::RIGHT_BOTTOM,
+        (true, false) => Align2::RIGHT_TOP,
+        (false, true) => Align2::LEFT_BOTTOM,
+        (false, false) => Align2::LEFT_TOP,
+    };
+    let offset = V2::new(if left { -18.0 } else { 18.0 }, if above { -14.0 } else { 14.0 });
+    egui::Area::new("board_tip".into()).order(egui::Order::Tooltip).pivot(pivot).constrain_to(view).fixed_pos(pos + offset).interactable(false).show(ctx, |ui| {
         egui::Frame::new()
             .fill(Color32::from_rgba_unmultiplied(10, 9, 8, 230))
             .inner_margin(Margin::symmetric(10, 7))
@@ -871,7 +911,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
     let mut towers: Vec<(usize, &facet_core::game::Tower)> =
         (0..g.grid.len()).filter_map(|i| g.tower(i).map(|tw| (i, tw))).filter(|(_, tw)| tw.damage_dealt > 0.0).collect();
     towers.sort_by(|a, b| b.1.damage_dealt.total_cmp(&a.1.damage_dealt));
-    let total: f32 = towers.iter().map(|(_, tw)| tw.damage_dealt).sum();
+    let total = g.stats.damage as f32;
     egui::Area::new("summary".into())
         .order(egui::Order::Foreground)
         .fixed_pos(Pos2::new(view.center().x - 250.0, view.min.y + view.height() * 0.12))
@@ -900,8 +940,8 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     row(ui, "Result", reached);
                     row(ui, "Lives left", g.lives.max(0).to_string());
                     row(ui, "Enemies defeated", g.total_kills.to_string());
-                    row(ui, "Total damage", format!("{:.0}", total));
-                    row(ui, "Towers standing", towers.len().to_string());
+                    row(ui, "Tower damage", format!("{total:.0} (+{:.0} overkill)", g.stats.overkill));
+                    row(ui, "Towers standing", g.grid.iter().filter(|o| matches!(o, Occ::Tower(_))).count().to_string());
                     if g.contest == facet_core::game::Contest::Race && !standings.is_empty() {
                         let st = &g.stats;
                         let clock = facet_core::game::clock_text;
@@ -916,6 +956,9 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         }
                     }
                 });
+                if !won && let Some(e) = g.escapes.iter().max_by_key(|e| e.lives) {
+                    small(ui, crate::ui::escape_text(g, e), BAD);
+                }
                 if !standings.is_empty() {
                     ui.add_space(10.0);
                     let me = standings.iter().position(|s| s.player).unwrap_or(0);

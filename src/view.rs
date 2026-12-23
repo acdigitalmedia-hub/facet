@@ -565,6 +565,7 @@ fn cell_sig(g: &Game, i: usize) -> u64 {
 /// Spawns, despawns and animates everything that follows the simulation.
 #[allow(clippy::too_many_arguments)]
 pub fn sync(
+    lighter: bool,
     commands: &mut Commands,
     sim: &mut Sim,
     gfx: &mut Gfx,
@@ -677,7 +678,7 @@ pub fn sync(
                     Board,
                 ));
             };
-            if c.slow > 0.0 && c.slow_t > 0.0 && rnd(id, seed, 50) < 0.22 {
+            if c.effective_slow() > 0.0 && rnd(id, seed, 50) < 0.22 {
                 let m = gfx.mat(mats, CColor::new(0.8, 0.93, 1.0, 1.0), 2, 5.0);
                 spawn(m, gfx.cube.clone(), around(51, k.size * 1.2), Vec3::new(0.0, -0.5, 0.0), 0.05, 0.55, 0.0, Fade::Shrink);
             }
@@ -734,7 +735,7 @@ pub fn sync(
                         && let Ok(mut t) = transforms.get_mut(f)
                     {
                         // Fades in and out over a fifth of a second rather than blinking.
-                        let on = if c.slow > 0.0 && c.slow_t > 0.0 && c.visible() { (c.slow_t / 0.2).min(1.0) } else { 0.0 };
+                        let on = if c.effective_slow() > 0.0 && c.visible() { (c.slow_t.max(c.power_slow_t) / 0.2).min(1.0) } else { 0.0 };
                         t.scale = Vec3::new(r * on, 1.0, r * on);
                         t.rotation = Quat::from_rotation_y(time * 1.5 + c.id as f32);
                     }
@@ -890,7 +891,7 @@ pub fn sync(
             // Trails.
             let seed = (time * 60.0) as i32;
             let roll = rnd(k as i32, seed, 31);
-            if trails < 160 {
+            if trails < (if lighter { 24 } else { 160 }) && (!lighter || roll < 0.25) {
                 let c = p.color;
                 let trail = match style {
                     Attack::Fire if roll < 0.9 => Some((CColor::new(1.0, 0.55 + 0.3 * roll, 0.15, 1.0), Vec3::new(0.0, 0.8, 0.0), -1.0, 0.09, 0.4)),
@@ -929,7 +930,7 @@ pub fn sync(
             // Muzzle flash: a quick pop of light where the shot leaves the tower.
             Event::Shot { src } => {
                 flashes += 1;
-                let Some(t) = g.tower(src).filter(|_| flashes <= 16) else { continue };
+                let Some(t) = g.tower(src).filter(|_| flashes <= if lighter { 6 } else { 16 }) else { continue };
                 let c = g.center(src);
                 let special = matches!(t.kind, Kind::Special(_));
                 let at = ground_at(c) + Vec3::Y * if special { 1.0 } else { 0.66 };
@@ -940,7 +941,7 @@ pub fn sync(
             }
             Event::Impact { pos, src } => {
                 impacts += 1;
-                if impacts > 40 {
+                if impacts > if lighter { 16 } else { 40 } {
                     continue;
                 }
                 let Some(t) = g.tower(src) else { continue };
@@ -997,9 +998,11 @@ pub fn sync(
                     shockwave(commands, gfx, mats, ground, CColor::new(1.0, 0.85, 0.4, 1.0), 2.2, 1.0);
                     coins(commands, gfx, mats, base, 16, time);
                 } else if deaths <= 24 {
-                    burst(commands, gfx, m, base, 10, 2.5, 0.09, time);
-                    smoke(commands, gfx, mats, base, 3, 0.25, time);
-                    coins(commands, gfx, mats, base, 3, time);
+                    burst(commands, gfx, m, base, if lighter { 4 } else { 10 }, 2.5, 0.09, time);
+                    if !lighter {
+                        smoke(commands, gfx, mats, base, 3, 0.25, time);
+                        coins(commands, gfx, mats, base, 3, time);
+                    }
                 }
             }
             Event::Splash { pos, color, radius } => {
@@ -1020,6 +1023,26 @@ pub fn sync(
                 burst(commands, gfx, m, base + Vec3::Y * 0.4, 50, 5.0, 0.08, time);
                 smoke(commands, gfx, mats, base, 8, 0.5, time);
                 shockwave(commands, gfx, mats, base, color, r, 0.6);
+            }
+            Event::Power { power, .. } => {
+                use facet_core::game::Power;
+                let color = power.color();
+                for c in g.creeps.iter().filter(|c| match power {
+                    Power::Frost => c.power_slow_t > 0.0,
+                    Power::Skyhook => c.hooked > 0.0,
+                    Power::Light => c.invisible,
+                    _ => false,
+                }).take(if lighter { 8 } else { 24 }) {
+                    let at = ground_at(c.pos);
+                    match power {
+                        Power::Light => pillar(commands, gfx, mats, at, color, 0.7),
+                        Power::Skyhook => {
+                            shockwave(commands, gfx, mats, at + Vec3::Y * 1.5, color, 1.1, 0.5);
+                            shockwave(commands, gfx, mats, at, color, 0.7, 0.8);
+                        }
+                        _ => shards(commands, gfx, mats, at, color, if lighter { 3 } else { 8 }, time),
+                    }
+                }
             }
             Event::Place { pos, .. } | Event::RockRemoved { pos } => {
                 let base = ground_at(pos) + Vec3::Y * 0.1;
@@ -1183,8 +1206,8 @@ fn cloud(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMater
 }
 
 /// How a tower's shots look, from its strongest trait.
-#[derive(Clone, Copy, PartialEq)]
-enum Attack {
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Attack {
     Fire,
     Frost,
     Poison,
@@ -1194,7 +1217,7 @@ enum Attack {
     Orb,
 }
 
-fn attack_style(d: &facet_core::data::TowerDef) -> Attack {
+pub(crate) fn attack_style(d: &facet_core::data::TowerDef) -> Attack {
     if d.burn > 0.0 || d.splash > 0.0 {
         Attack::Fire
     } else if d.poison > 0.0 {
@@ -1662,7 +1685,7 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos, bolts: 
             }
         }
         // Status rings: frost (slowed) and poison.
-        if c.slow_t > 0.0 && c.slow > 0.0 {
+        if c.effective_slow() > 0.0 {
             gizmos.circle(Isometry3d::new(base + Vec3::Y * 0.05, up_rot), k.size * 1.6, Color::srgba(0.5, 0.85, 1.0, 0.8));
         }
         if c.poison_t > 0.0 {
@@ -1749,6 +1772,16 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos, bolts: 
             gizmos.circle(Isometry3d::new(at(c, 0.12), up_rot), g.stats(tw).range, Color::srgba(0.6, 0.85, 1.0, 0.5));
         }
         return;
+    }
+
+    // Show the last gap on the old route only until the first placement.
+    if playing && let Some(gap) = st.forecast.last_gap(g) {
+        let lift = if gap.air { 1.5 } else { 0.22 };
+        let color = Color::srgba(1.0, 0.35, 0.04, 0.9);
+        let point = |p: facet_core::game::GVec2| Vec3::new(p.x, ground(p.x, p.y) + lift, p.y);
+        for pair in gap.points.windows(2) {
+            gizmos.line(point(pair[0]), point(pair[1]), color);
+        }
     }
 
     // Recipe ingredients that can be forged now get a pink ring.

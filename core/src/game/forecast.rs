@@ -11,7 +11,7 @@ use super::{Game, Occ, Phase};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gap {
     /// Invisible enemies: with everything revealed, far fewer would get through.
-    /// `seen` = share of their route (0–1) that a detector watches.
+    /// `seen` = share of their route (0–1) that towers can see directly.
     Detection { seen: f32 },
     /// Flyers: few towers can reach their flight line. `reach` = share of the flight line
     /// (0–1) within range of at least one tower that can hit flyers.
@@ -30,20 +30,23 @@ pub struct Forecast {
     pub lives: i32,
     /// Enemies (counting splits and summons) that would get through.
     pub escaped: u32,
+    /// A partial count, never a verdict on the enemies still fighting.
+    pub timed_out: bool,
+    /// The escaping type that cost the most lives, including summons and splits.
+    pub costliest: Option<usize>,
     pub gap: Option<Gap>,
 }
 
 impl Forecast {
     pub fn safe(&self) -> bool {
-        self.lives <= 0
+        !self.timed_out && self.lives <= 0
     }
 }
 
 /// The longest a forecast wave may run (seconds of game time) before it's called off.
-const MAX_SECONDS: f32 = 600.0;
+const MAX_SECONDS: f32 = 1200.0;
 
 impl Game {
-    /// A copy to forecast from: board as it stands, this round's fresh gems turned to rock.
     /// A copy of the simulation state (no effects, events or message).
     pub fn sim_copy(&self) -> Game {
         Game {
@@ -82,6 +85,9 @@ impl Game {
             powers_used: self.powers_used.clone(),
             light: self.light,
             hook_t: self.hook_t,
+            escapes: self.escapes.clone(),
+            gate_warned: self.gate_warned,
+            wave_towers: None,
         }
     }
 
@@ -104,8 +110,8 @@ impl Game {
     }
 
     /// Plays wave `w` (0-based) on a copy of `base`. `reveal` shows invisible enemies to every
-    /// tower. Returns (lives lost, enemies through).
-    fn forecast_run(base: &Game, w: u32, reveal: bool) -> (i32, u32) {
+    /// tower from the moment they spawn, just like Revealing Light.
+    fn forecast_run(base: &Game, w: u32, reveal: bool) -> Forecast {
         let mut g = base.sim_copy();
         g.wave = w;
         g.endless = true; // no victory screen halfway
@@ -117,31 +123,25 @@ impl Game {
             }
         }
         g.start_wave();
+        g.light = reveal;
         let lives0 = g.lives;
-        let mut escaped = 0u32;
         let steps = (MAX_SECONDS / super::STEP) as u32;
         for _ in 0..steps {
-            if reveal {
-                for c in &mut g.creeps {
-                    c.invisible = false;
-                }
-            }
-            let before = g.lives;
             g.step();
             g.events.clear();
             g.fx.clear();
-            if g.lives < before {
-                escaped += 1; // at least one; lives per enemy vary (bosses)
-            }
             if g.wave != w || g.phase != Phase::Wave {
                 break;
             }
         }
-        // Whatever is still alive when the clock runs out counts as through.
-        let left: i32 = g.creeps.iter().filter(|c| c.hp > 0.0).map(|c| c.lives).sum();
-        let lost = lives0 - g.lives + left;
-        escaped += g.creeps.iter().filter(|c| c.hp > 0.0).count() as u32;
-        (lost, escaped)
+        Forecast {
+            wave: w,
+            lives: lives0 - g.lives,
+            escaped: g.escapes.iter().map(|e| e.count).sum(),
+            timed_out: g.wave == w && g.phase == Phase::Wave,
+            costliest: g.escapes.iter().max_by_key(|e| e.lives).map(|e| e.kind),
+            gap: None,
+        }
     }
 
     /// Forecasts for waves `from..from + n` (0-based), stopping at the end of the run unless
@@ -153,19 +153,22 @@ impl Game {
     }
 
     fn forecast_wave(&self, w: u32) -> Forecast {
-        let (lives, escaped) = Game::forecast_run(self, w, false);
-        let kind = &self.bal.waves.kinds[self.kind_for_wave(w)];
-        let gap = if lives <= 0 {
-            None
-        } else if kind.invisible && Game::forecast_run(self, w, true).0 * 2 <= lives {
-            Some(Gap::Detection { seen: self.detect_cover(kind.air) })
-        } else if self.wave_info(w).air {
-            let reach = self.air_reach();
-            Some(if reach < 0.6 { Gap::AirReach { reach } } else { Gap::AirDamage })
-        } else {
-            Some(Gap::Damage)
+        let mut f = Game::forecast_run(self, w, false);
+        let Some(k) = f.costliest.filter(|_| !f.timed_out && f.lives > 0) else { return f };
+        let kind = &self.bal.waves.kinds[k];
+        let needs_detection = kind.invisible && {
+            let lit = Game::forecast_run(self, w, true);
+            !lit.timed_out && lit.lives * 2 <= f.lives
         };
-        Forecast { wave: w, lives, escaped, gap }
+        f.gap = Some(if needs_detection {
+            Gap::Detection { seen: self.detect_cover(kind.air) }
+        } else if kind.air {
+            let reach = self.air_reach();
+            if reach < 0.6 { Gap::AirReach { reach } } else { Gap::AirDamage }
+        } else {
+            Gap::Damage
+        });
+        f
     }
 
     /// Points along the flyers' straight line from checkpoint to checkpoint.
@@ -198,14 +201,14 @@ impl Game {
         share(&self.flight_line(), &towers)
     }
 
-    /// Share of the route (flight line for flyers) a detector watches.
+    /// Direct visibility on the route, including close passes beside ordinary towers.
     pub fn detect_cover(&self, air: bool) -> f32 {
         let dets: Vec<(glam::Vec2, f32)> = self
             .grid
             .iter()
             .enumerate()
             .filter_map(|(i, o)| match o {
-                Occ::Tower(t) if !t.fresh && self.stats(t).detect => Some((self.center(i), self.stats(t).range)),
+                Occ::Tower(t) if !t.fresh => Some((self.center(i), self.stats(t).sight_range())),
                 _ => None,
             })
             .collect();

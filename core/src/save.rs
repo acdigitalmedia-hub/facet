@@ -69,6 +69,9 @@ pub struct Settings {
     pub quality: Quality,
     pub health_bars: bool,
     pub floating_text: bool,
+    pub screen_shake: bool,
+    pub reduced_fx: bool,
+    pub slow_power_menu: bool,
     /// Show first-game tips.
     pub tips: bool,
     /// Tips already dismissed.
@@ -106,6 +109,9 @@ impl Default for Settings {
             quality: Quality::High,
             health_bars: true,
             floating_text: true,
+            screen_shake: true,
+            reduced_fx: false,
+            slow_power_menu: true,
             tips: true,
             seen_tips: Vec::new(),
             ui_scale: 1.0,

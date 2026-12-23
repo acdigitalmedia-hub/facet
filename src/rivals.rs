@@ -15,7 +15,7 @@ use crate::ui::{BAD, DIM, GOLD, GOOD, TEXT, alpha, bold, heading, skill_color};
 use crate::Sim;
 
 /// How long a notice stays up (seconds).
-const NOTE_SECS: f32 = 6.0;
+pub const NOTE_SECS: f32 = 6.0;
 /// How long the wave results strip stays up.
 const STRIP_SECS: f32 = 8.0;
 /// At most this many notices at once (the oldest go first).
@@ -26,6 +26,7 @@ pub struct Note {
     pub who: Option<Skill>,
     pub color: Color32,
     pub at: f32,
+    forge: Option<(String, usize)>,
 }
 
 /// Race state for the interface; reset with each run.
@@ -50,7 +51,7 @@ pub struct RaceUi {
 
 impl RaceUi {
     fn note(&mut self, text: String, who: Option<Skill>, color: Color32, t: f32) {
-        self.notes.push(Note { text, who, color, at: t });
+        self.notes.push(Note { text, who, color, at: t, forge: None });
         if self.notes.len() > MAX_NOTES {
             self.notes.remove(0);
         }
@@ -94,7 +95,15 @@ pub fn update(sim: &mut Sim, race_ui: &mut RaceUi, audio: &mut Audio) {
         let col = skill_color(skill);
         for n in r.take_news() {
             match n {
-                News::Forged(special) => race_ui.note(format!("{name} forged {special}"), Some(skill), col, t),
+                News::Forged(special) => {
+                    let mut count = 1;
+                    if let Some(i) = race_ui.notes.iter().position(|n| t - n.at < NOTE_SECS && n.forge.as_ref().is_some_and(|(owner, _)| *owner == name)) {
+                        count += race_ui.notes.remove(i).forge.unwrap().1;
+                    }
+                    let text = if count == 1 { format!("{name} forged {special}") } else { format!("{name} forged {count} specials") };
+                    race_ui.note(text, Some(skill), col, t);
+                    race_ui.notes.last_mut().unwrap().forge = Some((name.clone(), count));
+                }
                 News::WaveDone { wave, lost } => {
                     race_ui.lost.insert((name.clone(), wave), lost);
                     if lost > 0 {

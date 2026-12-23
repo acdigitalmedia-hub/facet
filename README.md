@@ -61,10 +61,23 @@ dearer and adding a little less each (`L` / controller `X`, or the button in the
 **Recut** takes a gem one quality down (25 gold, `Shift+L`, or `X` then pick), for recipes
 that need a low quality once those stop turning up; the game points out recipes a recut away.
 
-**Emergency powers:** during a wave, spend gold on Starfall (strikes the thickest crowd nearest
-your gate), Frost (everything at half speed), Revealing Light (invisible enemies seen) or
-Skyhook (flyers slowed and taking double damage). Each once per wave, priced by the wave
-(keys `5`–`8`, the bar at the bottom, or controller `Y` during a wave).
+**Emergency powers** cost gold and can each be used once per wave. Starfall strikes a
+crowd near the gate and deals at most 30% of a boss’s maximum health. Frost halves the
+speed of susceptible enemies already on the board for six seconds. Revealing Light shows
+invisible enemies, and Skyhook slows flyers and doubles the damage they take. Use keys
+`5`–`8`, the bottom bar or controller `Y`. By default the powers menu slows every board
+to 1× until you close it. You can switch this off in Settings.
+
+**Planning** gets easier when you select a fresh gem. The Tower panel and controller
+`X` menu compare the next wave for Keep, Combine and available recipes that start the
+wave. While building, the X menu previews affordable upgrades, refining, recutting
+and rock removal using your current towers, before any new gem is kept.
+Mixed waves show counts and stats per enemy type. Advice focuses on the type
+predicted to cost the most lives. During placement, the tooltip counts road cells
+within a reference range of four.
+After enemies escape, the Run panel reports their health and time without a hit.
+An orange line highlights the last gap in coverage for the costliest enemy type until
+you place another gem.
 
 **Targeting:** select a tower to set what it shoots at: First, Last, Strongest or Weakest.
 
@@ -103,9 +116,11 @@ switches the on-screen hints back to keyboard and mouse.
 4. Back in Game Mode, launch Facet from the library. It starts fullscreen on the Deck. Steam's
    default gamepad layout works as is; the right trackpad acts as a mouse.
 5. On the Deck the game uses the **handheld layout** (Settings → Layout: Auto): the side panel
-   shows one page at a time, Tower (the selected tower, recipes) or Run (gem quality, waves),
-   switched with the D-pad's left / right or a tap, and following what you do. Nothing needs
-   scrolling. Interface size goes up to 145% in game (menus stop at 130%). Settings shows the
+   shows Tower (selected tower and recipes), Run (gem quality and waves), or Rivals
+   (full standings and wave results when racing). Use D-pad left or right, or tap a tab.
+   Live rankings and lives also stay above the board. Tap a rival there to watch them.
+   Interface size defaults to 115% on handhelds. Manual choices up to 145% are saved
+   separately from Auto (menus stop at 130%). Settings shows the
    size the game draws at; on the Deck it should read 1280×800.
 
 The Deck's own performance menu (… button → battery icon) can cap the frame rate to save battery;

@@ -128,6 +128,7 @@ pub enum Event {
     /// A projectile from tower cell `src` struck its target.
     Impact { pos: Vec2, src: usize },
     Death { pos: Vec2, color: Color, boss: bool },
+    GateWarning,
     Leak { lives: i32 },
     WaveStart { boss: bool, name: String, number: u32 },
     WaveClear,
@@ -269,6 +270,9 @@ pub struct Creep {
     pub armor: f32,
     pub slow: f32,
     pub slow_t: f32,
+    /// Frost and Skyhook both halve speed, independently of tower effects.
+    #[serde(default)]
+    pub power_slow_t: f32,
     pub poison_dps: f32,
     pub poison_t: f32,
     pub poison_src: usize,
@@ -311,9 +315,30 @@ pub struct Creep {
     pub summoned: u32,
     #[serde(default)]
     pub rally: f32,
+    #[serde(default)]
+    was_revealed: bool,
+}
+
+/// Escapes in the latest wave, grouped by enemy type. Kept until the next fight.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Escape {
+    pub kind: usize,
+    pub count: u32,
+    pub lives: i32,
+    pub hp_fraction_sum: f32,
+    pub unseen: u32,
+    pub longest_unhit: f32,
 }
 
 impl Creep {
+    pub fn effective_slow(&self) -> f32 {
+        if self.power_slow_t > 0.0 { self.slow.max(0.5) } else { self.slow }
+    }
+
+    fn can_slow(&self) -> bool {
+        self.hp > 0.0 && !self.unslowable && !self.immune
+    }
+
     /// Whether towers can target this enemy right now.
     pub fn visible(&self) -> bool {
         !self.invisible || self.revealed > 0.0
@@ -360,6 +385,46 @@ pub struct WaveInfo {
     pub boss: bool,
     pub elite: bool,
     pub desc: String,
+}
+
+/// Tower positions are fixed during combat. Cache only data that changes with
+/// placement or quality. Cooldowns, targeting and kill bonuses stay live.
+struct WaveTowers {
+    shots: Vec<(usize, f32)>,
+    sight: Vec<(Vec2, f32)>,
+}
+
+impl WaveTowers {
+    fn new(g: &Game) -> Self {
+        let mut shots = Vec::new();
+        let mut sight = Vec::new();
+        let mut auras = Vec::new();
+        for (i, cell) in g.grid.iter().enumerate() {
+            let Occ::Tower(t) = cell else { continue };
+            let stats = g.stats(t);
+            let pos = g.center(i);
+            shots.push((i, 0.0));
+            sight.push((pos, stats.sight_range()));
+            if stats.aura > 0.0 {
+                auras.push((i, pos, stats.aura));
+            }
+        }
+        for (i, bonus) in &mut shots {
+            for &(other, pos, aura) in &auras {
+                if *i != other && pos.distance(g.center(*i)) <= AURA_RANGE {
+                    *bonus += aura;
+                }
+            }
+        }
+        Self { shots, sight }
+    }
+}
+
+impl Stats {
+    /// Even a non-detector can reveal enemies immediately beside it.
+    pub fn sight_range(&self) -> f32 {
+        if self.detect { self.range.max(SEE_NEAR) } else { SEE_NEAR }
+    }
 }
 
 /// Serializable for saved runs. The balance isn't saved: [`Game::rebind`] puts the current one
@@ -434,6 +499,12 @@ pub struct Game {
     /// Skyhook: seconds left in which arriving flyers get hooked too.
     #[serde(default)]
     pub hook_t: f32,
+    #[serde(default)]
+    pub escapes: Vec<Escape>,
+    #[serde(default)]
+    gate_warned: bool,
+    #[serde(skip)]
+    wave_towers: Option<WaveTowers>,
 }
 
 /// What the player did this run, for achievements.
@@ -450,6 +521,10 @@ pub struct RunStats {
     pub wave_time: f32,
     /// Damage dealt by all towers this run (including towers since combined away).
     pub damage: f64,
+    /// Excess damage on killing blows, excluded from damage shares.
+    pub overkill: f64,
+    /// Retain the largest individual contribution after its tower is used in a recipe.
+    pub best_ingredient_damage: f32,
     /// Gems refined, and recut.
     pub refined: u32,
     pub recut: u32,
@@ -578,6 +653,9 @@ impl Game {
             powers_used: Vec::new(),
             light: false,
             hook_t: 0.0,
+            escapes: Vec::new(),
+            gate_warned: false,
+            wave_towers: None,
             bal,
         };
         g.route = g.route_with(None).expect("waypoints must be connected on an empty map");
@@ -681,6 +759,7 @@ impl Game {
         if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() || !bal.waves.lengths.contains(&self.length) {
             return Err("the saved run doesn't fit this version".into());
         }
+        self.escapes.retain(|e| e.kind < bal.waves.kinds.len() && e.count > 0);
         if self.grid.len() != (self.map.w * self.map.h) as usize {
             return Err("the saved map is damaged".into());
         }
@@ -694,6 +773,7 @@ impl Game {
         if bad_cell {
             return Err("the saved run points outside its map".into());
         }
+        self.wave_towers = None;
         self.bal = bal;
         self.route = self.route_with(None).ok_or("the saved maze is blocked")?;
         self.rev += 1;
@@ -1150,6 +1230,11 @@ impl Game {
         }
         let Some(ings) = self.recipe_ingredients(r, sel) else { return };
         let used_fresh = ings.iter().any(|&i| self.tower(i).is_some_and(|t| t.fresh));
+        for &i in &ings {
+            if let Some(t) = self.tower(i) {
+                self.stats.best_ingredient_damage = self.stats.best_ingredient_damage.max(t.damage_dealt);
+            }
+        }
         for &i in &ings[1..] {
             self.grid[i] = Occ::Rock;
             self.placed.retain(|&p| p != i);
@@ -1213,6 +1298,7 @@ impl Game {
         self.gold -= cost;
         if let Occ::Tower(t) = &mut self.grid[i] {
             t.rank += 1;
+            self.wave_towers = None;
         }
         self.stats.refined += 1;
         let col = self.color(self.tower(i).unwrap().kind);
@@ -1245,6 +1331,7 @@ impl Game {
         self.gold -= cost;
         if let Occ::Tower(t) = &mut self.grid[i] {
             t.rank -= 1;
+            self.wave_towers = None;
         }
         self.stats.recut += 1;
         let col = self.color(self.tower(i).unwrap().kind);
@@ -1351,6 +1438,7 @@ impl Game {
         self.gold -= cost;
         if let Occ::Tower(t) = &mut self.grid[i] {
             t.rank += 1;
+            self.wave_towers = None;
         }
         let col = self.color(self.tower(i).unwrap().kind);
         self.ring(i, 2.0, col, 0.6);
@@ -1406,6 +1494,12 @@ impl Game {
             }
         }
         info
+    }
+
+    /// Separate counts and stats for the enemies in a mixed wave, including mutators.
+    pub fn mixed_groups(&self, w: u32) -> Option<Vec<WaveInfo>> {
+        let parts = self.bal.mix_for_wave(w, self.length)?;
+        Some(parts.iter().map(|&(k, n)| self.kind_info_n(k, w, Some(n))).collect())
     }
 
     /// The (kind, the wave's own count for it) parts of wave `w`, lead first: one part, with no count of its own, for a plain wave.
@@ -1470,6 +1564,9 @@ impl Game {
         self.powers_used = vec![false; Power::ALL.len()];
         self.light = false;
         self.hook_t = 0.0;
+        self.escapes.clear();
+        self.gate_warned = false;
+        self.wave_towers = None;
         self.selected = self.selected.filter(|&i| self.tower(i).is_some());
         let info = self.wave_info(self.wave);
         self.spawn_left = info.count;
@@ -1477,26 +1574,27 @@ impl Game {
         self.events.push(Event::WaveStart { boss: info.boss, name: info.name, number: self.wave + 1 });
     }
 
-    /// Spawns the wave's next enemy and returns its kind. A mixed wave deals its kinds out in
-    /// turn, lead first, until each part's count is used up.
-    fn spawn(&mut self) -> usize {
-        let parts = self.wave_parts(self.wave);
-        let kind = if parts.len() == 1 {
-            parts[0].0
-        } else {
-            let mut left: Vec<u32> = parts.iter().map(|&(k, c)| self.kind_info_n(k, self.wave, c).count).collect();
-            let done = left.iter().sum::<u32>().saturating_sub(self.spawn_left);
-            let (mut i, mut kind) = (0, parts[0].0);
-            for _ in 0..=done {
-                while left[i % parts.len()] == 0 {
-                    i += 1;
-                }
-                left[i % parts.len()] -= 1;
-                kind = parts[i % parts.len()].0;
-                i += 1;
+    /// Queued enemies in spawn order. The spawn counter is the only state a
+    /// resumed game needs to reconstruct the remaining part of a mixed wave.
+    fn pending_spawns(&self) -> impl Iterator<Item = usize> {
+        let mut parts: Vec<_> = self.wave_parts(self.wave).into_iter()
+            .map(|(k, count)| (k, self.kind_info_n(k, self.wave, count).count))
+            .collect();
+        let total: u32 = parts.iter().map(|p| p.1).sum();
+        let mut next = 0;
+        (0..total).map(move |_| {
+            while parts[next].1 == 0 {
+                next = (next + 1) % parts.len();
             }
+            let kind = parts[next].0;
+            parts[next].1 -= 1;
+            next = (next + 1) % parts.len();
             kind
-        };
+        }).skip(total.saturating_sub(self.spawn_left) as usize)
+    }
+
+    fn spawn(&mut self) -> usize {
+        let kind = self.pending_spawns().next().unwrap_or_else(|| self.kind_for_wave(self.wave));
         let start = self.map.waypoints[0];
         self.spawn_creep(kind, vec2(start.0 as f32 + 0.5, start.1 as f32 + 0.5), 1, 0.0);
         kind
@@ -1525,6 +1623,7 @@ impl Game {
             armor: info.armor,
             slow: 0.0,
             slow_t: 0.0,
+            power_slow_t: 0.0,
             poison_dps: 0.0,
             poison_t: 0.0,
             poison_src: 0,
@@ -1550,6 +1649,7 @@ impl Game {
             summoned: 0,
             rally: k.rally,
             hooked: 0.0,
+            was_revealed: false,
         });
         self.next_id += 1;
         // A Skyhook still active catches newly arrived flyers too.
@@ -1558,9 +1658,8 @@ impl Game {
             && c.air
         {
             c.hooked = self.hook_t;
-            if !c.unslowable && !c.immune {
-                c.slow = c.slow.max(0.5);
-                c.slow_t = c.slow_t.max(self.hook_t);
+            if c.can_slow() {
+                c.power_slow_t = self.hook_t;
             }
         }
     }
@@ -1618,26 +1717,16 @@ impl Game {
             }
         }
 
-        // Detection: invisible enemies are seen within a detector's range, or right next to
-        // any tower.
-        let mut detectors: Vec<(Vec2, f32)> = Vec::new();
-        let mut tower_spots: Vec<Vec2> = Vec::new();
-        for (i, o) in self.grid.iter().enumerate() {
-            if let Occ::Tower(t) = o {
-                let p = self.center(i);
-                tower_spots.push(p);
-                let st = self.stats(t);
-                if st.detect {
-                    detectors.push((p, st.range));
-                }
-            }
+        if self.wave_towers.is_none() {
+            self.wave_towers = Some(WaveTowers::new(self));
         }
+        let sight = &self.wave_towers.as_ref().unwrap().sight;
         for c in &mut self.creeps {
-            if !c.invisible {
-                continue;
+            if c.invisible {
+                let seen = self.light || sight.iter().any(|(p, r)| p.distance(c.pos) <= *r);
+                c.was_revealed |= seen;
+                c.revealed = if seen { REVEAL_LINGER } else { (c.revealed - dt).max(0.0) };
             }
-            let seen = detectors.iter().any(|(p, r)| p.distance(c.pos) <= *r) || tower_spots.iter().any(|p| p.distance(c.pos) <= SEE_NEAR);
-            c.revealed = if seen || self.light { REVEAL_LINGER } else { (c.revealed - dt).max(0.0) };
         }
 
         // Menders heal their neighbours. Heals don't stack (a pack of menders heals no faster
@@ -1702,9 +1791,11 @@ impl Game {
             if c.max_shield > 0.0 && c.since_hit > SHIELD_DELAY {
                 c.shield = (c.shield + c.max_shield * 0.25 * dt).min(c.max_shield);
             }
-            if c.poison_t > 0.0 {
+            if c.poison_t > 0.0 && c.hp > 0.0 {
                 c.poison_t -= dt;
-                let d = c.poison_dps * dt;
+                let raw = c.poison_dps * dt;
+                let d = raw.min(c.hp);
+                self.stats.overkill += (raw - d) as f64;
                 c.hp -= d;
                 c.last_hit = Some(c.poison_src);
                 self.stats.damage += d as f64;
@@ -1713,9 +1804,10 @@ impl Game {
                 }
             }
             c.flash = (c.flash - dt).max(0.0);
-            if c.regen > 0.0 && c.since_hit > REGEN_DELAY && c.poison_t <= 0.0 {
+            if c.hp > 0.0 && c.regen > 0.0 && c.since_hit > REGEN_DELAY && c.poison_t <= 0.0 {
                 c.hp = (c.hp + c.regen * c.max_hp * dt).min(c.max_hp);
             }
+            c.power_slow_t = (c.power_slow_t - dt).max(0.0);
             if c.slow_t > 0.0 {
                 c.slow_t -= dt;
                 if c.slow_t <= 0.0 {
@@ -1738,7 +1830,7 @@ impl Game {
             c.age += dt;
             let sprint = if c.sprinting() { c.sprint } else { 1.0 };
             let rally = 1.0 + rallies.iter().filter(|&&(id, p, _)| id != c.id && p.distance(c.pos) <= RALLY_RANGE).map(|r| r.2).fold(0.0, f32::max);
-            let mut budget = c.speed * sprint * rally * (1.0 - c.slow) * dt;
+            let mut budget = c.speed * sprint * rally * (1.0 - c.effective_slow()) * dt;
             // Blinkers vanish when struck and reappear further along.
             c.blink_cd -= dt;
             let struck = std::mem::take(&mut c.struck);
@@ -1768,8 +1860,34 @@ impl Game {
                 }
             }
             if c.next >= path.len() {
+                let entry = match self.escapes.iter_mut().find(|e| e.kind == c.kind) {
+                    Some(e) => e,
+                    None => {
+                        self.escapes.push(Escape { kind: c.kind, ..Default::default() });
+                        self.escapes.last_mut().unwrap()
+                    }
+                };
+                entry.count += 1;
+                entry.lives += c.lives;
+                entry.hp_fraction_sum += c.hp / c.max_hp;
+                entry.unseen += u32::from(c.invisible && !c.was_revealed);
+                entry.longest_unhit = entry.longest_unhit.max(c.since_hit);
                 c.hp = f32::NEG_INFINITY; // mark for removal, no reward
                 leaked += c.lives;
+            } else if !self.gate_warned && c.hp > c.max_hp * 0.2 && (c.air || path.len() - c.next <= (c.speed * 5.0) as usize + 1) {
+                // Check distance along the remaining route, not through nearby maze walls.
+                let mut left = c.speed * 5.0;
+                let mut from = c.pos;
+                for &(x, y) in &path[c.next..] {
+                    let to = vec2(x as f32 + 0.5, y as f32 + 0.5);
+                    left -= from.distance(to);
+                    if left < 0.0 { break; }
+                    from = to;
+                }
+                if left >= 0.0 {
+                    self.gate_warned = true;
+                    self.events.push(Event::GateWarning);
+                }
             }
         }
         for (pos, color) in puffs {
@@ -1790,16 +1908,7 @@ impl Game {
         }
 
         // Towers acquire targets and fire
-        let auras: Vec<(Vec2, f32)> = self
-            .grid
-            .iter()
-            .enumerate()
-            .filter_map(|(j, o)| match o {
-                Occ::Tower(t) if self.def(t.kind).aura > 0.0 => Some((self.center(j), self.stats(t).aura)),
-                _ => None,
-            })
-            .collect();
-        for i in 0..self.grid.len() {
+        for &(i, bonus) in &self.wave_towers.as_ref().unwrap().shots {
             // The cooldown runs down every step and a shot adds a full cooldown to what's left,
             // so the part of a step it overshot carries over (resetting it would slow every
             // tower by up to a step per shot). An idle tower banks at most one step.
@@ -1822,7 +1931,6 @@ impl Game {
                 Target::Weakest => in_range.min_by(|a, b| a.hp.total_cmp(&b.hp).then(b.traveled.total_cmp(&a.traveled))),
             };
             if let Some(cr) = target {
-                let bonus: f32 = auras.iter().filter(|(p, _)| *p != tp && p.distance(tp) <= AURA_RANGE).map(|a| a.1).sum();
                 let size = 0.12 + 0.03 * t.rank as f32 + if matches!(t.kind, Kind::Special(_)) { 0.06 } else { 0.0 };
                 self.projectiles.push(Projectile {
                     pos: tp,
@@ -1932,6 +2040,7 @@ impl Game {
         if self.spawn_left == 0 && self.creeps.is_empty() {
             self.projectiles.clear();
             self.patches.clear();
+            self.wave_towers = None;
             self.gold += self.bal.waves.wave_bonus;
             self.wave += 1;
             if self.wave == self.length && !self.endless {
@@ -1954,6 +2063,9 @@ impl Game {
 
     fn damage_creep(&mut self, ci: usize, dmg: f32, src: usize, pierce: bool) {
         let c = &mut self.creeps[ci];
+        if c.hp <= 0.0 {
+            return;
+        }
         let armor = c.armor - c.shred;
         let mult = if pierce {
             1.0
@@ -1964,9 +2076,13 @@ impl Game {
         };
         // Skyhooked flyers take extra damage.
         let d = dmg * mult * if c.hooked > 0.0 { HOOK_DAMAGE } else { 1.0 };
+        // Credit only health and shield actually removed, including the lethal hit.
         let absorbed = d.min(c.shield);
+        let health = (d - absorbed).min(c.hp);
         c.shield -= absorbed;
-        c.hp -= d - absorbed;
+        c.hp -= health;
+        self.stats.overkill += (d - absorbed - health) as f64;
+        let d = absorbed + health;
         c.since_hit = 0.0;
         c.struck = true;
         c.flash = 0.08;
@@ -2074,6 +2190,100 @@ mod tests {
 
     /// Tests that seed the global RNG take turns.
     static SEEDED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn wave_towers_follow_mid_wave_upgrades_and_recuts() {
+        let mut g = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(0), 0, 20, vec![], Some(9));
+        let detector = g.bal.gems.iter().position(|d| d.detect).unwrap();
+        let aura = g.bal.specials.iter().position(|d| d.aura > 0.0).unwrap();
+        g.grid[0] = Occ::Tower(Tower::new(Kind::Gem(detector), 0, false));
+        g.grid[1] = Occ::Tower(Tower::new(Kind::Special(aura), 0, false));
+        g.gold = 10_000;
+        g.start_wave();
+        g.step();
+        let sight = |g: &Game| g.wave_towers.as_ref().unwrap().sight[0].1;
+        let bonus = |g: &Game| g.wave_towers.as_ref().unwrap().shots[0].1;
+        let (range, boost) = (sight(&g), bonus(&g));
+        g.refine(0);
+        g.step();
+        assert!(sight(&g) > range);
+        g.recut(0);
+        g.step();
+        assert_eq!(sight(&g), range);
+        g.upgrade_special(1);
+        g.step();
+        assert!(bonus(&g) > boost);
+        assert_eq!(bonus(&g), g.aura_bonus(0));
+        assert_eq!(g.wave_towers.as_ref().unwrap().shots[1].1, 0.0);
+        assert!(g.sim_copy().wave_towers.is_none());
+    }
+
+    #[test]
+    fn mixed_advice_follows_lives_lost_instead_of_the_wave_label() {
+        let mut g = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(0), 0, 50, vec![], Some(9));
+        // Three ground Guardians cost more than the two Flyers on wave 46.
+        let forecast = |g: &Game| g.forecast(45, 1, None).pop().unwrap();
+        let f = forecast(&g);
+        assert_eq!((f.lives, f.escaped, f.gap), (5, 5, Some(Gap::Damage)));
+        assert!(!g.bal.waves.kinds[f.costliest.unwrap()].air);
+        g.mutators.push(Mutator::DoubleFlyers);
+        let f = forecast(&g);
+        assert_eq!((f.lives, f.escaped, f.gap), (7, 7, Some(Gap::AirReach { reach: 0.0 })));
+        assert!(g.bal.waves.kinds[f.costliest.unwrap()].air);
+        let groups = g.mixed_groups(45).unwrap();
+        assert_eq!((groups[0].count, groups[1].count), (3, 4));
+        g.mutators.clear();
+        let f = g.forecast(49, 1, None).pop().unwrap();
+        assert_eq!((f.lives, f.escaped), (8, 4));
+        assert!(g.bal.waves.kinds[f.costliest.unwrap()].boss);
+    }
+
+    #[test]
+    fn ordinary_towers_contribute_to_detection_coverage() {
+        let mut g = Game::new(Balance::load().0, MapDef::load_all().0.remove(0), 0);
+        let i = (0..g.grid.len()).find(|&i| g.can_place(g.cell_of(i)).is_ok() && g.road_in_range(i, SEE_NEAR) > 0).unwrap();
+        g.grid[i] = Occ::Tower(Tower::new(Kind::Gem(0), 0, true));
+        assert_eq!(g.detect_cover(false), 0.0);
+        g.grid[i] = Occ::Tower(Tower::new(Kind::Gem(0), 0, false));
+        assert_eq!(g.detect_cover(false), g.road_in_range(i, SEE_NEAR) as f32 / g.route.len() as f32);
+    }
+
+    #[test]
+    fn forecast_limit_does_not_invent_escapes() {
+        let mut g = Game::new(Balance::load().0, MapDef::load_all().0.remove(0), 0);
+        g.bal.waves.base_speed = 0.001;
+        let f = g.forecast(0, 1, None).pop().unwrap();
+        assert!(f.timed_out && !f.safe());
+        assert_eq!((f.lives, f.escaped, f.gap), (0, 0, None));
+    }
+
+    #[test]
+    fn one_gate_warning_and_a_report_until_the_next_wave() {
+        let mut g = Game::new(Balance::load().0, MapDef::load_all().0.remove(0), 0);
+        g.start_wave();
+        let lives = g.lives;
+        let count = g.wave_info(0).count;
+        let mut warnings = 0;
+        for _ in 0..20000 {
+            g.step();
+            for event in g.events.drain(..) {
+                if matches!(event, Event::GateWarning) {
+                    assert_eq!(g.lives, lives);
+                    warnings += 1;
+                }
+            }
+            if g.phase != Phase::Wave {
+                break;
+            }
+        }
+        assert_eq!(warnings, 1);
+        assert_eq!(g.escapes.len(), 1);
+        let e = &g.escapes[0];
+        assert_eq!((e.count, e.lives), (count, lives - g.lives));
+        assert_eq!(e.hp_fraction_sum, count as f32);
+        g.start_wave();
+        assert!(g.escapes.is_empty() && !g.gate_warned);
+    }
 
     /// Each targeting mode picks the right enemy in range.
     #[test]

@@ -115,14 +115,6 @@ pub fn skill_blurb(s: Skill) -> &'static str {
     }
 }
 
-enum State {
-    Ready(Box<Game>),
-    /// Placing its gems on a background thread.
-    Thinking(JoinHandle<Box<Game>>),
-    /// Only while handing over between the two.
-    Empty,
-}
-
 pub struct Rival {
     pub name: String,
     pub skill: Skill,
@@ -131,7 +123,9 @@ pub struct Rival {
     /// Shown on screen: its simulation events and effects are kept for the renderer, which
     /// takes them, instead of being dropped each tick.
     pub watched: bool,
-    state: State,
+    /// While the worker owns the live board, this holds the last complete board for saves.
+    game: Box<Game>,
+    thinking: Option<JoinHandle<Box<Game>>>,
     status: Status,
     /// Lives when the current wave started.
     wave_lives: i32,
@@ -151,6 +145,9 @@ pub struct RivalSave {
     pub skill: String,
     pub seed: u64,
     pub game: Game,
+    /// Timed races must credit build time already spent before saving.
+    #[serde(default)]
+    pub round_from: Option<f64>,
 }
 
 impl Rival {
@@ -160,7 +157,8 @@ impl Rival {
             skill,
             seed,
             watched: false,
-            state: State::Ready(Box::new(game)),
+            game: Box::new(game),
+            thinking: None,
             status: Status::default(),
             wave_lives: 0,
             specials: Vec::new(),
@@ -188,31 +186,20 @@ impl Rival {
 
     /// The rival's game, unless it's mid-thought (a few milliseconds at a time).
     pub fn game(&self) -> Option<&Game> {
-        match &self.state {
-            State::Ready(g) => Some(g),
-            _ => None,
-        }
+        self.thinking.is_none().then_some(&self.game)
     }
 
     /// Waits for any background thinking and returns the game.
     pub fn game_now(&mut self) -> &mut Game {
-        if let State::Thinking(_) = self.state
-            && let State::Thinking(h) = std::mem::replace(&mut self.state, State::Empty)
-        {
-            self.state = State::Ready(h.join().expect("rival thread panicked"));
+        if let Some(job) = self.thinking.take() {
+            self.game = job.join().expect("rival thread panicked");
         }
-        match &mut self.state {
-            State::Ready(g) => g,
-            _ => unreachable!("rival state lost"),
-        }
+        &mut self.game
     }
 
     /// Mutable access to the rival's game, unless it's mid-thought (for drawing its board).
     pub fn game_mut(&mut self) -> Option<&mut Game> {
-        match &mut self.state {
-            State::Ready(g) => Some(g),
-            _ => None,
-        }
+        self.thinking.is_none().then_some(&mut self.game)
     }
 
     pub fn finished(&self) -> bool {
@@ -221,7 +208,7 @@ impl Rival {
     }
 
     fn refresh(&mut self) {
-        let State::Ready(g) = &self.state else { return };
+        let g = &self.game;
         let (old, new) = (self.status, Status::of(g));
         if new.fighting && !old.fighting {
             self.wave_lives = g.lives;
@@ -254,7 +241,7 @@ impl Rival {
     /// `player_fighting` whether it is underway; `free` lifts the lockstep (the player's run
     /// is over). `endless` mirrors the player continuing past the last wave.
     pub fn tick(&mut self, player_wave: u32, player_fighting: bool, free: bool, endless: bool) {
-        if let State::Thinking(h) = &self.state {
+        if let Some(h) = &self.thinking {
             // In step with the player the clock runs on while it thinks (one tick per step).
             // Played out freely (`free`), ticks come as fast as the loop spins, so thinking
             // must cost nothing: counting them made 14-hour race times.
@@ -266,7 +253,7 @@ impl Rival {
             }
             self.game_now();
         }
-        let State::Ready(g) = &mut self.state else { return };
+        let g = &mut self.game;
         let race = g.contest == Contest::Race;
         if race {
             // Building doesn't step the game, so the clock is run here.
@@ -300,10 +287,12 @@ impl Rival {
                         self.round_from = None;
                     }
                 } else {
-                    // Build ahead on a background thread; it stops before choosing.
-                    let State::Ready(mut g) = std::mem::replace(&mut self.state, State::Empty) else { unreachable!() };
+                    // Keep a save point so a wave-end autosave never has to join this job.
+                    // Send the live board (including watched effects) to the worker.
+                    let before = Box::new(g.sim_copy());
+                    let mut g = std::mem::replace(g, before);
                     let (skill, seed) = (self.skill, self.seed);
-                    self.state = State::Thinking(std::thread::spawn(move || {
+                    self.thinking = Some(std::thread::spawn(move || {
                         while g.phase == Phase::Build && !(g.no_room && g.placed.is_empty()) {
                             if !bot::act_as(&mut g, skill, seed) {
                                 break;
@@ -316,7 +305,7 @@ impl Rival {
             }
             Phase::Choose => {
                 // In a race, a round takes as long as a player of this skill would need.
-                let waited = g.stats.build_time - self.round_from.unwrap_or(g.stats.build_time);
+                let waited = g.stats.build_time - *self.round_from.get_or_insert(g.stats.build_time);
                 if go(g) && (!race || waited >= round_pace(self.skill, self.seed, g) as f64) {
                     bot::act_as(g, self.skill, self.seed);
                     self.round_from = None;
@@ -332,19 +321,33 @@ impl Rival {
         self.refresh();
     }
 
-    pub fn save(&mut self) -> RivalSave {
-        let (name, skill, seed) = (self.name.clone(), self.skill.name().to_string(), self.seed);
-        let g = self.game_now();
-        let text = serde_json::to_string(&*g).expect("game serializes");
-        RivalSave { name, skill, seed, game: serde_json::from_str(&text).expect("game deserializes") }
+    pub fn save(&self) -> RivalSave {
+        let mut game = self.game.sim_copy();
+        // The worker's clock catches up on its next tick. Credit only the snapshot here.
+        if game.contest == Contest::Race {
+            game.tick_clock(self.owed);
+        }
+        RivalSave {
+            name: self.name.clone(),
+            skill: self.skill.name().to_string(),
+            seed: self.seed,
+            game,
+            round_from: self.round_from,
+        }
     }
 
     /// Restores a saved rival; `rebind` gives it the current balance (see [`Game::rebind`]).
     pub fn load(s: RivalSave, bal: crate::data::Balance) -> Result<Rival, String> {
         let mut game = s.game;
+        // Rebinding bumps the render revision, but the Amateur also seeds decisions
+        // with it. A restored rival gets a new view anyway, so keep its exact revision.
+        let rev = game.rev;
         game.rebind(bal)?;
+        game.rev = rev;
         let skill = Skill::parse(&s.skill).ok_or("unknown rival skill")?;
-        Ok(Rival::new(s.name, skill, s.seed, game))
+        let mut rival = Rival::new(s.name, skill, s.seed, game);
+        rival.round_from = s.round_from;
+        Ok(rival)
     }
 }
 
@@ -499,6 +502,65 @@ pub fn ordinal(n: usize) -> String {
 mod tests {
     use super::*;
     use crate::data::{Balance, MapDef};
+
+    /// Saving between waves must leave all four placement jobs alone. Replaying from
+    /// the saved board must reproduce their choices, including the next gem rolls.
+    #[test]
+    fn save_during_build_replays_without_joining() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let player = Game::with_options(bal.clone(), map, 0, 20, Vec::new(), Some(99));
+        let mut rivals = field(&player, &RIVAL_SKILLS, 99);
+        for r in &mut rivals {
+            r.tick(0, false, false, false);
+        }
+        let saves: Vec<_> = rivals.iter().map(Rival::save).collect();
+        for (r, save) in rivals.iter_mut().zip(saves) {
+            assert!(r.game().is_none(), "saving consumed the placement job");
+            assert_eq!(save.game.phase, Phase::Build);
+            assert!(save.game.placed.is_empty());
+            let bytes = serde_json::to_vec(&save).unwrap();
+            let mut resumed = Rival::load(serde_json::from_slice(&bytes).unwrap(), bal.clone()).unwrap();
+            resumed.tick(0, false, false, false);
+            for board in [&mut *r, &mut resumed] {
+                assert_eq!(board.game_now().phase, Phase::Choose);
+                board.tick(0, true, false, false);
+                assert!(board.status().fighting);
+            }
+            let original = serde_json::to_vec(r.game_now()).unwrap();
+            let replay = serde_json::to_vec(resumed.game_now()).unwrap();
+            assert!(original == replay, "{:?} played differently after resume", r.skill);
+        }
+    }
+
+    #[test]
+    fn saved_race_credits_thinking_time_and_old_saves_can_choose() {
+        let (bal, _) = Balance::load();
+        let map = MapDef::load_all().0.swap_remove(0);
+        let mut player = Game::with_options(bal.clone(), map, 0, 20, Vec::new(), Some(99));
+        player.contest = Contest::Race;
+        let mut r = field(&player, &[Skill::Amateur], 99).remove(0);
+        r.tick(0, false, false, false);
+        r.owed = 2.0;
+        let save = r.save();
+        assert_eq!(save.game.stats.build_time, STEP as f64 + 2.0);
+        assert_eq!(r.owed, 2.0);
+        let resumed = Rival::load(save, bal.clone()).unwrap();
+        assert_eq!(resumed.round_from, r.round_from);
+
+        // Older saves have no start time and may already be waiting to choose.
+        assert_eq!(r.game_now().phase, Phase::Choose);
+        let mut legacy = serde_json::to_value(r.save()).unwrap();
+        legacy.as_object_mut().unwrap().remove("round_from");
+        let mut old = Rival::load(serde_json::from_value(legacy).unwrap(), bal).unwrap();
+        for _ in 0..60 * 45 {
+            old.tick(0, false, false, false);
+            if old.status().fighting {
+                return;
+            }
+        }
+        panic!("saved rival never started its wave");
+    }
 
     /// Rivals hold at the start of each wave until the player starts it, and their gems
     /// match the player's (same seed).

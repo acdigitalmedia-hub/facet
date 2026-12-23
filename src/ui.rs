@@ -105,15 +105,44 @@ pub enum SidePage {
     Tower,
     /// Gem quality, the current / next wave, the waves after it and this wave's damage.
     Waves,
+    Rivals,
 }
 
 impl SidePage {
-    pub fn flip(self) -> SidePage {
-        match self {
-            SidePage::Tower => SidePage::Waves,
-            SidePage::Waves => SidePage::Tower,
-        }
+    pub fn cycle(self, dir: i32, racing: bool) -> Self {
+        let pages = [Self::Tower, Self::Waves, Self::Rivals];
+        let n = if racing { 3 } else { 2 };
+        pages[(self as i32 + dir).rem_euclid(n) as usize]
     }
+}
+
+/// A 1280×800 Deck keeps roughly 917 pixels for the board and fits the powers in one row.
+pub(crate) const HANDHELD_SCALE: f32 = 1.15;
+
+pub(crate) fn automatic_scale(s: &facet_core::save::Settings, height: f32) -> f32 {
+    if handheld(s) {
+        HANDHELD_SCALE
+    } else {
+        ((height / 1080.0 * 20.0).round() / 20.0).clamp(1.0, 1.5)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn handheld_auto_leaves_manual_and_desktop_sizes_alone() {
+    use facet_core::save::{Layout, Settings};
+    let mut s = Settings { layout: Layout::Handheld, ui_auto: Some(true), ..Default::default() };
+    let mut st = UiState::default();
+    st.auto_scale = automatic_scale(&s, 800.0);
+    assert_eq!(base_scale(&s, &st), 1.15);
+    s.ui_auto = Some(false);
+    for scale in [1.0, 1.15, 1.3, 1.45] {
+        s.ui_scale = scale;
+        assert_eq!(base_scale(&s, &st), scale);
+    }
+    s.layout = Layout::Desktop;
+    assert_eq!(automatic_scale(&s, 800.0), 1.0);
+    assert_eq!(automatic_scale(&s, 1440.0), 1.35);
 }
 
 /// The interface size in use. The menus are laid out for up to 130% (the 1280x800 handheld
@@ -152,6 +181,8 @@ pub struct UiState {
     pub banner: Option<(String, Color32, f32)>,
     pub shake: f32,
     pub vignette: f32,
+    pub gate_flash: f32,
+    report_wave: Option<u32>,
     /// The pointer was over the interface last frame (so board clicks are ignored).
     pub pointer_over_ui: bool,
     pub hover: Option<Cell>,
@@ -222,6 +253,8 @@ impl Default for UiState {
             banner: None,
             shake: 0.0,
             vignette: 0.0,
+            gate_flash: 0.0,
+            report_wave: None,
             pointer_over_ui: false,
             hover: None,
             marked: None,
@@ -276,11 +309,13 @@ impl UiState {
             Event::Combine { .. } => self.shake = self.shake.max(0.08),
             Event::Forge { .. } => self.shake = self.shake.max(0.15),
             Event::Death { boss: true, .. } => self.shake = self.shake.max(0.35),
+            Event::GateWarning => self.gate_flash = 3.0,
             Event::Leak { lives } => {
                 self.shake = self.shake.max(0.1 + *lives as f32 * 0.03);
                 self.vignette = 1.0;
             }
             Event::WaveStart { boss, name, number } => {
+                self.gate_flash = 0.0;
                 let (t, col) = if *boss { (format!("Wave {number}  ·  {}", name.to_uppercase()), BAD) } else { (format!("Wave {number}  ·  {name}"), GOLD) };
                 self.banner = Some((t, col, 0.0));
                 if *boss {
@@ -301,6 +336,7 @@ impl UiState {
             }
         }
         self.shake = (self.shake - dt * 0.8).max(0.0);
+        self.gate_flash = (self.gate_flash - dt).max(0.0);
         self.vignette = (self.vignette - dt * 1.5).max(0.0);
     }
 }
@@ -701,19 +737,23 @@ pub fn interface(
         }
         Screen::Editor => {}
         Screen::Playing => {
-            st.forecast.update(&sim.game);
+            let menu = st.forge_menu.map(|(i, _)| i);
+            st.forecast.update(&sim.game, menu);
             let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - panel_w(&sim.save.settings), screen.max.y));
-            panel(ctx, &mut sim, &mut st, &mut audio, screen, t, &mut clicked);
+            panel(ctx, &mut sim, &mut st, screen, dismiss_tip, &mut clicked);
             hud(ctx, &sim, &mut st, view, &mut clicked);
-            crate::rivals::notes(ctx, &mut st.race, view, t);
-            crate::rivals::wave_strip(ctx, &mut st.race, &sim, view, t);
+            if !handheld(&sim.save.settings) {
+                crate::rivals::notes(ctx, &mut st.race, view, t);
+                crate::rivals::wave_strip(ctx, &mut st.race, &sim, view, t);
+            }
             let ended = matches!(sim.game.phase, Phase::GameOver | Phase::Victory);
             let watching = sim.watch.is_some();
             if watching {
                 watch_frame(ctx, &sim, &mut st, view, t, &mut clicked);
             }
             if !ended && !watching && st.page.is_none() && !st.book {
-                tray(ctx, &mut sim.game, &mut st, view, t, &mut clicked);
+                let hh = handheld(&sim.save.settings);
+                tray(ctx, &mut sim.game, &mut st, view, t, hh, &mut clicked);
                 power_bar(ctx, &mut sim.game, view, &mut clicked);
             } else {
                 st.tray_hover = None;
@@ -726,15 +766,11 @@ pub fn interface(
             }
             let (bars, floats) = (sim.save.settings.health_bars, sim.save.settings.floating_text);
             if let (Ok((cam, ct)), Some(g)) = (cams.single(), sim.shown()) {
-                overlay(ctx, g, &st, view, t, cam, ct, &|x, z| sim.scene.ground(x, z), bars, floats, sim.watch.is_none());
+                overlay(ctx, g, &st, view, t, cam, ct, &|x, z| sim.scene.ground(x, z), bars, floats, sim.watch.is_none(), handheld(&sim.save.settings));
             }
             let ended = matches!(sim.game.phase, Phase::GameOver | Phase::Victory);
             let mut req = None;
-            if st.page.is_none() && st.confirm_rock.is_none() && st.forge_menu.is_none() && !st.book {
-                let Sim { game, save, .. } = &mut *sim;
-                if !ended && !watching && menus::tips(ctx, view, game, &mut save.settings, dismiss_tip, &mut clicked) {
-                    save.store();
-                }
+            if st.page.is_none() && st.confirm_rock.is_none() && st.forge_menu.is_none() && !st.powers_menu && !st.book {
                 if let Some(c) = st.hover
                     && (!st.pointer_over_ui || pad::active())
                 {
@@ -750,10 +786,10 @@ pub fn interface(
                     if let (Some(at), Some(g)) = (at, sim.shown()) {
                         // The path with a gem on this cell (your own board, while placing).
                         let preview = match &st.preview {
-                            Some((pc, rev, r)) if *pc == c && *rev == g.rev && g.phase == Phase::Build && sim.watch.is_none() => Some(r.as_ref().map(|r| r.len())),
+                            Some((pc, rev, r)) if *pc == c && *rev == g.rev && g.phase == Phase::Build && sim.watch.is_none() => Some(r.as_deref()),
                             _ => None,
                         };
-                        menus::board_tooltip(ctx, g, c, at, preview);
+                        menus::board_tooltip(ctx, g, c, at, view, preview);
                     }
                 }
                 // (While watching a rival play on, the results wait behind the "back" button.)
@@ -780,7 +816,7 @@ pub fn interface(
             // Debug: FACET3D_XMENU=1 opens the controller's X menu on the first placed tower.
             if st.forge_menu.is_none() && t > 2.0 && t < 2.5 && std::env::var_os("FACET3D_XMENU").is_some() {
                 let g = &sim.game;
-                if let Some(i) = (0..g.grid.len()).find(|&i| g.tower(i).is_some_and(|tw| !tw.fresh)) {
+                if let Some(i) = g.selected.or_else(|| (0..g.grid.len()).find(|&i| g.tower(i).is_some_and(|tw| !tw.fresh))) {
                     st.forge_menu = Some((i, true));
                 }
             }
@@ -800,7 +836,7 @@ pub fn interface(
                 let opts = if cut { all_options(g, at) } else { forge_options(g, at) };
                 if opts.is_empty() {
                     st.forge_menu = None;
-                } else if let Some(pick) = menus::forge_menu(ctx, view, g, at, &opts, &mut clicked) {
+                } else if let Some(pick) = menus::forge_menu(ctx, view, g, at, &opts, &st.forecast, &mut clicked) {
                     if let Some(o) = pick {
                         apply_forge_option(g, at, o);
                     }
@@ -1551,25 +1587,30 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
 /// The side panel: what's selected, recipes, gem quality, the next wave; the recipe book and
 /// camera at the bottom. The wave / lives / gold card, speed buttons and this round's gems live
 /// on the board view instead (`hud`, `tray`).
-fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audio, screen: Rect, _t: f32, clicked: &mut bool) {
+fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dismiss_tip: bool, clicked: &mut bool) {
     nav::group(ctx, Group::None);
     let watched = sim.watched().map(|r| r.name.clone());
     // Handheld: one page at a time (no scrolling with a controller). The page follows what
     // you do: selecting a tower shows it, a wave starting shows the waves.
     let hh = handheld(&sim.save.settings);
     let pw = panel_w(&sim.save.settings);
-    let g = &mut sim.game;
-    let seen = (g.selected, g.phase == Phase::Wave);
+    let racing = !sim.rivals.is_empty();
+    let seen = (sim.game.selected, sim.game.phase == Phase::Wave);
     if seen.0 != st.side_seen.0 {
         // Nothing selected: the Tower page would be empty.
         st.side_page = if seen.0.is_some() { SidePage::Tower } else { SidePage::Waves };
     }
-    if seen.1 && !st.side_seen.1 {
+    let report = sim.game.phase == Phase::Build && !sim.game.escapes.is_empty() && st.report_wave != Some(sim.game.wave);
+    if report {
+        st.report_wave = Some(sim.game.wave);
+    }
+    if report || (seen.1 && !st.side_seen.1) || (!racing && st.side_page == SidePage::Rivals) {
         st.side_page = SidePage::Waves;
     }
     st.side_seen = seen;
-    let show_tower = !hh || st.side_page == SidePage::Tower;
-    let show_waves = !hh || st.side_page == SidePage::Waves;
+    if hh && racing && sim.time < 3.0 && std::env::var_os("FACET3D_RIVALS").is_some() {
+        st.side_page = SidePage::Rivals;
+    }
     // Height of the block pinned to the bottom of the panel.
     let bottom = if hh { 44.0 } else { 130.0 };
     let frame = egui::Frame::new().fill(PANEL_BG).inner_margin(Margin::symmetric(18, 14)).stroke(Stroke::new(1.0, alpha(GOLD, 0.35)));
@@ -1580,21 +1621,72 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             ui.set_min_height(screen.height() - 28.0);
             ui.set_max_width(inner);
             if hh {
-                side_tabs(ui, st, inner, clicked);
+                side_tabs(ui, st, inner, racing, clicked);
+                if let Some((label, fraction)) = sim.shown().and_then(boss_status) {
+                    small(ui, label, TEXT);
+                    ui.add(egui::ProgressBar::new(fraction).fill(Color32::from_rgb(185, 44, 32)).show_percentage());
+                    ui.add_space(4.0);
+                }
+                if racing && st.side_page == SidePage::Rivals {
+                    scoreboard(ui, sim, st, clicked);
+                    glyph::rich(ui, "Watch a board  {O|L3}", 13.5, INFO);
+                    if let Some((wave, _)) = st.race.strip {
+                        section(ui, &format!("Wave {} results", wave + 1));
+                        for name in std::iter::once("You").chain(sim.rivals.iter().map(|r| r.name.as_str())) {
+                            if let Some(lost) = st.race.lost.get(&(name.to_string(), wave)) {
+                                let result = if *lost == 0 { "Clean".into() } else { format!("−{lost}") };
+                                small(ui, format!("{name}   {result}"), if *lost == 0 { GOOD } else { BAD });
+                            }
+                        }
+                    }
+                    return;
+                }
             }
             // The body scrolls if it doesn't fit above the bottom block (small screens, big
             // interface sizes).
             // Handheld: less the tabs and the frame's top margin.
-            let body = screen.height() - bottom - if hh { 60.0 } else { 0.0 };
+            let body = screen.max.y - bottom - ui.cursor().min.y - 8.0;
             egui::ScrollArea::vertical().max_height(body.max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_max_width(inner);
 
+            if watched.is_none() && st.page.is_none() && st.confirm_rock.is_none()
+                && st.forge_menu.is_none() && !st.powers_menu && !st.book
+                && menus::tips(ui, &sim.game, &mut sim.save.settings, dismiss_tip, clicked)
+            {
+                sim.save.store();
+            }
+            let g = &mut sim.game;
+            if hh && watched.is_none() && matches!(g.phase, Phase::Build | Phase::Choose) {
+                handheld_reminders(ui, g, st, clicked);
+            }
+            let show_tower = !hh || st.side_page == SidePage::Tower;
+            let show_waves = !hh || st.side_page == SidePage::Waves;
             if let Some(r) = watched {
                 // The panel is always about your own run; say so while another board is shown.
                 section(ui, "Your Run");
                 glyph::rich(ui, &format!("You're watching {}'s board. This panel is still yours. Press {{Esc|B}} to return to your board.", r), 13.5, INFO);
             }
             if show_tower {
+            if let Some(i) = g.selected.filter(|i| g.phase == Phase::Choose && g.placed.contains(i)) {
+                section(ui, "Next wave");
+                for action in all_options(g, i) {
+                    let label = match action {
+                        ForgeOpt::Keep => "Keep".to_owned(),
+                        ForgeOpt::Combine(_) => "Combine".to_owned(),
+                        ForgeOpt::Forge(r) => g.bal.specials[r].name.clone(),
+                        _ => continue,
+                    };
+                    let f = st.forecast.choice(g, i, action);
+                    let result = f.map_or_else(|| "…".into(), |f| outcome(f, g.lives));
+                    let col = match f {
+                        Some(f) if f.safe() => GOOD,
+                        Some(f) if !f.timed_out && f.lives >= g.lives => BAD,
+                        Some(f) if !f.timed_out => GOLD,
+                        _ => TEXT,
+                    };
+                    small(ui, format!("{label}  ·  {result}"), col);
+                }
+            }
             match g.selected {
                 Some(sel) => selected(ui, g, sel, &mut st.confirm_rock, hh, clicked),
                 None => {
@@ -1634,6 +1726,16 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                 return;
             }
 
+            if !g.escapes.is_empty() {
+                section(ui, if g.phase == Phase::Wave { "Escaped" } else { "Last escapes" });
+                for e in &g.escapes {
+                    small(ui, escape_text(g, e), BAD);
+                }
+                if sim.watch.is_none() && let Some(gap) = st.forecast.last_gap(g) {
+                    small(ui, &gap.label, GOLD);
+                }
+            }
+
             // Gem quality: the odds of each quality, worst to best.
             section(ui, "Gem Quality");
             let odds = g.bal.luck_odds[g.luck.min(g.bal.luck_odds.len() - 1)].clone();
@@ -1667,25 +1769,13 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
 
             // Next wave.
             if !matches!(g.phase, Phase::GameOver | Phase::Victory) {
-                let wi = g.wave_info(g.wave);
                 section(ui, if g.phase == Phase::Wave { "Current Wave" } else { "Next Wave" });
-                let d = &g.bal.difficulties[g.diff];
-                let tag = if wi.boss {
-                    if d.boss_lives >= g.lives { "BOSS: escape = defeat".to_string() } else { format!("BOSS: costs {} lives", d.boss_lives) }
-                } else if wi.air {
-                    "FLYING: ignores the maze".to_string()
-                } else if wi.elite {
-                    "ELITE".to_string()
+                if let Some(groups) = g.mixed_groups(g.wave) {
+                    for group in &groups {
+                        wave_group(ui, g, group, true);
+                    }
                 } else {
-                    String::new()
-                };
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} ×{}", wi.name, wi.count)).family(bold()).size(15.0));
-                    ui.label(RichText::new(tag).size(13.0).color(if wi.boss { BAD } else if wi.elite && !wi.air { GOLD } else { INFO }));
-                });
-                small(ui, format!("HP {}    Armor {}    Speed {:.1}", wi.hp, wi.armor, wi.speed), DIM);
-                if !wi.desc.is_empty() {
-                    small(ui, &wi.desc, if wi.boss { BAD } else { INFO });
+                    wave_group(ui, g, &g.wave_info(g.wave), false);
                 }
                 if g.phase != Phase::Wave && !forecast_ready(g) {
                     ui.add_space(3.0);
@@ -1715,12 +1805,20 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                     small(ui, "Coming up", GOLD);
                     for w in upcoming {
                         let wi = g.wave_info(w);
-                        let resp = ui.horizontal(|ui| {
+                        let groups = g.mixed_groups(w);
+                        let resp = ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             ui.add_sized(V2::new(54.0, 16.0), egui::Label::new(RichText::new(format!("Wave {}", w + 1)).size(13.0).color(DIM)));
-                            ui.label(RichText::new(format!("{} ×{}", wi.name, wi.count)).size(13.5).color(TEXT));
+                            let summary = if let Some(groups) = &groups {
+                                groups.iter().map(|part| format!("{} ×{}", part.name, part.count)).collect::<Vec<_>>().join(" + ")
+                            } else {
+                                format!("{} ×{}", wi.name, wi.count)
+                            };
+                            ui.label(RichText::new(summary).size(13.5).color(TEXT));
                             if wi.boss {
                                 ui.label(RichText::new("BOSS").size(12.0).color(BAD));
+                            } else if groups.is_some() {
+                                ui.label(RichText::new("MIXED").size(12.0).color(INFO));
                             } else if wi.air {
                                 ui.label(RichText::new("FLYING").size(12.0).color(INFO));
                             } else if wi.elite {
@@ -1729,14 +1827,19 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
                             if forecast_ready(g)
                                 && let Some((f, fresh)) = st.forecast.get(w)
                             {
-                                let (txt, col) = if f.safe() { ("holds".to_string(), GOOD) } else { (format!("−{} {}", f.lives, if f.lives == 1 { "life" } else { "lives" }), if f.lives >= g.lives { BAD } else { GOLD }) };
+                                let (txt, col) = if f.timed_out { ("uncertain".into(), DIM) } else if f.safe() { ("holds".to_string(), GOOD) } else { (format!("−{} {}", f.lives, if f.lives == 1 { "life" } else { "lives" }), if f.lives >= g.lives { BAD } else { GOLD }) };
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(RichText::new(txt).size(12.5).color(if fresh { col } else { alpha(col, 0.5) }));
                                 });
                             }
                         })
                         .response;
-                        let mut tip = format!("HP {}  ·  Armor {}  ·  Speed {:.1}", wi.hp, wi.armor, wi.speed);
+                        let mut tip = if let Some(groups) = groups {
+                            groups.iter().map(|p| format!("{} · HP {} · Armor {} · Speed {:.1}", p.name, p.hp, p.armor, p.speed))
+                                .collect::<Vec<_>>().join("\n")
+                        } else {
+                            format!("HP {}  ·  Armor {}  ·  Speed {:.1}", wi.hp, wi.armor, wi.speed)
+                        };
                         if !wi.desc.is_empty() {
                             tip = format!("{tip}\n{}", wi.desc);
                         }
@@ -1799,6 +1902,12 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
             .fixed_pos(Pos2::new(screen.max.x - pw + 18.0, screen.max.y - bottom + 2.0))
             .show(ctx, |ui| {
                 let inner = pw - 36.0;
+                ui.set_width(inner);
+                st.race.notes.retain(|n| sim.time - n.at < crate::rivals::NOTE_SECS);
+                if let Some(note) = st.race.notes.last() {
+                    small(ui, &note.text, note.color);
+                    return;
+                }
                 let line = if pad::active() { "{p:R3} View   {p:Select} Recipes   {p:Start} Menu" } else { "{k:B} Recipes   {k:V} Top-down   {k:Esc} Menu" };
                 let (r, _) = ui.allocate_exact_size(V2::new(inner, 30.0), Sense::hover());
                 glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, line, FontId::proportional(13.5), DIM);
@@ -1833,12 +1942,45 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, _audio: &mut Audi
         });
 }
 
+/// In mixed waves each group has its own stats, movement and mutator-adjusted count.
+fn wave_group(ui: &mut egui::Ui, g: &Game, wi: &facet_core::game::WaveInfo, mixed: bool) {
+    let d = &g.bal.difficulties[g.diff];
+    let tag = if wi.boss {
+        if d.boss_lives >= g.lives { "BOSS: escape = defeat".to_string() } else { format!("BOSS: costs {} lives", d.boss_lives) }
+    } else if wi.air {
+        "FLYING".to_string()
+    } else if mixed {
+        "GROUND".to_string()
+    } else if wi.elite {
+        "ELITE".to_string()
+    } else {
+        String::new()
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(format!("{} ×{}", wi.name, wi.count)).family(bold()).size(15.0));
+        ui.label(RichText::new(tag).size(13.0).color(if wi.boss { BAD } else if wi.elite && !wi.air { GOLD } else { INFO }));
+    });
+    small(ui, format!("HP {}    Armor {}    Speed {:.1}", wi.hp, wi.armor, wi.speed), DIM);
+    if !wi.desc.is_empty() && (!mixed || wi.boss) {
+        small(ui, &wi.desc, if wi.boss { BAD } else { INFO });
+    }
+}
+
 /// How much of the enemies' way a tower at cell `i` covers, as a line of text: road cells in
 /// range and roughly how long one enemy of the next wave spends there (the flight line
 /// instead when the next wave flies).
 pub(crate) fn reach_text(g: &Game, i: usize, s: &facet_core::game::Stats) -> String {
     let c = g.center(i);
     let wi = g.wave_info(g.wave);
+    if let Some(groups) = g.mixed_groups(g.wave) {
+        let cells = g.road_in_range(i, s.range);
+        let air = groups.iter().find(|group| group.air);
+        if let Some(flyers) = air.filter(|_| !s.ground_only) {
+            let n = g.flight_line().iter().filter(|p| p.distance(c) <= s.range).count();
+            return format!("Road {cells} cells · ~{:.1}s per flyer", n as f32 * 0.25 / flyers.speed.max(0.1));
+        }
+        return format!("Road {cells} cells · ground only");
+    }
     let speed = wi.speed.max(0.1);
     if wi.air && !s.ground_only {
         let pts = g.flight_line();
@@ -2023,14 +2165,53 @@ pub(crate) fn toasts(ctx: &egui::Context, st: &mut UiState, audio: &mut crate::a
     ctx.request_repaint();
 }
 
+fn boss_status(g: &Game) -> Option<(String, f32)> {
+    let c = g.creeps.iter().find(|c| c.boss && c.hp > 0.0)?;
+    let kind = &g.bal.waves.kinds[c.kind];
+    let mut traits = Vec::new();
+    if c.air { traits.push("Flying"); }
+    if c.unslowable || c.immune { traits.push("Slow immune"); }
+    if c.regen > 0.0 { traits.push("Regen"); }
+    if kind.split_kind.is_some() { traits.push("Splits"); }
+    if kind.summon_kind.is_some() { traits.push("Summons"); }
+    if c.rally > 0.0 { traits.push("Rally"); }
+    let label = if traits.is_empty() { kind.name.clone() } else { format!("{}  ·  {}", kind.name, traits.join(" · ")) };
+    Some((label, (c.hp / c.max_hp).clamp(0.0, 1.0)))
+}
+
+pub(crate) fn escape_text(g: &Game, e: &facet_core::game::Escape) -> String {
+    let k = &g.bal.waves.kinds[e.kind];
+    let hp = (e.hp_fraction_sum * 100.0 / e.count as f32).ceil().clamp(1.0, 100.0);
+    let detail = if e.unseen > 0 {
+        format!("{} unseen", e.unseen)
+    } else if k.air {
+        "flyers".into()
+    } else {
+        format!("{:.1}s without a hit", e.longest_unhit)
+    };
+    format!("{} ×{} · {hp:.0}% avg HP · {detail}", k.name, e.count)
+}
+
 /// Whether forecasts are worth showing: an empty board loses every wave, which says nothing.
 fn forecast_ready(g: &Game) -> bool {
     g.grid.iter().any(|o| matches!(o, facet_core::game::Occ::Tower(_)))
 }
 
+/// A short result for the concrete action on this board.
+pub(crate) fn outcome(f: &facet_core::game::Forecast, lives: i32) -> String {
+    match () {
+        _ if f.timed_out => "Uncertain".into(),
+        _ if f.lives >= lives => "Defeat".into(),
+        _ if f.safe() => "Clean".into(),
+        _ => format!("−{} {}", f.lives, if f.lives == 1 { "life" } else { "lives" }),
+    }
+}
+
 /// The forecast's verdict in a few words, and its colour.
 fn forecast_head(g: &Game, f: &facet_core::game::Forecast) -> (String, Color32) {
-    if f.safe() {
+    if f.timed_out {
+        ("Forecast incomplete · still fighting at the time limit".into(), DIM)
+    } else if f.safe() {
         ("Forecast: your defense holds".into(), GOOD)
     } else if f.lives >= g.lives {
         ("Forecast: this wave would end your run".into(), BAD)
@@ -2042,45 +2223,43 @@ fn forecast_head(g: &Game, f: &facet_core::game::Forecast) -> (String, Color32) 
 /// What to do about a forecast leak, in a sentence.
 fn forecast_advice(g: &Game, f: &facet_core::game::Forecast) -> Option<String> {
     use facet_core::game::Gap;
-    let wi = g.wave_info(f.wave);
+    let k = f.costliest?;
+    let kind = &g.bal.waves.kinds[k];
+    let wi = g.kind_info(k, f.wave);
     let pct = |x: f32| (x * 100.0).round() as i32;
-    // In a pinch, during the wave, the matching emergency power.
-    let power = match f.gap? {
-        Gap::Detection { .. } => " In a pinch: Revealing Light during the wave.",
-        Gap::AirReach { .. } | Gap::AirDamage => " In a pinch: Skyhook during the wave.",
-        Gap::Damage => " In a pinch: Frost or Starfall during the wave.",
+    let advice = match f.gap? {
+        Gap::Detection { seen } => {
+            let path = if wi.air { "flight line" } else { "road" };
+            format!("Towers reveal {}% of the {path}. Add an Amethyst nearby or use Revealing Light.", pct(seen))
+        }
+        Gap::AirReach { reach } => format!("Anti-air towers cover {}% of the flight line. Place one by the dashed line or use Skyhook.", pct(reach)),
+        Gap::AirDamage => "Upgrade anti-air damage or use Skyhook. Amethyst and Sky Lance hit flyers hardest.".into(),
+        Gap::Damage if wi.boss => "Try Strongest targeting to focus the boss. Save Starfall for a finishing hit.".into(),
+        Gap::Damage if wi.armor >= 6.0 => "Amethyst, Obsidian Eye and poison bypass heavy armor.".into(),
+        Gap::Damage if kind.unslowable || kind.immune => "Slows won't work. Upgrade damage or save gold for Starfall.".into(),
+        Gap::Damage => "Add or upgrade a damage tower, or use Frost or Starfall during the wave.".into(),
     };
-    let text = match f.gap? {
-        Gap::Detection { seen } if wi.air => format!(
-            "They slip by unseen: detectors watch only {}% of their flight line (dashed). Put an Amethyst or Obsidian Eye near it.",
-            pct(seen)
-        ),
-        Gap::Detection { seen } => format!(
-            "They slip by unseen: detectors watch only {}% of their route. Put an Amethyst or Obsidian Eye beside the path.",
-            pct(seen)
-        ),
-        Gap::AirReach { reach } => format!(
-            "Flyers skip your maze: only {}% of their flight line (dashed) is in range of a tower that hits flyers. Ruby and Ember Crown can't.",
-            pct(reach)
-        ),
-        Gap::AirDamage => "Too little damage along the flight line: upgrade or add towers there. Amethyst and Sky Lance hit flyers hardest.".into(),
-        Gap::Damage if wi.armor >= 6.0 => "Heavy armor blunts small hits: Amethyst, Obsidian Eye and poison ignore it.".into(),
-        Gap::Damage if wi.boss => "Not enough damage yet. Set your best towers to Strongest so they all focus the boss.".into(),
-        Gap::Damage => "Not enough damage yet: stronger gems, quality upgrades or a special will help.".into(),
-    };
-    Some(format!("{text}{power}"))
+    Some(format!("{} · {advice}", wi.name))
 }
 
 /// Top of the board view: wave, lives and gold on the left; game speed on the right.
 fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &mut bool) {
     nav::group(ctx, Group::None);
     let g = &sim.game;
+    let hh = handheld(&sim.save.settings);
+    let strip = hh && !sim.rivals.is_empty();
+    // Keep the standings above flyer health bars on the first row of The Coil.
+    let inset = if strip { 5.0 } else { 12.0 };
     let card = egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(12, 11, 10, 215))
-        .inner_margin(Margin::symmetric(12, 7))
+        .inner_margin(Margin::symmetric(12, if strip { 4 } else { 7 }))
         .stroke(Stroke::new(1.0, alpha(GOLD, 0.35)))
         .corner_radius(CornerRadius::same(4));
-    egui::Area::new("hud".into()).fixed_pos(view.min + V2::new(12.0, 12.0)).show(ctx, |ui| {
+    let enemies = || {
+        let n = g.creeps.len() as u32 + g.spawn_left();
+        RichText::new(format!("{n} {} left", if n == 1 { "enemy" } else { "enemies" })).size(13.0).color(DIM)
+    };
+    let wave = egui::Area::new("hud".into()).fixed_pos(view.min + V2::new(12.0, inset)).show(ctx, |ui| {
         card.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
@@ -2120,19 +2299,17 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                         .on_hover_text(g.mutators.iter().map(|m| format!("{}: {}", m.name(), m.desc())).collect::<Vec<_>>().join("\n"));
                 }
             });
-            if g.phase == Phase::Wave {
-                let n = g.creeps.len() as u32 + g.spawn_left();
-                ui.label(RichText::new(format!("{n} {} left", if n == 1 { "enemy" } else { "enemies" })).size(13.0).color(DIM));
+            if g.phase == Phase::Wave && !strip {
+                ui.label(enemies());
             }
-            if !sim.rivals.is_empty() {
+            if !sim.rivals.is_empty() && !hh {
                 scoreboard(ui, sim, st, clicked);
             }
         });
     });
 
     // Speed and pause.
-    let hh = handheld(&sim.save.settings);
-    egui::Area::new("speed".into()).pivot(Align2::RIGHT_TOP).fixed_pos(Pos2::new(view.max.x - 12.0, view.min.y + 12.0)).show(ctx, |ui| {
+    let speed = egui::Area::new("speed".into()).pivot(Align2::RIGHT_TOP).fixed_pos(Pos2::new(view.max.x - 12.0, view.min.y + inset)).show(ctx, |ui| {
         card.show(ui, |ui| {
             // Handheld: one speed button (tap to step through the speeds) to leave room for
             // the wave card.
@@ -2140,7 +2317,8 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let on = !st.paused;
-                    let label = format!("{{|LT}} {}× {{|RT}}", st.speed);
+                    let speed = if st.powers_menu && sim.save.settings.slow_power_menu { 1 } else { st.speed };
+                    let label = format!("{{|LT}} {speed}× {{|RT}}");
                     let r = glyph::button(ui, &label, 15.0, V2::new(if pad::active() { 92.0 } else { 44.0 }, 28.0), true, None, Some(if on { Color32::from_rgb(70, 58, 36) } else { STONE }), Some(if on { GOLD } else { TEXT }));
                     if r.on_hover_text("Game speed").nav_clicked() {
                         st.speed = if st.speed >= 8 { 1 } else { st.speed * 2 };
@@ -2155,6 +2333,9 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                         *clicked = true;
                     }
                 });
+                if strip && g.phase == Phase::Wave {
+                    ui.label(enemies());
+                }
                 if crate::race_building(g, !sim.rivals.is_empty()) {
                     ui.label(RichText::new("Race: building at 1×").size(12.5).color(DIM));
                 }
@@ -2188,16 +2369,89 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
             }
         });
     });
+    if strip {
+        let top = wave.response.rect.bottom().max(speed.response.rect.bottom()) + 3.0;
+        let pos = Pos2::new(view.left() + 12.0, top);
+        egui::Area::new("race_strip".into()).fixed_pos(pos).show(ctx, |ui| {
+            let rows = race::standings("You", g, &sim.rivals);
+            let (bar, _) = ui.allocate_exact_size(V2::new(view.width() - 24.0, 23.0), Sense::hover());
+            let width = bar.width() / rows.len() as f32;
+            // Allow for a long name and two digits of lives, even with five rivals.
+            let size = (width / 9.1).clamp(10.0, 14.0);
+            let p = ui.painter();
+            p.rect_filled(bar, CornerRadius::same(4), card.fill);
+            p.rect_stroke(bar, CornerRadius::same(4), card.stroke, StrokeKind::Inside);
+            for (rank, row) in rows.iter().enumerate() {
+                let left = bar.left() + width * rank as f32;
+                let cell = Rect::from_min_size(Pos2::new(left, bar.top()), V2::new(width, bar.height()));
+                if rank > 0 {
+                    p.vline(left, bar.top() + 4.0..=bar.bottom() - 4.0, card.stroke);
+                }
+                let k = rival_index(sim, row);
+                let (name_col, col) = standing_colors(sim, st, row, k);
+                let active = k.is_some() || sim.watch.is_some();
+                let resp = ui.interact(cell, ui.id().with(&row.name), if active { Sense::click() } else { Sense::hover() });
+                if active && (resp.hovered() || sim.watch == k) {
+                    p.rect_filled(cell.shrink(1.0), CornerRadius::same(3), alpha(INFO, 0.13));
+                }
+                let label = format!("{}. {}", rank + 1, row.name);
+                let value = match row.status.lives {
+                    _ if row.status.out => "Out".into(),
+                    1 => "1 life".into(),
+                    n => format!("{n} lives"),
+                };
+                let name = p.layout_no_wrap(label, FontId::new(size, bold()), name_col);
+                let score = p.layout_no_wrap(value, FontId::proportional(size - 1.0), col);
+                let mut x = cell.center().x - (name.size().x + score.size().x + 6.0) * 0.5;
+                for text in [name, score] {
+                    let pos = Pos2::new(x, cell.center().y - text.size().y * 0.5);
+                    x += text.size().x + 6.0;
+                    p.galley(pos, text, TEXT);
+                }
+                watch_link(resp, sim, st, row, k, clicked);
+            }
+        });
+    }
 }
 
-/// Race standings inside the HUD card: one row per player, click a rival to peek at its board.
+fn rival_index(sim: &Sim, row: &race::Standing) -> Option<usize> {
+    if row.player { None } else { sim.rivals.iter().position(|r| r.name == row.name) }
+}
+
+fn standing_colors(sim: &Sim, st: &UiState, s: &race::Standing, k: Option<usize>) -> (Color32, Color32) {
+    let hurt = st.race.flash.get(&s.name).map_or(0.0, |&at| (1.0 - (sim.time - at) / 2.0).max(0.0));
+    let base = if s.player { GOLD } else if s.status.out { alpha(DIM, 0.8) } else { TEXT };
+    let col = lerp32(base, BAD, hurt);
+    let name_col = match s.skill {
+        _ if k.is_some() && sim.watch == k => INFO,
+        Some(sk) if !s.status.out => lerp32(skill_color(sk), BAD, hurt),
+        _ => col,
+    };
+    (name_col, col)
+}
+
+/// The live strip and full standings both let you tap a rival to watch, or yourself to return.
+fn watch_link(resp: egui::Response, sim: &Sim, st: &mut UiState, s: &race::Standing, k: Option<usize>, clicked: &mut bool) {
+    if k.is_none() && sim.watch.is_none() {
+        return;
+    }
+    let skill = s.skill.map(|sk| format!("{} ({})\n", sk.name(), race::skill_blurb(sk))).unwrap_or_default();
+    let back = k.is_none() || k == sim.watch;
+    let tip = format!("{skill}{}", if back { "Back to your board  {Esc|B}" } else { "Watch this board  {O|L3}" });
+    if resp.on_hover_ui(|ui| glyph::rich(ui, &tip, 14.0, TEXT)).clicked() {
+        st.watch_req = Some(if back { None } else { k });
+        *clicked = true;
+    }
+}
+
+/// Full standings in the desktop HUD and handheld Rivals tab.
 fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool) {
     ui.add_space(2.0);
     ui.separator();
     let rows = race::standings("You", &sim.game, &sim.rivals);
     egui::Grid::new("race_board").num_columns(4).spacing(V2::new(12.0, 3.0)).show(ui, |ui| {
         for (rank, s) in rows.iter().enumerate() {
-            let k = if s.player { None } else { sim.rivals.iter().position(|r| r.name == s.name) };
+            let k = rival_index(sim, s);
             let state = if s.status.out {
                 format!("Out, wave {}", s.status.wave)
             } else if let (Contest::Race, Some(time)) = (sim.game.contest, s.status.time) {
@@ -2209,36 +2463,16 @@ fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool
             } else {
                 if sim.game.contest == Contest::Race { format!("Building {}", s.status.wave) } else { format!("Ready for {}", s.status.wave) }
             };
-            let key = if s.player { "You" } else { s.name.as_str() };
-            // A row flashes red for a moment when that board loses lives.
-            let hurt = st.race.flash.get(key).map_or(0.0, |&at| (1.0 - (sim.time - at) / 2.0).max(0.0));
-            let base = if s.player { GOLD } else if s.status.out { alpha(DIM, 0.8) } else { TEXT };
-            let col = lerp32(base, BAD, hurt);
+            let (name_col, col) = standing_colors(sim, st, s, k);
             let peeking = k.is_some() && sim.watch == k;
             ui.label(RichText::new(format!("{}.", rank + 1)).size(14.0).color(DIM));
-            let name_col = match s.skill {
-                _ if peeking => INFO,
-                Some(sk) if !s.status.out => lerp32(skill_color(sk), BAD, hurt),
-                _ => col,
-            };
             let name = RichText::new(&s.name).size(14.0).family(bold()).color(name_col);
             let watching = sim.watch.is_some();
             let resp = ui.add(egui::Label::new(if peeking { name.underline() } else { name }).sense(if k.is_some() || watching { Sense::click() } else { Sense::hover() }));
             ui.label(RichText::new(format!("{} lives", s.status.lives)).size(14.0).color(col));
             ui.label(RichText::new(state).size(13.0).color(DIM));
             ui.end_row();
-            if let Some(k) = k {
-                let skill = s.skill.map(|sk| format!("{} ({})\n", sk.name(), race::skill_blurb(sk))).unwrap_or_default();
-                let tip = format!("{skill}{}", if peeking { "Back to your board  {Esc|B}" } else { "Watch this board  {O|L3}" });
-                let resp = resp.on_hover_ui(|ui| glyph::rich(ui, &tip, 14.0, TEXT));
-                if resp.clicked() {
-                    st.watch_req = Some(if peeking { None } else { Some(k) });
-                    *clicked = true;
-                }
-            } else if watching && resp.on_hover_ui(|ui| glyph::rich(ui, "Back to your board  {Esc|B}", 14.0, TEXT)).clicked() {
-                st.watch_req = Some(None);
-                *clicked = true;
-            }
+            watch_link(resp, sim, st, s, k, clicked);
         }
     });
 }
@@ -2328,7 +2562,7 @@ fn watch_frame(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, t: 
 
 /// Bottom of the board view while placing and choosing: what to do, this round's gems
 /// (click one to select it) and the keep / combine buttons.
-fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32, clicked: &mut bool) {
+fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32, hh: bool, clicked: &mut bool) {
     st.tray_hover = None;
     st.tray_top = None;
     if !matches!(g.phase, Phase::Build | Phase::Choose) {
@@ -2338,7 +2572,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
     let padded = pad::active();
     let card = egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(12, 11, 10, 225))
-        .inner_margin(Margin::symmetric(14, 9))
+        .inner_margin(Margin::symmetric(14, if hh { 5 } else { 9 }))
         .stroke(Stroke::new(1.0, alpha(GOLD, 0.4)))
         .corner_radius(CornerRadius::same(5));
     let tray = egui::Area::new("tray".into()).pivot(Align2::CENTER_BOTTOM).fixed_pos(Pos2::new(view.center().x, view.max.y - 12.0)).show(ctx, |ui| {
@@ -2348,19 +2582,21 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                 Phase::Build if g.no_room && g.placed.is_empty() => "No room for new gems. Remove rocks to make space, or start the wave.".to_string(),
                 Phase::Build if st.marked.is_some() && !padded => "Click the marked cell again to place the gem there.".to_string(),
                 Phase::Build => format!("Place {} more gem{}. Each gem is also a wall: shape the maze!", g.bal.gems_per_round - g.placed.len(), if g.bal.gems_per_round - g.placed.len() == 1 { "" } else { "s" }),
-                _ if padded => "Pick a gem ({p:LB} {p:RB} or the cursor), then {p:X} and Keep. The others turn to rock.".to_string(),
+                _ if padded => "Compare gems with {p:LB} {p:RB}. Unused gems become rocks.".to_string(),
                 _ => "Pick a gem (here, on the board, or {k:Tab}), then keep it. The others turn to rock.".to_string(),
             };
             let hint_col = if st.marked.is_some() && g.phase == Phase::Build { GOLD } else { TEXT };
-            glyph::rich(ui, &hint_text, 14.5, hint_col);
-            ui.add_space(2.0);
+            if !hh || !padded {
+                glyph::rich(ui, &hint_text, 14.5, hint_col);
+                ui.add_space(2.0);
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for k in 0..g.bal.gems_per_round {
                     let cell = g.placed.get(k).copied();
                     let tw = cell.and_then(|i| g.tower(i)).cloned();
                     let sense = if tw.is_some() { Sense::click() } else { Sense::hover() };
-                    let (r, resp) = ui.allocate_exact_size(V2::new(58.0, 68.0), sense);
+                    let (r, resp) = ui.allocate_exact_size(if hh { V2::new(52.0, 58.0) } else { V2::new(58.0, 68.0) }, sense);
                     let sel = cell.is_some() && g.selected == cell;
                     let hovered = resp.hovered() && tw.is_some();
                     let p = ui.painter();
@@ -2369,7 +2605,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                     p.rect_stroke(r, CornerRadius::same(4), border, StrokeKind::Inside);
                     match &tw {
                         Some(t) => {
-                            gem_icon(p, r.center() - V2::new(0.0, 8.0), 19.0, c32(g.color(t.kind)), t.rank, false);
+                            gem_icon(p, r.center() - V2::new(0.0, 8.0), if hh { 16.0 } else { 19.0 }, c32(g.color(t.kind)), t.rank, false);
                             quality_pips(p, Pos2::new(r.center().x, r.max.y - 10.0), t.rank, g.bal.max_tier(), 8.5);
                         }
                         None => {
@@ -2398,6 +2634,15 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                         ui.set_width(190.0);
                         ui.spacing_mut().item_spacing.y = 4.0;
                         let sel_fresh = g.selected.filter(|&i| g.tower(i).is_some_and(|t| t.fresh));
+                        if padded {
+                            if hh {
+                                glyph::rich(ui, "Compare  {p:LB} {p:RB}", 14.0, TEXT);
+                            }
+                            if button_tip(ui, "Gem actions  {p:X}", sel_fresh.is_some(), GOLD, clicked, "Keep, combine or forge the selected gem.") {
+                                st.forge_menu = sel_fresh.map(|i| (i, true));
+                            }
+                            return;
+                        }
                         if button_tip(ui, "Keep  {K|X}", sel_fresh.is_some(), GOLD, clicked, "Keep the selected new gem. The other new gems turn into rocks.") {
                             g.keep(false);
                         }
@@ -2423,10 +2668,21 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                             g.skip_round();
                         }
                     });
+                } else if hh && padded {
+                    let left = g.bal.gems_per_round - g.placed.len();
+                    ui.vertical(|ui| {
+                        ui.set_width(163.0);
+                        glyph::rich(ui, &format!("Place {left} more gem{}  {{p:A}}", if left == 1 { "" } else { "s" }), 14.5, GOLD);
+                        small(ui, "Bend the dotted path.", DIM);
+                    });
                 }
             });
         });
     });
+    if hh {
+        st.tray_top = Some(tray.response.rect.min.y);
+        return;
+    }
     let top = callouts(ctx, g, &st.forecast, &mut st.forge_menu, view, tray.response.rect.min.y - 8.0, t, clicked);
     st.tray_top = Some(top);
 }
@@ -2478,6 +2734,42 @@ fn power_bar(ctx: &egui::Context, g: &mut Game, view: Rect, clicked: &mut bool) 
     });
 }
 
+fn coming_threat(g: &Game, fc: &crate::forecast::Forecaster) -> Option<facet_core::game::Forecast> {
+    // A coming wave the board can't handle for a reason you can prepare for (detection,
+    // anti-air), or one that would end the run: the nearest such wave.
+    // Quiet for the first two build rounds: a new board can't answer far-off waves yet.
+    let early = g.wave < 2 || !forecast_ready(g);
+    (g.wave..g.wave + crate::forecast::AHEAD).filter(|_| !early).find_map(|w| {
+        let (f, fresh) = fc.get(w)?;
+        let prep = !matches!(f.gap, Some(facet_core::game::Gap::Damage) | None);
+        (fresh && !f.timed_out && !f.safe() && (prep || f.lives >= g.lives)).then(|| f.clone())
+    })
+}
+
+/// Keep the board clear on narrow screens. Y cycles through recipes and recuts.
+fn handheld_reminders(ui: &mut egui::Ui, g: &mut Game, st: &mut UiState, clicked: &mut bool) {
+    if let Some(cost) = g.luck_cost()
+        && st.side_page == SidePage::Tower && g.phase == Phase::Build && g.placed.is_empty() && g.gold >= cost && !g.no_room
+        && button_tip(ui, &format!("Upgrade quality ({cost} gold)  {{U|Up}}"), true, GOLD, clicked, "Improve the odds before placing this round’s gems.")
+    {
+        g.buy_luck();
+    }
+    let recipe = g.ready_forge().map(|(r, i)| (r, i, "Forge")).or_else(|| {
+        g.recut_paths().into_iter().next().map(|(r, i, _)| (r, i, "Recut for"))
+    });
+    if let Some((r, i, action)) = recipe {
+        let name = &g.bal.specials[r].name;
+        let hint = if g.selected == Some(i) { "X" } else { "Y" };
+        if button_tip(ui, &format!("{action} {name}  {{|{hint}}}"), true, RECIPE, clicked, "Select the ingredient and show its actions.") {
+            g.selected = Some(i);
+            st.forge_menu = Some((i, true));
+        }
+    }
+    if let Some(f) = coming_threat(g, &st.forecast) {
+        small(ui, format!("Wave {} · {} · {}", f.wave + 1, g.wave_info(f.wave).name, outcome(&f, g.lives)), BAD);
+    }
+}
+
 /// Reminders above the tray for things that are easy to miss: a gem quality upgrade you can
 /// afford before placing this round's gems, and recipes ready to forge. Returns their top.
 fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster, forge_req: &mut Option<(usize, bool)>, view: Rect, bottom: f32, t: f32, clicked: &mut bool) -> f32 {
@@ -2486,15 +2778,7 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
         _ => None,
     };
     let ready = g.available_recipes();
-    // A coming wave the board can't handle for a reason you can prepare for (detection,
-    // anti-air), or one that would end the run: the nearest such wave.
-    // Quiet for the first two build rounds: a new board can't answer far-off waves yet.
-    let early = g.wave < 2 || !forecast_ready(g);
-    let threat = (g.wave..g.wave + crate::forecast::AHEAD).filter(|_| !early).find_map(|w| {
-        let (f, fresh) = fc.get(w)?;
-        let prep = !matches!(f.gap, Some(facet_core::game::Gap::Damage) | None);
-        (fresh && !f.safe() && (prep || f.lives >= g.lives)).then(|| f.clone())
-    });
+    let threat = coming_threat(g, fc);
     // Nothing ready, but a recipe is a recut away.
     let cut = if ready.is_empty() && matches!(g.phase, Phase::Build | Phase::Choose) { g.recut_paths().into_iter().next() } else { None };
     if upgrade.is_none() && ready.is_empty() && threat.is_none() && cut.is_none() {
@@ -2645,15 +2929,16 @@ fn callouts(ctx: &egui::Context, g: &mut Game, fc: &crate::forecast::Forecaster,
 }
 
 /// Handheld: the side panel's page tabs (tap, or the D-pad's left / right).
-fn side_tabs(ui: &mut egui::Ui, st: &mut UiState, inner: f32, clicked: &mut bool) {
+fn side_tabs(ui: &mut egui::Ui, st: &mut UiState, inner: f32, racing: bool, clicked: &mut bool) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let w = (inner - 6.0) / 2.0;
-        for (page, name) in [(SidePage::Tower, "{|Left} Tower"), (SidePage::Waves, "Run {|Right}")] {
+        let w = if racing { (inner - 12.0) / 3.0 } else { (inner - 6.0) / 2.0 };
+        let tabs = [(SidePage::Tower, "{|Left} Tower"), (SidePage::Waves, if racing { "Run" } else { "Run {|Right}" }), (SidePage::Rivals, "Rivals {|Right}")];
+        for (page, name) in tabs.into_iter().take(if racing { 3 } else { 2 }) {
             let on = st.side_page == page;
             let stroke = Stroke::new(if on { 1.5 } else { 1.0 }, alpha(GOLD, if on { 0.9 } else { 0.3 }));
             let fill = if on { Color32::from_rgb(70, 58, 36) } else { STONE };
-            let r = glyph::button(ui, name, 16.0, V2::new(w, 32.0), true, Some(stroke), Some(fill), Some(if on { GOLD } else { DIM }));
+            let r = glyph::button(ui, name, if racing { 14.0 } else { 16.0 }, V2::new(w, 32.0), true, Some(stroke), Some(fill), Some(if on { GOLD } else { DIM }));
             if r.clicked() {
                 st.side_page = page;
                 *clicked = true;
@@ -2865,6 +3150,7 @@ fn overlay(
     show_bars: bool,
     show_floats: bool,
     own: bool,
+    hh: bool,
 ) {
     // Background order: under every window, panel and tray, but still over the 3D view.
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "overlay".into()));
@@ -2885,6 +3171,10 @@ fn overlay(
             _ if k == n - 1 => ("Exit".to_string(), BAD),
             _ => (k.to_string(), GOLD),
         };
+        if k == n - 1 && own && g.phase == Phase::Wave && st.gate_flash > 0.0 {
+            let pulse = (t * 3.0).fract();
+            p.circle_stroke(sp, 25.0 + 16.0 * pulse, Stroke::new(3.0, alpha(BAD, 1.0 - pulse)));
+        }
         let font = FontId::new(15.0, heading());
         let w = ctx.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), col).size().x).max(12.0) + 12.0;
         let r = Rect::from_center_size(sp, V2::new(w, 22.0));
@@ -2946,15 +3236,16 @@ fn overlay(
     }
 
     // Boss health bar.
-    if let Some(c) = g.creeps.iter().find(|c| c.boss && c.hp > 0.0) {
+    if !hh && let Some((label, f)) = boss_status(g) {
         let w = view.width() * 0.45;
         // Below the wave card on narrow views (handhelds, big interface sizes).
         let top = if view.width() < 900.0 { 135.0 } else { 100.0 };
         let r = Rect::from_min_size(Pos2::new(cx - w / 2.0, view.min.y + top), V2::new(w, 14.0));
-        let kind = &g.bal.waves.kinds[c.kind];
-        p.text(Pos2::new(cx, r.min.y - 6.0), Align2::CENTER_BOTTOM, kind.name.to_uppercase(), FontId::new(18.0, heading()), BAD);
+        let title = p.layout_no_wrap(label, FontId::new(15.0, bold()), TEXT);
+        let pos = Pos2::new(cx - title.size().x / 2.0, r.min.y - title.size().y - 4.0);
+        p.rect_filled(Rect::from_min_size(pos, title.size()).expand(4.0), CornerRadius::same(3), alpha(Color32::BLACK, 0.8));
+        p.galley(pos, title, TEXT);
         p.rect_filled(r.expand(2.0), CornerRadius::same(2), alpha(Color32::BLACK, 0.8));
-        let f = (c.hp / c.max_hp).clamp(0.0, 1.0);
         p.rect_filled(Rect::from_min_size(r.min, V2::new(w * f, 14.0)), CornerRadius::ZERO, Color32::from_rgb(190, 30, 25));
         p.rect_filled(Rect::from_min_size(r.min, V2::new(w * f, 5.0)), CornerRadius::ZERO, alpha(Color32::from_rgb(255, 110, 90), 0.6));
         p.rect_stroke(r.expand(2.0), CornerRadius::same(2), Stroke::new(1.5, GOLD), StrokeKind::Outside);

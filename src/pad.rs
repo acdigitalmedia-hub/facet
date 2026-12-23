@@ -237,8 +237,7 @@ pub fn gamepad(
             }
             (0, -1) => st.paused = !st.paused,
             // Handheld: the side panel's pages (L3 still watches the rivals' boards).
-            (-1, 0) if hh => st.side_page = crate::ui::SidePage::Tower,
-            (1, 0) if hh => st.side_page = crate::ui::SidePage::Waves,
+            (x, 0) if hh => st.side_page = st.side_page.cycle(x, rivals > 0),
             // Racing: watch the rivals' boards.
             (x, 0) if rivals > 0 => watch_req = Some(x),
             _ => {}

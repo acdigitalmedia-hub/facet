@@ -5,7 +5,7 @@
 //! - **Starfall** strikes where the enemies are thickest and nearest your gate: heavy damage
 //!   that ignores armor and shields, scaled to the wave (it clears ordinary enemies, a boss
 //!   only takes a chunk).
-//! - **Frost** slows every enemy on the board for a few seconds.
+//! - **Frost** slows eligible enemies already on the board for six seconds.
 //! - **Revealing Light** shows invisible enemies to every tower for the rest of the wave.
 //! - **Skyhook** drags flyers down: slowed, and taking double damage for a while.
 
@@ -25,12 +25,11 @@ pub enum Power {
 /// Starfall: radius (cells) and damage, in multiples of this wave's enemy HP.
 pub const STARFALL_RADIUS: f32 = 2.5;
 const STARFALL_HP: f32 = 3.0;
-/// Frost: how much slower, for how long.
-const FROST_SLOW: f32 = 0.5;
+const BOSS_HP_CAP: f32 = 0.30;
+/// Duration of the half-speed effect.
 const FROST_SECS: f32 = 6.0;
 /// Skyhook: flyers take this much more damage, and are slowed, for this long.
 pub const HOOK_DAMAGE: f32 = 2.0;
-const HOOK_SLOW: f32 = 0.5;
 pub const HOOK_SECS: f32 = 8.0;
 
 impl Power {
@@ -51,8 +50,8 @@ impl Power {
 
     pub fn desc(self) -> &'static str {
         match self {
-            Power::Starfall => "Stars strike where the enemies are thickest and nearest your gate, through armor and shields. Ordinary enemies don't survive it; a boss takes a chunk.",
-            Power::Frost => "Every enemy on the board moves at half speed for 6 seconds.",
+            Power::Starfall => "Stars strike where the enemies are thickest and nearest your gate, through armor and shields. Bosses lose up to 30% of their maximum HP.",
+            Power::Frost => "Halve speed for 6 seconds for enemies on the board that can be slowed.",
             Power::Light => "Invisible enemies are seen by every tower for the rest of the wave.",
             Power::Skyhook => "Flyers are dragged low: half speed, and they take double damage for 8 seconds.",
         }
@@ -83,13 +82,14 @@ impl Game {
         if self.powers_used.get(p.index()).copied().unwrap_or(false) {
             return Some("Already used this wave");
         }
-        let wave_kind = &self.bal.waves.kinds[self.kind_for_wave(self.wave)];
-        let coming = self.spawn_left > 0;
+        let queued = |matches: fn(&crate::data::WaveKind) -> bool| {
+            self.spawn_left > 0 && self.pending_spawns().any(|k| matches(&self.bal.waves.kinds[k]))
+        };
         match p {
-            Power::Starfall if self.creeps.is_empty() => return Some("No enemies on the board yet"),
-            Power::Frost if self.creeps.is_empty() => return Some("No enemies on the board yet"),
-            Power::Light if !self.creeps.iter().any(|c| c.invisible) && !(coming && wave_kind.invisible) => return Some("No invisible enemies this wave"),
-            Power::Skyhook if !self.creeps.iter().any(|c| c.air) && !(coming && self.wave_info(self.wave).air) => return Some("No flyers this wave"),
+            Power::Starfall if !self.creeps.iter().any(|c| c.hp > 0.0) => return Some("No enemies on the board yet"),
+            Power::Frost if !self.creeps.iter().any(|c| c.can_slow()) => return Some("No enemies can be slowed right now"),
+            Power::Light if !self.creeps.iter().any(|c| c.hp > 0.0 && c.invisible) && !queued(|k| k.invisible) => return Some("No invisible enemies this wave"),
+            Power::Skyhook if !self.creeps.iter().any(|c| c.hp > 0.0 && c.air) && !queued(|k| k.air) => return Some("No flyers this wave"),
             _ => {}
         }
         if self.gold < self.power_price(p) {
@@ -119,7 +119,10 @@ impl Game {
                 for c in &mut self.creeps {
                     if c.pos.distance(spot) <= STARFALL_RADIUS {
                         // Through armor and shields; the kill is the board's (no tower bounty).
-                        c.hp -= dmg;
+                        c.hp -= if c.boss { dmg.min(c.max_hp * BOSS_HP_CAP) } else { dmg };
+                        if c.hp <= 0.0 {
+                            c.last_hit = None;
+                        }
                         c.flash = 0.15;
                         c.struck = true;
                     }
@@ -129,20 +132,17 @@ impl Game {
             }
             Power::Frost => {
                 for c in &mut self.creeps {
-                    if c.unslowable || c.immune {
-                        continue;
+                    if c.can_slow() {
+                        c.power_slow_t = c.power_slow_t.max(FROST_SECS);
                     }
-                    c.slow = c.slow.max(FROST_SLOW);
-                    c.slow_t = c.slow_t.max(FROST_SECS);
                 }
             }
             Power::Light => self.light = true,
             Power::Skyhook => {
                 for c in self.creeps.iter_mut().filter(|c| c.air) {
                     c.hooked = HOOK_SECS;
-                    if !c.unslowable && !c.immune {
-                        c.slow = c.slow.max(HOOK_SLOW);
-                        c.slow_t = c.slow_t.max(HOOK_SECS);
+                    if c.can_slow() {
+                        c.power_slow_t = c.power_slow_t.max(HOOK_SECS);
                     }
                 }
                 // Flyers still to come get hooked as they arrive, for the same time.
@@ -152,7 +152,7 @@ impl Game {
         // Every enemy it touched shows it.
         let marks: Vec<Vec2> = match p {
             Power::Starfall => Vec::new(),
-            Power::Frost => self.creeps.iter().map(|c| c.pos).collect(),
+            Power::Frost => self.creeps.iter().filter(|c| c.can_slow()).map(|c| c.pos).collect(),
             Power::Light => self.creeps.iter().filter(|c| c.invisible).map(|c| c.pos).collect(),
             Power::Skyhook => self.creeps.iter().filter(|c| c.air).map(|c| c.pos).collect(),
         };
@@ -171,8 +171,9 @@ impl Game {
         let weight = |c: &super::Creep| 1.0 + 2.0 * (c.traveled / total).clamp(0.0, 1.0) + if c.boss { 1.0 } else { 0.0 };
         self.creeps
             .iter()
+            .filter(|a| a.hp > 0.0)
             .map(|a| {
-                let score: f32 = self.creeps.iter().filter(|b| b.pos.distance(a.pos) <= STARFALL_RADIUS).map(weight).sum();
+                let score: f32 = self.creeps.iter().filter(|b| b.hp > 0.0 && b.pos.distance(a.pos) <= STARFALL_RADIUS).map(weight).sum();
                 (a.pos, score)
             })
             .max_by(|x, y| x.1.total_cmp(&y.1))
@@ -201,6 +202,72 @@ mod tests {
         g
     }
 
+    fn wave(w: u32, diff: usize) -> Game {
+        let mut g = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(0), diff, 20, vec![], Some(8));
+        g.gold = 1_000;
+        g.wave = w - 1;
+        g.start_wave();
+        g.step();
+        g
+    }
+
+    #[test]
+    fn starfall_respects_boss_cap_on_every_difficulty() {
+        for diff in 0..3 {
+            for w in [10, 15, 20] {
+                let mut g = wave(w, diff);
+                assert!(g.creeps[0].boss);
+                assert!(g.use_power(Power::Starfall));
+                let boss = &g.creeps[0];
+                assert!((boss.hp / boss.max_hp - 0.7).abs() < 0.0001);
+            }
+        }
+    }
+
+    #[test]
+    fn frost_refuses_immune_waves_without_charging() {
+        for w in [10, 16] {
+            let mut g = wave(w, 0);
+            assert!(!g.use_power(Power::Frost));
+            assert_eq!((g.gold, g.stats.powers), (1_000, 0));
+            assert!(!g.powers_used[Power::Frost.index()]);
+        }
+    }
+
+    #[test]
+    fn power_and_tower_slows_expire_independently() {
+        for (power, seconds) in [(Power::Frost, 6), (Power::Skyhook, 8)] {
+            let mut g = wave(5, 0);
+            assert!(g.use_power(power));
+            g.apply_slow(0, 0.65);
+            assert_eq!(g.creeps[0].effective_slow(), 0.65);
+            for _ in 0..180 { g.step(); }
+            assert_eq!(g.creeps[0].effective_slow(), 0.5);
+            for _ in 180..seconds * 60 - 30 { g.step(); }
+            g.apply_slow(0, 0.25);
+            assert_eq!(g.creeps[0].effective_slow(), 0.5);
+            for _ in 0..40 { g.step(); }
+            assert_eq!(g.creeps[0].effective_slow(), 0.25);
+        }
+    }
+
+    #[test]
+    fn damage_stops_at_remaining_shield_and_health() {
+        let mut g = wave(1, 0);
+        g.grid[0] = super::super::Occ::Tower(super::super::Tower::new(super::super::Kind::Gem(0), 0, false));
+        g.creeps[0].shield = 5.0;
+        g.damage_creep(0, 200.0, 0, true);
+        g.damage_creep(0, 200.0, 0, true);
+        assert_eq!(g.stats.damage, 15.0);
+        assert_eq!(g.stats.overkill, 185.0);
+        assert_eq!(g.tower(0).unwrap().damage_dealt, 15.0);
+        let mut g = wave(1, 0);
+        g.creeps[0].poison_t = 2.0;
+        g.creeps[0].poison_dps = 10000.0;
+        g.step();
+        assert_eq!(g.stats.damage, 10.0);
+    }
+
     #[test]
     fn powers_cost_gold_once_per_wave_and_work() {
         let mut g = into_wave(4);
@@ -220,7 +287,7 @@ mod tests {
         assert_eq!(g.power_blocked(Power::Starfall), Some("Already used this wave"));
         // Frost slows everything that can be slowed.
         assert!(g.use_power(Power::Frost));
-        assert!(g.creeps.iter().filter(|c| !c.unslowable && !c.immune).all(|c| c.slow >= 0.5 && c.slow_t >= 5.9));
+        assert!(g.creeps.iter().filter(|c| c.can_slow()).all(|c| c.effective_slow() >= 0.5 && c.power_slow_t >= 5.9));
         // Not a flying wave: Skyhook has nothing to do.
         if !g.wave_info(g.wave).air && !g.creeps.iter().any(|c| c.air) {
             assert_eq!(g.power_blocked(Power::Skyhook), Some("No flyers this wave"));
@@ -233,6 +300,30 @@ mod tests {
         assert!(g.power_price(Power::Frost) > w4);
         assert_eq!(g.power_blocked(Power::Frost), Some("Only during a wave"));
         assert_eq!(g.stats.powers, 2);
+    }
+
+    #[test]
+    fn mixed_wave_checks_live_and_remaining_targets() {
+        let mut g = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(0), 0, 50, vec![], Some(9));
+        g.gold = 1_000;
+        // Wave 46 deals Guardian, Flyer, Guardian, Flyer, Guardian.
+        g.wave = 45;
+        g.start_wave();
+        assert_eq!(g.power_blocked(Power::Skyhook), None);
+        for _ in 0..4 {
+            g.spawn();
+            g.spawn_left -= 1;
+        }
+        assert_eq!(g.power_blocked(Power::Skyhook), None);
+        g.creeps.retain(|c| !c.air);
+        assert_eq!(g.spawn_left, 1);
+        assert!(!g.use_power(Power::Skyhook));
+        assert_eq!((g.gold, g.stats.powers), (1_000, 0));
+        // A non-leading invisible kind still justifies Revealing Light.
+        let shade = g.bal.waves.kinds.iter().position(|k| k.invisible).unwrap();
+        g.bal.late_kinds[5][1].0 = shade;
+        g.start_wave();
+        assert_eq!(g.power_blocked(Power::Light), None);
     }
 
     #[test]

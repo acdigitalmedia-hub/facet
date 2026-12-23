@@ -65,17 +65,18 @@ struct RunSaveRef<'a> {
     rivals: &'a [RivalSave],
 }
 
-pub fn store(version: &str, key: &str, won: bool, daily: &Option<Daily>, game: &Game, rivals: &[RivalSave]) {
-    let Some(p) = path() else { return };
+/// Build the title summary from the same snapshot, without rereading every board.
+pub fn store(version: &str, key: &str, won: bool, daily: &Option<Daily>, game: &Game, rivals: &[RivalSave]) -> std::io::Result<Summary> {
+    let p = path().ok_or_else(|| std::io::Error::other("missing user data directory"))?;
     if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir)?;
     }
-    let Ok(text) = serde_json::to_string(&RunSaveRef { version, key, won, daily, game, rivals }) else { return };
+    let text = serde_json::to_string(&RunSaveRef { version, key, won, daily, game, rivals })?;
     // Write then rename, so a crash mid-write never leaves a half-written save.
     let tmp = p.with_extension("json.tmp");
-    if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, &p);
-    }
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &p)?;
+    Ok(summary(game, daily, rivals))
 }
 
 pub fn load() -> Option<RunSave> {
@@ -95,14 +96,13 @@ pub fn delete() {
     }
 }
 
-pub fn summary(s: &RunSave, diff_names: &[String]) -> Summary {
-    let g = &s.game;
-    let diff = diff_names.get(g.diff).cloned().unwrap_or_default();
-    let title = match &s.daily {
+pub fn summary(g: &Game, daily: &Option<Daily>, rivals: &[RivalSave]) -> Summary {
+    let diff = g.bal.difficulties.get(g.diff).map_or("", |d| d.name.as_str());
+    let title = match daily {
         Some(d) => format!("Daily challenge ({})", d.date),
         None => format!("{} · {diff}", g.map.name),
     };
-    let title = if s.rivals.is_empty() { title } else { format!("{title} · race") };
+    let title = if rivals.is_empty() { title } else { format!("{title} · race") };
     let wave = if g.endless { format!("Endless wave {}", g.wave + 1) } else { format!("Wave {}/{}", g.wave + 1, g.wave_count()) };
     Summary { title, detail: format!("{wave} · {} lives · {} gold", g.lives, g.gold) }
 }

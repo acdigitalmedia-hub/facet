@@ -7,7 +7,8 @@ use std::collections::HashMap;
 
 use bevy::audio::{AudioSinkPlayback, ChannelCount, Decodable, PlaybackMode, Sample, SampleRate, Source, Volume};
 use bevy::prelude::*;
-use facet_core::game::{Event, Phase};
+use facet_core::game::{Event, Game, Phase};
+use crate::view::{Attack, attack_style};
 
 const RATE: u32 = 22050;
 
@@ -140,7 +141,8 @@ enum Sfx {
     Combine,
     Forge,
     ForgeBell,
-    Shot,
+    Shot(Attack),
+    GateWarning,
     Boom,
     Zap,
     Crit,
@@ -330,7 +332,14 @@ impl Audio {
                 noise(1.0, 3.0, 0.9).into_iter().map(|s| s * 0.08).collect(),
             ),
         );
-        synth(Sfx::Shot, sweep(1400.0, 700.0, 0.06, 30.0, tri));
+        synth(Sfx::Shot(Attack::Orb), sweep(1400.0, 700.0, 0.06, 30.0, tri));
+        synth(Sfx::Shot(Attack::Fire), sweep(460.0, 110.0, 0.09, 26.0, tri));
+        synth(Sfx::Shot(Attack::Frost), bell(1580.0, 0.1, 28.0));
+        synth(Sfx::Shot(Attack::Poison), sweep(350.0, 720.0, 0.07, 35.0, sine));
+        synth(Sfx::Shot(Attack::Spark), sweep(2050.0, 500.0, 0.045, 42.0, tri));
+        synth(Sfx::Shot(Attack::Lance), sweep(1090.0, 1760.0, 0.06, 32.0, sine));
+        synth(Sfx::Shot(Attack::Shard), bell(950.0, 0.09, 34.0));
+        synth(Sfx::GateWarning, notes(&[(69.0, 0.0), (76.0, 0.16)], 0.35, 10.0));
         synth(Sfx::Zap, sweep(2200.0, 400.0, 0.12, 12.0, square));
         synth(Sfx::BossDeath, add(noise(1.2, 3.5, 0.08), sweep(120.0, 30.0, 1.2, 2.5, sine)));
         synth(Sfx::WaveStart, add(bell(midi(45.0), 1.6, 2.2), bell(midi(57.0), 1.6, 2.6)));
@@ -439,12 +448,13 @@ impl Audio {
         if !self.sfx_on {
             return;
         }
-        if let Some(&t) = self.last.get(&id)
+        let group = if matches!(id, Sfx::Shot(_)) { Sfx::Shot(Attack::Orb) } else { id };
+        if let Some(&t) = self.last.get(&group)
             && self.now - t < min_gap
         {
             return;
         }
-        self.last.insert(id, self.now);
+        self.last.insert(group, self.now);
         self.queue.push((id, volume));
     }
 
@@ -472,7 +482,7 @@ impl Audio {
         self.play(Sfx::Click, 0.35, 0.03);
     }
 
-    pub fn event(&mut self, e: &Event) {
+    pub fn event(&mut self, e: &Event, game: &Game) {
         match e {
             Event::Place { gem, .. } => self.play(Sfx::Place(*gem), 0.7, 0.0),
             Event::Keep { .. } => self.play(Sfx::Keep, 0.6, 0.0),
@@ -483,7 +493,13 @@ impl Audio {
             }
             Event::Upgrade { pos: None, .. } => self.play(Sfx::Coins, 0.7, 0.0),
             Event::Upgrade { .. } => self.play(Sfx::Upgrade, 0.7, 0.0),
-            Event::Shot { .. } => self.play(Sfx::Shot, 0.08, 0.07),
+            Event::GateWarning => self.play(Sfx::GateWarning, 0.55, 1.0),
+            Event::Shot { src } => {
+                // Share the original rate limit across all attack sounds.
+                if let Some(tower) = game.tower(*src) {
+                    self.play(Sfx::Shot(attack_style(game.def(tower.kind))), 0.08, 0.07);
+                }
+            }
             Event::Splash { .. } => self.play(Sfx::Boom, 0.3, 0.12),
             Event::Chain => self.play(Sfx::Zap, 0.12, 0.1),
             Event::Crit { .. } => self.play(Sfx::Crit, 0.35, 0.1),

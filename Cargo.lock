@@ -2834,7 +2834,7 @@ dependencies = [
 
 [[package]]
 name = "facet"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "bevy",
  "bevy_egui",

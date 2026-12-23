@@ -419,22 +419,20 @@ fn longest_spot(g: &Game) -> Option<Cell> {
     best.map(|b| b.1)
 }
 
-/// Proficient: lengthens the route like `longest_spot`, staying near the current path. (A lean
-/// towards spots with more road coverage, weight 0.15, was benched and dropped: the ladder
-/// Amateur < Proficient < Expert held better without it. See docs/bench/README.md.)
+/// Maximize path length. Break equal gains by how much of both routes a tower
+/// could reach here, so scan order doesn't send every tower to the same corner.
 fn proficient_spot(g: &Game) -> Option<Cell> {
-    let base = g.route.len() as f32;
-    let mut best: Option<(f32, Cell)> = None;
+    let mut best: Option<(usize, f32, Cell)> = None;
     for (c, r) in candidates(g) {
-        if !near_path(&r, c, 2) {
+        if best.is_some_and(|(len, _, _)| r.len() < len) || !near_path(&r, c, 2) {
             continue;
         }
-        let score = r.len() as f32 - base;
-        if best.is_none_or(|(b, _)| score > b) {
-            best = Some((score, c));
+        let coverage = keeper_view(&r, c, 4.0) + air_coverage(g, c, 4.0);
+        if best.is_none_or(|(len, score, _)| r.len() > len || coverage > score) {
+            best = Some((r.len(), coverage, c));
         }
     }
-    best.map(|b| b.1).or_else(|| longest_spot(g))
+    best.map(|(_, _, c)| c).or_else(|| longest_spot(g))
 }
 
 /// Amateur: somewhere along the path that makes it a bit longer, without much planning.

@@ -256,16 +256,16 @@ impl Sim {
         }
     }
 
-    /// The records key for the run in progress.
     /// Saves the run in progress (see `run`). Not for editor playtests or finished games.
     pub fn save_run(&mut self, won: bool) {
         if !run::enabled(self.debug) || self.screen != Screen::Playing || self.test_map.is_some() || !run::resumable(&self.game) {
             return;
         }
-        let rivals: Vec<_> = self.rivals.iter_mut().map(|r| r.save()).collect();
-        run::store(env!("CARGO_PKG_VERSION"), &self.run_key(), won, &self.daily, &self.game, &rivals);
-        let names: Vec<String> = self.bal.difficulties.iter().map(|d| d.name.clone()).collect();
-        self.saved = run::load().map(|s| run::summary(&s, &names));
+        let rivals: Vec<_> = self.rivals.iter().map(Rival::save).collect();
+        match run::store(env!("CARGO_PKG_VERSION"), &self.run_key(), won, &self.daily, &self.game, &rivals) {
+            Ok(summary) => self.saved = Some(summary),
+            Err(e) => eprintln!("saving run: {e}"),
+        }
     }
 
     /// Drops the saved run, counting it in the records as an unfinished run.
@@ -322,6 +322,7 @@ impl Sim {
         Ok(())
     }
 
+    /// The records key for the run in progress.
     pub fn run_key(&self) -> String {
         match &self.daily {
             Some(d) => d.key(),
@@ -642,8 +643,7 @@ fn main() {
     if run::enabled(sim.debug)
         && let Some(s) = run::load()
     {
-        let names: Vec<String> = sim.bal.difficulties.iter().map(|d| d.name.clone()).collect();
-        sim.saved = Some(run::summary(&s, &names));
+        sim.saved = Some(run::summary(&s.game, &s.daily, &s.rivals));
         sim.resume_prompt = true;
     }
     sim.demo();
@@ -1106,7 +1106,11 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
             // rather than let it pile up.
             // In a Race your building runs at 1x whatever the speed setting: the clock is
             // shared, and placing gems takes real time, so 8x would burn your time 8x faster.
-            let speed = if race_building(&sim.game, !sim.rivals.is_empty()) { 1 } else { st.speed };
+            let speed = if race_building(&sim.game, !sim.rivals.is_empty()) || (st.powers_menu && sim.save.settings.slow_power_menu) {
+                1
+            } else {
+                st.speed
+            };
             sim.acc = (sim.acc + real * speed as f32).min(STEP * 64.0);
             let mut steps = 0;
             while sim.acc >= STEP && steps < 64 {
@@ -1166,20 +1170,20 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     let debug = sim.debug || sim.test_map.is_some();
     if sim.watch.is_none() {
         for e in &sim.game.events {
-            audio.event(e);
+            audio.event(e, &sim.game);
             st.effect(e);
         }
     } else {
         // Watching a rival: your own run still speaks up when it matters (waves starting and
         // ending, lives lost); everything else you hear and feel is the board on screen.
-        let headline = |e: &Event| matches!(e, Event::Leak { .. } | Event::WaveStart { .. } | Event::WaveClear | Event::Victory | Event::Defeat);
+        let headline = |e: &Event| matches!(e, Event::GateWarning | Event::Leak { .. } | Event::WaveStart { .. } | Event::WaveClear | Event::Victory | Event::Defeat);
         for e in sim.game.events.iter().filter(|e| headline(e)) {
-            audio.event(e);
+            audio.event(e, &sim.game);
             st.effect(e);
         }
         if let Some(g) = sim.watched().and_then(|r| r.game()) {
             for e in g.events.iter().filter(|e| !headline(e) && !matches!(e, Event::Error)) {
-                audio.event(e);
+                audio.event(e, g);
                 if matches!(e, Event::Combine { .. } | Event::Forge { .. } | Event::Death { boss: true, .. }) {
                     st.effect(e);
                 }
@@ -1303,6 +1307,7 @@ fn save_on_exit(mut exits: MessageReader<AppExit>, mut sim: ResMut<Sim>, st: Res
 
 fn sync_scene(
     mut commands: Commands,
+    st: Res<UiState>,
     mut sim: ResMut<Sim>,
     mut gfx: ResMut<Gfx>,
     mut mats: ResMut<Assets<StandardMaterial>>,
@@ -1313,7 +1318,8 @@ fn sync_scene(
     if sim.pending {
         return;
     }
-    view::sync(&mut commands, &mut sim, &mut gfx, &mut mats, &mut transforms, &mut models, time.elapsed_secs());
+    let lighter = sim.save.settings.reduced_fx || sim.save.settings.quality == facet_core::save::Quality::Low || st.speed >= 4;
+    view::sync(lighter, &mut commands, &mut sim, &mut gfx, &mut mats, &mut transforms, &mut models, time.elapsed_secs());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1411,7 +1417,7 @@ fn camera(
     }
     let off = Vec3::new(rig.yaw.sin() * rig.pitch.cos(), rig.pitch.sin(), rig.yaw.cos() * rig.pitch.cos()) * rig.dist;
     // Screen shake: a small, quickly decaying jitter.
-    let jitter = if st.shake > 0.0 {
+    let jitter = if sim.save.settings.screen_shake && st.shake > 0.0 {
         let t = time.elapsed_secs() * 40.0;
         Vec3::new(t.sin() * 0.7, (t * 1.3).cos() * 0.5, (t * 0.9).sin() * 0.7) * st.shake
     } else {
@@ -1428,7 +1434,7 @@ fn viewport(sim: Res<Sim>, mut st: ResMut<UiState>, window: Query<&Window, With<
     let (w, h) = (win.physical_width(), win.physical_height());
     // Automatic interface size: 100% up to a 1080-pixel-tall window, growing with it to 150%;
     // the handheld layout's own size on a handheld.
-    let auto = if ui::handheld(&sim.save.settings) { 1.45 } else { ((win.height() / 1080.0) * 20.0).round() / 20.0 }.clamp(1.0, 1.5);
+    let auto = ui::automatic_scale(&sim.save.settings, win.height());
     if (st.auto_scale - auto).abs() > 0.001 {
         st.auto_scale = auto;
     }
