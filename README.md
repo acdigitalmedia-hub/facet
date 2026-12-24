@@ -211,7 +211,8 @@ A clear always beats an unfinished run. Build time and fast-forward speed have
 no effect. After a win or loss, **Journey** summarizes all the boards you played
 and **Score** lists each bonus. Select a map to review its waves, top tower,
 relic, shop purchases and spending. The final board also lists individual tower
-performance.
+performance. On a controller, switch report tabs with `LB` and `RB` and scroll
+with the right stick.
 
 ## Puzzles & Replays
 

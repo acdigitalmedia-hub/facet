@@ -187,7 +187,7 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
                     let record = sim.save.record(RECORD);
                     let best = record.best_win_lives.map_or_else(|| format!("Best · {} waves",record.best_cleared), |n| format!("Best clear · {n} lives"));
                     let target = record.expedition_points.map(|p| format!("    ·    High score {p}")).unwrap_or_default();
-                    small(ui,format!("Solo  ·  Normal difficulty  ·  {} clears  ·  {best}{target}",record.wins),DIM);
+                    small(ui,format!("Solo  ·  Normal difficulty  ·  Clears {}  ·  {best}{target}",record.wins),DIM);
                 }
             } else {
                 let names = e.relics.iter().map(|r| r.name()).collect::<Vec<_>>().join("  ·  ");
@@ -234,8 +234,12 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
 pub fn inventory(ui: &mut egui::Ui, g: &Game) {
     let Some(e) = &g.expedition else { return };
     ui::section(ui, &format!("Expedition  ·  {}/4",e.path.len()));
-    small(ui,format!("{}  ·  {} lives max  ·  {} gold on clear",e.current().name(),e.max_lives(&g.bal),e.current().payout()),TEXT);
-    if e.current() == Encounter::Boss { small(ui,"Stop the Hydra or lose the expedition.",BAD); }
+    if e.current() == Encounter::Boss {
+        small(ui,"Stop the Hydra or lose the expedition.",BAD);
+        if g.journal().is_some() { small(ui,"Clear bonus  ·  1100 pts + 10 per life left",GOLD); }
+    } else {
+        small(ui,format!("{}  ·  {} lives max  ·  +{} gold on clear",e.current().name(),e.max_lives(&g.bal),e.current().payout()),TEXT);
+    }
     if e.sharpened { small(ui,"Sharpened  ·  +15% tower damage",INFO); }
     for r in &e.relics {
         let text = match r {
@@ -278,8 +282,35 @@ pub fn preview(sim: &mut Sim, stop: &str) {
 
 const SCORE_TAB: usize = BATTLES + 1;
 
+fn next_tab(tab: usize, maps: usize, step: i32) -> usize {
+    let index = match tab { 0 => 0, SCORE_TAB => 1, map => map + 1 };
+    match (index as i32 + step).rem_euclid(maps as i32 + 2) {
+        0 => 0,
+        1 => SCORE_TAB,
+        i => i as usize - 1,
+    }
+}
+
+#[test]
+fn report_navigation_wraps_at_the_last_map_played() {
+    for maps in 1..=BATTLES {
+        let mut tab = 0;
+        for expected in [SCORE_TAB].into_iter().chain(1..=maps).chain([0]) {
+            let next = next_tab(tab, maps, 1);
+            assert_eq!(next, expected);
+            assert_eq!(next_tab(next, maps, -1), tab);
+            tab = next;
+        }
+    }
+}
+
 pub fn report_tabs(ui: &mut egui::Ui, j: &Journal, selected: &mut usize, clicked: &mut bool) {
     if *selected > j.battles.len() && *selected != SCORE_TAB { *selected = 0; }
+    let step = nav::tab_step(ui.ctx());
+    if step != 0 {
+        *selected = next_tab(*selected, j.battles.len(), step);
+        *clicked = true;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         for tab in [0,SCORE_TAB].into_iter().chain(1..=j.battles.len()) {
@@ -290,9 +321,15 @@ pub fn report_tabs(ui: &mut egui::Ui, j: &Journal, selected: &mut usize, clicked
             };
             let button = egui::Button::new(RichText::new(name).size(14.0).color(if tab == *selected { Color32::BLACK } else { TEXT }));
             let button = if tab == *selected { button.fill(GOLD) } else { button };
-            if ui.add_sized([width,28.0],button).nav_clicked() { *selected = tab; *clicked = true; }
+            let response = ui.add_sized([width,28.0],button);
+            if step != 0 && tab == *selected { nav::focus(ui.ctx(), response.id); }
+            if response.nav_clicked() { *selected = tab; *clicked = true; }
         }
     });
+    if crate::pad::active() {
+        ui.add_space(4.0);
+        crate::glyph::rich(ui, "{p:LB} {p:RB} Switch tabs     {p:RS} Scroll", 14.0, DIM);
+    }
 }
 
 pub fn report(ui: &mut egui::Ui, g: &Game, j: &Journal, tab: usize) {

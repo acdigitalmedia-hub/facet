@@ -421,6 +421,7 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
     let dir = pad.stick.step(stick, dt, 0.12).or(pad.dpad.step(dpad, dt, 0.12));
     pad.nav.dir = dir.map(to_dir);
     pad.nav.press = pressed(B::South);
+    pad.nav.tab_step = i32::from(pressed(B::RightTrigger)) - i32::from(pressed(B::LeftTrigger));
     if right.y.abs() > 0.2 {
         pad.nav.scroll = right.y * 900.0 * dt;
     }

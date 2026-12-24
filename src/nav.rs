@@ -31,6 +31,7 @@ pub enum Dir {
 pub struct NavInput {
     pub dir: Option<Dir>,
     pub press: bool,
+    pub tab_step: i32,
     /// Scroll for the open scroll area (points, positive shows earlier content).
     pub scroll: f32,
 }
@@ -61,6 +62,7 @@ struct Nav {
     /// The focus moved this frame: scroll it into view.
     moved: bool,
     press: bool,
+    tab_step: i32,
     /// Left/right on a focused slider.
     adjust: f32,
     /// Focus this widget as soon as it's drawn (see [`focus`]).
@@ -79,6 +81,7 @@ pub fn begin(ctx: &egui::Context, input: NavInput, on: bool) {
         n.group = Group::None;
         n.on = on;
         n.press = false;
+        n.tab_step = if on { input.tab_step } else { 0 };
         n.adjust = 0.0;
         n.moved = false;
         n.scroll = input.scroll;
@@ -254,6 +257,11 @@ pub fn focused(r: &Response) -> bool {
 /// button of a page that just opened).
 pub fn focus(ctx: &egui::Context, id: Id) {
     with(ctx, |n| n.want = Some(id));
+}
+
+/// Consume a shoulder-button step once, even when egui lays a menu out twice.
+pub fn tab_step(ctx: &egui::Context) -> i32 {
+    with(ctx, |n| std::mem::take(&mut n.tab_step))
 }
 
 /// Inside a scroll area: applies the controller's scrolling.

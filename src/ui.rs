@@ -1073,7 +1073,7 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
         ui.set_height(screen.height());
         let p = ui.painter().clone();
         // Short screens (handhelds, large interface sizes) get a tighter layout.
-        let compact = screen.height() < 760.0;
+        let compact = screen.height() < if st.new_run { 830.0 } else { 760.0 };
         if st.new_run {
             new_run_page(ui, &p, sim, st, screen, compact, t, &mut out, clicked);
         } else {
@@ -1084,7 +1084,7 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
         let onoff = |b: bool| if b { "on" } else { "off" };
         let hint = if pad::active() {
             if st.new_run {
-                "{p:LS} Up/down: row, left/right: change     {p:A} Toggle / press     {p:LT} {p:RT} Map     {p:Start} Start     {p:B} Back".to_string()
+                "{p:LS} Move / change     {p:A} Choose     {p:LB} {p:RB} Map     {p:Start} Start     {p:B} Back".to_string()
             } else {
                 "{p:LS} Move     {p:A} Choose".to_string()
             }
@@ -1093,6 +1093,11 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
         } else {
             format!("{{k:M}} Music: {}        {{k:N}} Sound: {}", onoff(audio.music_on), onoff(audio.sfx_on))
         };
+        if st.new_run {
+            let h = if compact { 36.0 } else { 48.0 };
+            p.rect_filled(Rect::from_min_size(Pos2::new(screen.min.x, screen.max.y - h),
+                V2::new(screen.width(), h)), 0, Color32::from_black_alpha(175));
+        }
         glyph::line(&p, Pos2::new(cx, screen.max.y - if compact { 18.0 } else { 30.0 }), Align2::CENTER_CENTER, &hint, FontId::proportional(14.0), DIM);
         if let Some(e) = &sim.data_err {
             p.text(Pos2::new(cx, screen.max.y - 48.0), Align2::CENTER_CENTER, e, FontId::proportional(14.0), BAD);
@@ -1443,7 +1448,8 @@ pub(crate) fn skill_color(s: bot::Skill) -> Color32 {
 fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiState, screen: Rect, compact: bool, t: f32, out: &mut UiOut, clicked: &mut bool) {
     let cx = screen.center().x;
     let pick = |normal: f32, small: f32| if compact { small } else { normal };
-    let ty = screen.min.y + pick(52.0, 30.0);
+    let short = screen.height() < 680.0;
+    let ty = screen.min.y + if short { 24.0 } else { pick(52.0, 30.0) };
     p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, "New Run", FontId::new(pick(40.0, 32.0), heading()), GOLD);
 
     // Map cards: as many as fit, scrolling to keep the selection visible. The whole strip is
@@ -1454,9 +1460,20 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let first = sim.map.saturating_sub(shown / 2).min(count - shown);
     let n = shown as f32;
     let card_w = pick(180.0, 132.0).min((screen.width() - 120.0) / n - 14.0);
-    let card_h = card_w * 0.8 + 34.0;
+    // Leave room for both result lines, the action row and the controller legend.
+    // Shorten the map previews before reducing any text or button sizes.
+    let rh = if short { 46.0 } else { pick(54.0, 50.0) };
+    let show_summary = screen.height() >= 600.0;
+    let my = ty + if short { 26.0 } else { pick(40.0, 30.0) };
+    let gap = pick(6.0, 5.0);
+    let group_gap = pick(10.0, 6.0);
+    let row_space = pick(40.0, 30.0) + 5.0 * rh + 2.0 * (gap + group_gap);
+    let summary_space = if show_summary { pick(24.0, 21.0) } else { 0.0 };
+    let info_space = pick(30.0, 22.0) + summary_space + pick(54.0, 43.0);
+    let bh = pick(46.0, 40.0);
+    let card_limit = screen.max.y - my - row_space - info_space - bh - pick(65.0, 50.0);
+    let card_h = (card_w * 0.8 + 34.0).min(card_limit.max(68.0));
     let total = n * card_w + (n - 1.0) * 14.0;
-    let my = ty + pick(40.0, 30.0);
     let strip = Rect::from_min_size(Pos2::new(cx - total / 2.0, my), V2::new(total, card_h));
     let strip_resp = ui.interact(strip, ui.id().with("map_strip"), Sense::hover());
     let step = nav::stepper(&strip_resp);
@@ -1489,7 +1506,11 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         minimap(p, &sim.maps[k], &st.title_routes[k], mm, t, !sel && !resp.hovered());
         let border = if sel { GOLD } else if resp.hovered() { alpha(GOLD, 0.6) } else { alpha(GOLD, 0.2) };
         p.rect_stroke(r, CornerRadius::same(4), Stroke::new(if sel { 2.5 } else { 1.2 }, border), StrokeKind::Inside);
-        p.text(Pos2::new(r.center().x, r.max.y - 18.0), Align2::CENTER_CENTER, &sim.maps[k].name, FontId::new(16.0, heading()), if sel { GOLD } else { TEXT });
+        let name = &sim.maps[k].name;
+        let width = p.layout_no_wrap(name.clone(), FontId::new(16.0, heading()), TEXT).size().x;
+        let size = (16.0 * (card_w - 12.0) / width.max(1.0)).clamp(12.0, 16.0);
+        p.with_clip_rect(r.shrink(3.0)).text(Pos2::new(r.center().x, r.max.y - 18.0), Align2::CENTER_CENTER,
+            name, FontId::new(size, heading()), if sel { GOLD } else { TEXT });
         {
             let set = &sim.save.settings;
             let len = sim.run_length();
@@ -1508,9 +1529,6 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     // Option rows: each is one controller stop (left/right changes it) with every choice shown.
     let w = 1000.0f32.min(screen.width() - 60.0);
     let x0 = cx - w / 2.0;
-    let rh = pick(54.0, 50.0);
-    let gap = pick(6.0, 5.0);
-    let group_gap = pick(10.0, 6.0);
     let mut y = my + card_h + pick(40.0, 30.0);
     let row = |y: f32| Rect::from_min_size(Pos2::new(x0, y), V2::new(w, rh));
     // The line under the rows: what the hovered or focused chip does.
@@ -1616,9 +1634,9 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let desc = match (lineup.is_empty(), contest) {
         (true, _) => "Add a rival to choose how the race is won.".to_string(),
         (false, Contest::Showdown) => format!("Clear {length} waves. Most lives wins, then fewest powers, then fastest combat. Build at your own pace."),
-        (false, Contest::LastStanding) => "Endless: everyone plays on until they run out of lives. The last board standing wins; a tie goes to whoever held that wave longer.".to_string(),
+        (false, Contest::LastStanding) => "Last survivor wins. If eliminated on the same wave, survive longer to win.".to_string(),
         (false, Contest::Race) => format!(
-            "Fastest time over {length} waves wins. Building runs at 1×. Fast-forward speeds up every board. Each life lost adds {}s.",
+            "Fastest over {length} waves wins. Build at 1×. All boards speed up together. +{}s per life lost.",
             facet_core::game::LIFE_PENALTY
         ),
     };
@@ -1657,6 +1675,9 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     if sim.save.settings.run_mutators.is_empty() && help.is_empty() {
         help = "Mutators change the rules of the run. Pick any, or none.".to_string();
     }
+    // Keep the match record readable over bright maps and the moving title demo.
+    p.rect_filled(Rect::from_min_size(Pos2::new(x0, y + rh), V2::new(w, info_space - 3.0)),
+        CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 200));
     y += rh + pick(6.0, 2.0);
     p.text(Pos2::new(cx, y), Align2::CENTER_TOP, &help, FontId::proportional(13.5), INFO);
     y += pick(24.0, 20.0);
@@ -1669,8 +1690,10 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     if s.run_draft {
         summary.push_str(" · Draft");
     }
-    p.text(Pos2::new(cx, y), Align2::CENTER_TOP, summary, FontId::new(16.0, heading()), TEXT);
-    y += pick(24.0, 21.0);
+    if show_summary {
+        p.text(Pos2::new(cx, y), Align2::CENTER_TOP, summary, FontId::new(16.0, heading()), TEXT);
+        y += summary_space;
+    }
 
     // Record for this exact choice, then Back / Start.
     let s = &sim.save.settings;
@@ -1726,9 +1749,9 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         p.text(Pos2::new(cx, y), Align2::CENTER_TOP, line, FontId::proportional(14.0), DIM);
         y += pick(30.0, 24.0);
     } else {
-        y += pick(28.0, 22.0);
+        // Reserve the head-to-head row so adding a rival never moves Start.
+        y += pick(54.0, 43.0);
     }
-    let bh = pick(46.0, 40.0);
     let slot = |offset: f32, width: f32| Rect::from_min_size(Pos2::new(cx + offset, y), V2::new(width, bh));
     let back = slot(-350.0, 104.0);
     let start = slot(120.0, 230.0);

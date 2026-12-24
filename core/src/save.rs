@@ -224,13 +224,6 @@ impl Save {
         let st = &mut save.settings;
         st.music_volume = if st.music_volume.is_finite() { st.music_volume.clamp(0.0, 1.0) } else { 0.8 };
         st.sfx_volume = if st.sfx_volume.is_finite() { st.sfx_volume.clamp(0.0, 1.0) } else { 0.8 };
-        // Records from before maps existed were all played on Crossroads.
-        let old: Vec<String> = save.records.keys().filter(|k| !k.contains(" / ")).cloned().collect();
-        for k in old {
-            if let Some(r) = save.records.remove(&k) {
-                save.records.insert(format!("Crossroads / {k}"), r);
-            }
-        }
         save
     }
 
@@ -242,14 +235,41 @@ impl Save {
             m.remove(k).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
         }
         let d = Save::default();
-        Some(Save {
+        let mut save = Save {
             music: m.remove("music").and_then(|v| v.as_bool()).unwrap_or(d.music),
             sfx: m.remove("sfx").and_then(|v| v.as_bool()).unwrap_or(d.sfx),
             records: field(&mut m, "records"),
             puzzles: field(&mut m, "puzzles"),
             settings: field(&mut m, "settings"),
             trophies: field(&mut m, "trophies"),
-        })
+        };
+        save.migrate_records();
+        Some(save)
+    }
+
+    fn migrate_records(&mut self) {
+        // Before maps, a plain difficulty meant Crossroads. Daily and Expedition
+        // instead belong to the whole run. Recover their old misplaced entries too.
+        let global = |key: &str| key == crate::game::expedition::RECORD || key.starts_with("Daily ");
+        let mut moves = Vec::new();
+        for key in self.records.keys() {
+            if let Some(name) = key.strip_prefix("Crossroads / ").filter(|n| global(n)) {
+                moves.push((key.clone(), name.to_owned()));
+            } else if !key.contains(" / ") && !global(key) {
+                moves.push((key.clone(), format!("Crossroads / {key}")));
+            }
+        }
+        for (from, to) in moves {
+            let Some(old) = self.records.remove(&from) else { continue };
+            // A player may have played again after the previous migration.
+            self.records.entry(to).and_modify(|r| {
+                r.runs = r.runs.saturating_add(old.runs);
+                r.wins = r.wins.saturating_add(old.wins);
+                r.best_cleared = r.best_cleared.max(old.best_cleared);
+                r.best_win_lives = r.best_win_lives.max(old.best_win_lives);
+                r.expedition_points = r.expedition_points.max(old.expedition_points);
+            }).or_insert(old);
+        }
     }
 
     pub fn store(&self) {
@@ -366,6 +386,27 @@ impl Save {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_records_survive_restarts_and_recover_misplaced_bests() {
+        use crate::game::expedition::RECORD;
+        let mut save = Save::default();
+        save.record_expedition(20, 12, Some(3800));
+        save.record_win("Crossroads / Expedition", 16, 20);
+        save.records.get_mut("Crossroads / Expedition").unwrap().expedition_points = Some(4025);
+        save.record_win("Daily 2026-12-24", 18, 20);
+        save.record_end("Crossroads / Daily 2026-12-24", 10, false);
+        save.record_win("Hard", 3, 20);
+        for _ in 0..2 {
+            save = Save::parse(&serde_json::to_string(&save).unwrap()).unwrap();
+            let e = save.record(RECORD);
+            assert_eq!((e.runs, e.wins, e.best_win_lives, e.expedition_points), (2, 2, Some(16), Some(4025)));
+            let d = save.record("Daily 2026-12-24");
+            assert_eq!((d.runs, d.wins, d.best_win_lives), (2, 1, Some(18)));
+            assert_eq!(save.record("Crossroads / Hard").wins, 1);
+            assert_eq!(save.records.len(), 3);
+        }
+    }
 
     /// Every non-default length gets its own records key.
     #[test]
