@@ -10,6 +10,11 @@ use crate::rng as rand;
 use crate::data::{Balance, Ing, MapDef, TowerDef};
 use crate::path::{full_route, Cell};
 
+mod puzzle;
+mod replay;
+pub use puzzle::Puzzle;
+pub use replay::{Decision, Tape, Split, Replay, Playback};
+mod draft;
 mod forecast;
 mod powers;
 pub use forecast::{Forecast, Gap};
@@ -472,6 +477,25 @@ pub struct Game {
     /// Gem rolls come from this stream (part of a saved run, so quitting and resuming can't
     /// re-roll anything). Seeded runs (daily challenge) give every player the same gems.
     roll_state: Option<u64>,
+    /// Original seed, separate from the advancing random stream. Absent on older runs.
+    #[serde(default)]
+    pub run_seed: Option<u64>,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub draft_pick: usize,
+    #[serde(default)]
+    pub puzzle: Option<Puzzle>,
+    #[serde(default)]
+    pub tape: Option<Tape>,
+    #[serde(default)]
+    pub history: Vec<Split>,
+    #[serde(default)]
+    pub ghost: Vec<Split>,
+    #[serde(skip)]
+    pub playback: Option<Playback>,
+    #[serde(default)]
+    pub pinned: Option<usize>,
     /// Combat randomness (crits, spawn jitter), separate from the gem rolls so that a run with
     /// the same seed and the same moves plays out the same way.
     #[serde(default = "default_sim_state")]
@@ -533,6 +557,8 @@ pub struct RunStats {
     pub recut_ready: u32,
     /// Emergency powers used.
     pub powers: u32,
+    /// Older runs have no spending history, so cannot compete for the efficiency award.
+    pub gold_spent: Option<u32>,
     /// Game seconds since the run began (building and waves; not after it's over). Races
     /// are timed on it.
     /// (f64: summed 60 times a second for an hour, an f32 would drift by seconds.)
@@ -562,7 +588,7 @@ pub fn clock_text(secs: f32) -> String {
 /// How a race is ranked (see `race::standings`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Contest {
-    /// Play the run's waves; most lives at the end wins.
+    /// Clear all waves, then compare lives left, powers used and combat time.
     #[default]
     Showdown,
     /// Play on into endless until one board is left.
@@ -619,6 +645,7 @@ impl Game {
                 }
             }
         }
+        let seed = seed.unwrap_or_else(|| rand::gen_range(1u32, u32::MAX) as u64 * 0x1_0000_0001);
         let mut g = Game {
             map,
             phase: Phase::Build,
@@ -631,8 +658,8 @@ impl Game {
             diff,
             endless: false,
             length,
-            gold: bal.start_gold,
-            luck: 0,
+            gold: bal.start_gold + if length == crate::data::BLITZ { 40 } else { 0 },
+            luck: usize::from(length == crate::data::BLITZ && !bal.luck_costs.is_empty()),
             wave: 0,
             placed: Vec::new(),
             selected: None,
@@ -642,13 +669,18 @@ impl Game {
             events: Vec::new(),
             patches: Vec::new(),
             mutators,
-            roll_state: Some(seed.unwrap_or_else(|| rand::gen_range(1u32, u32::MAX) as u64 * 0x1_0000_0001).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            run_seed: Some(seed),
+            draft: false,
+            draft_pick: 0,
+            puzzle: None, tape: None, history: Vec::new(), ghost: Vec::new(), playback: None,
+            pinned: None,
+            roll_state: Some(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
             sim_state: 0,
             spawn_left: 0,
             spawn_t: 0.0,
             next_id: 1,
             no_room: false,
-            stats: RunStats::default(),
+            stats: RunStats { gold_spent: Some(0), ..Default::default() },
             contest: Contest::default(),
             hold: false,
             powers_used: Vec::new(),
@@ -745,6 +777,9 @@ impl Game {
     /// After loading a saved run: attach the current balance and check that everything in the
     /// run still exists in it (a newer version might have removed something).
     pub fn rebind(&mut self, bal: Balance) -> Result<(), String> {
+        if self.puzzle.is_some() {
+            return Err("puzzles restart from their scenario code".into());
+        }
         let max = bal.max_tier();
         for o in &self.grid {
             if let Occ::Tower(t) = o {
@@ -760,6 +795,11 @@ impl Game {
         if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() || !bal.waves.lengths.contains(&self.length) {
             return Err("the saved run doesn't fit this version".into());
         }
+        if self.draft && self.run_seed.is_none() {
+            return Err("the saved draft has no seed".into());
+        }
+        self.draft_pick = self.draft_pick.min(2);
+        self.pinned = self.pinned.filter(|&r| r < bal.recipes.len());
         self.escapes.retain(|e| e.kind < bal.waves.kinds.len() && e.count > 0);
         if self.grid.len() != (self.map.w * self.map.h) as usize {
             return Err("the saved map is damaged".into());
@@ -899,7 +939,9 @@ impl Game {
     /// Sets a tower's targeting.
     pub fn set_target(&mut self, i: usize, target: Target) {
         if let Occ::Tower(t) = &mut self.grid[i] {
+            if self.playback.is_some() { return; }
             t.target = target;
+            self.log(Decision::Target(i, target));
         }
     }
 
@@ -949,6 +991,8 @@ impl Game {
     /// With no room for any gem this round: skip placing and start the wave.
     pub fn skip_round(&mut self) {
         if self.phase == Phase::Build && self.no_room && self.placed.is_empty() {
+            if self.playback.is_some() { return; }
+            self.log(Decision::Skip);
             self.no_room = false;
             self.start_wave();
         }
@@ -992,6 +1036,7 @@ impl Game {
 
     /// True, with a flash and an error sound, when a paused Race forbids building and spending.
     fn on_hold(&mut self) -> bool {
+        if self.playback.is_some() { return true; }
         if self.hold {
             self.flash("Paused: the race clock is stopped");
             self.events.push(Event::Error);
@@ -1009,8 +1054,16 @@ impl Game {
             return;
         }
         let i = self.idx(c);
-        let gem = self.roll(self.bal.gems.len() as u32) as usize;
-        let tier = self.roll_tier();
+        self.log(Decision::Place(i, self.draft_pick));
+        let (gem, tier) = if let Some(p) = self.puzzle {
+            (p.gems[self.placed.len()], p.tier)
+        } else if let Some(offers) = self.draft_offers() {
+            let choice = offers[self.draft_pick];
+            self.draft_pick = 0;
+            choice
+        } else {
+            (self.roll(self.bal.gems.len() as u32) as usize, self.roll_tier())
+        };
         self.grid[i] = Occ::Tower(Tower::new(Kind::Gem(gem), tier, true));
         self.placed.push(i);
         self.board_changed();
@@ -1073,6 +1126,7 @@ impl Game {
         if steps >= 2 {
             self.stats.four_kinds += 1;
         }
+        self.log(Decision::Keep(sel, combine));
         self.finish_choose(sel);
         let col = self.color(self.tower(sel).unwrap().kind);
         self.ring(sel, if steps > 0 { 2.0 } else { 1.2 }, col, 0.6);
@@ -1230,6 +1284,7 @@ impl Game {
             return;
         }
         let Some(ings) = self.recipe_ingredients(r, sel) else { return };
+        self.log(Decision::Forge(r, sel));
         let used_fresh = ings.iter().any(|&i| self.tower(i).is_some_and(|t| t.fresh));
         for &i in &ings {
             if let Some(t) = self.tower(i) {
@@ -1257,8 +1312,16 @@ impl Game {
 
     // ---- Gold sinks ----
 
+    fn spend(&mut self, cost: u32) {
+        self.gold -= cost;
+        if let Some(spent) = &mut self.stats.gold_spent {
+            *spent += cost;
+        }
+    }
+
     pub fn luck_cost(&self) -> Option<u32> {
-        self.bal.luck_costs.get(self.luck).copied()
+        if self.puzzle.is_some() { return None; }
+        self.bal.luck_costs.get(self.luck).map(|&cost| if self.length == crate::data::BLITZ { cost.div_ceil(2) } else { cost })
     }
 
     pub fn buy_luck(&mut self) {
@@ -1271,7 +1334,8 @@ impl Game {
             self.events.push(Event::Error);
             return;
         }
-        self.gold -= cost;
+        self.log(Decision::Luck);
+        self.spend(cost);
         self.luck += 1;
         self.events.push(Event::Upgrade { pos: None, color: GOLD });
         self.flash(format!("Gem quality upgraded to level {}", self.luck + 1));
@@ -1296,7 +1360,8 @@ impl Game {
             self.events.push(Event::Error);
             return;
         }
-        self.gold -= cost;
+        self.log(Decision::Refine(i));
+        self.spend(cost);
         if let Occ::Tower(t) = &mut self.grid[i] {
             t.rank += 1;
             self.wave_towers = None;
@@ -1329,7 +1394,8 @@ impl Game {
             self.events.push(Event::Error);
             return;
         }
-        self.gold -= cost;
+        self.log(Decision::Recut(i));
+        self.spend(cost);
         if let Occ::Tower(t) = &mut self.grid[i] {
             t.rank -= 1;
             self.wave_towers = None;
@@ -1436,7 +1502,8 @@ impl Game {
             self.events.push(Event::Error);
             return;
         }
-        self.gold -= cost;
+        self.log(Decision::Upgrade(i));
+        self.spend(cost);
         if let Occ::Tower(t) = &mut self.grid[i] {
             t.rank += 1;
             self.wave_towers = None;
@@ -1469,7 +1536,8 @@ impl Game {
             self.events.push(Event::Error);
             return;
         }
-        self.gold -= self.bal.rock_removal_cost;
+        self.log(Decision::Remove(i));
+        self.spend(self.bal.rock_removal_cost);
         self.stats.rocks_removed += 1;
         self.grid[i] = Occ::Empty;
         self.selected = None;
@@ -1499,15 +1567,41 @@ impl Game {
 
     /// Separate counts and stats for the enemies in a mixed wave, including mutators.
     pub fn mixed_groups(&self, w: u32) -> Option<Vec<WaveInfo>> {
-        let parts = self.bal.mix_for_wave(w, self.length)?;
-        Some(parts.iter().map(|&(k, n)| self.kind_info_n(k, w, Some(n))).collect())
+        let parts = self.wave_parts(w);
+        (parts.len() > 1).then(|| parts.into_iter().map(|(k, n)| self.kind_info_n(k, w, n)).collect())
+    }
+
+    /// First escalation on wave 25, then every five waves. Old saves retain
+    /// their original spawn sequence, even if restored in the middle of a wave.
+    pub fn pressure(&self, w: u32) -> u32 {
+        if self.contest == Contest::LastStanding && self.run_seed.is_some() {
+            w.saturating_add(1).saturating_sub(self.length) / 5
+        } else {
+            0
+        }
     }
 
     /// The (kind, the wave's own count for it) parts of wave `w`, lead first: one part, with no count of its own, for a plain wave.
     fn wave_parts(&self, w: u32) -> Vec<(usize, Option<u32>)> {
         match self.bal.mix_for_wave(w, self.length) {
             Some(mix) => mix.iter().map(|&(k, c)| (k, Some(c))).collect(),
-            None => vec![(self.kind_for_wave(w), None)],
+            None => {
+                let lead = self.kind_for_wave(w);
+                let level = self.pressure(w);
+                let mut parts = vec![(lead, None)];
+                if level > 0 {
+                    // Rotate escorts through existing endless kinds, never add a second boss.
+                    // A ground escort on a flying wave could take a full maze traversal.
+                    let kinds = &self.bal.waves.kinds;
+                    let pool = &self.bal.endless_kinds;
+                    let escort = (0..pool.len()).map(|i| pool[(w as usize + i + 2) % pool.len()])
+                        .find(|&kind| kind != lead && !kinds[kind].boss && (!kinds[lead].air || kinds[kind].air));
+                    if let Some(kind) = escort {
+                        parts.push((kind, Some(level.min(4))));
+                    }
+                }
+                parts
+            }
         }
     }
 
@@ -1531,12 +1625,15 @@ impl Game {
         if k.air && !k.boss && self.has(Mutator::DoubleFlyers) {
             count *= 2;
         }
-        let hp = wd.base_hp * self.bal.hp_scale(self.diff, w) * k.hp_mult * if horde { 0.75 } else { 1.0 };
+        let pressure = self.pressure(w) as f32;
+        // Compress the difficulty curve without skipping the opening wave or doubling income.
+        let w = if self.length == crate::data::BLITZ { w + w.min(crate::data::BLITZ) / 2 } else { w };
+        let hp = wd.base_hp * self.bal.hp_scale(self.diff, w) * k.hp_mult * (1.0 + pressure * 0.06) * if horde { 0.75 } else { 1.0 };
         WaveInfo {
             name: k.name.clone(),
             count,
             hp: hp.round(),
-            speed: wd.base_speed * k.speed_mult * if self.has(Mutator::Haste) { 1.2 } else { 1.0 },
+            speed: wd.base_speed * k.speed_mult * (1.0 + pressure.min(5.0) * 0.02) * if self.has(Mutator::Haste) { 1.2 } else { 1.0 },
             armor: k.armor + (w / wd.armor_per_waves.max(1)) as f32 + if self.has(Mutator::Fortified) { 3.0 } else { 0.0 },
             gold: (gold * if horde { 0.7 } else { 1.0 }).round().max(1.0) as u32,
             air: k.air,
@@ -1676,7 +1773,8 @@ impl Game {
 
     /// After winning, keep playing endless waves.
     pub fn continue_endless(&mut self) {
-        if self.phase == Phase::Victory {
+        if self.phase == Phase::Victory && !self.exhibition() {
+            self.tape = None;
             self.endless = true;
             self.phase = Phase::Build;
             self.flash("Endless mode: how far can you go?");
@@ -1687,6 +1785,11 @@ impl Game {
     // ---- Simulation ----
 
     pub fn step(&mut self) {
+        if self.playback.is_some() { self.play_tick(); }
+        else { self.step_simulation(); }
+    }
+
+    fn step_simulation(&mut self) {
         let dt = STEP;
         for f in &mut self.fx {
             f.t += dt;
@@ -2012,16 +2115,17 @@ impl Game {
             let col = rgb(self.bal.waves.kinds[kind].color);
             self.fx.push(Fx { kind: FxKind::Ring(pos, 1.5), color: col, t: 0.0, life: 0.5 });
         }
-        self.gold += gained;
+        if self.puzzle.is_none() { self.gold += gained; }
         for (pos, gold, src, color, boss) in kills {
             self.total_kills += 1;
             let bounty = src.and_then(|s| self.tower(s)).map_or(0.0, |t| self.stats(t).bounty).round() as u32;
-            self.gold += bounty;
+            if self.puzzle.is_none() { self.gold += bounty; }
             let gold = gold + bounty;
             self.events.push(Event::Death { pos, color, boss });
             if let Some(Occ::Tower(t)) = src.map(|s| &mut self.grid[s]) {
                 t.kills += 1;
             }
+            if self.puzzle.is_some() { continue; }
             self.fx.push(Fx {
                 kind: FxKind::Text(pos, format!("+{gold}")),
                 color: Color::from_rgba(255, 215, 90, 255),
@@ -2032,6 +2136,7 @@ impl Game {
 
         if self.lives <= 0 {
             self.lives = 0;
+            self.finish_split();
             self.phase = Phase::GameOver;
             self.events.push(Event::Defeat);
             return;
@@ -2042,9 +2147,10 @@ impl Game {
             self.projectiles.clear();
             self.patches.clear();
             self.wave_towers = None;
-            self.gold += self.bal.waves.wave_bonus;
+            self.finish_split();
+            if self.puzzle.is_none() { self.gold += self.bal.waves.wave_bonus; }
             self.wave += 1;
-            if self.wave == self.length && !self.endless {
+            if self.puzzle.is_some() || (self.wave == self.length && !self.endless) {
                 self.stats.finish.get_or_insert(self.stats.clock);
                 self.phase = Phase::Victory;
                 self.events.push(Event::Victory);
@@ -2616,6 +2722,28 @@ mod tests {
     }
 
     #[test]
+    fn blitz_progression_and_save() {
+        let bal = Balance::load().0;
+        let map = MapDef::load_all().0.remove(0);
+        let make = |len| Game::with_options(bal.clone(), map.clone(), 0, len, vec![], Some(9));
+        let classic = make(20);
+        let mut blitz = make(10);
+        assert_eq!((bal.wave_count(), classic.luck, classic.gold), (20, 0, bal.start_gold));
+        assert_eq!((blitz.luck, blitz.gold), (1, bal.start_gold + 40));
+        assert_eq!(blitz.wave_info(0).hp, classic.wave_info(0).hp);
+        assert!(blitz.wave_info(4).boss && blitz.wave_info(9).boss);
+        assert_eq!(blitz.wave_info(9).name, "Hydra");
+        assert_eq!(blitz.luck_cost(), Some(18));
+        blitz.buy_luck();
+        let mut saved: Game = serde_json::from_str(&serde_json::to_string(&blitz).unwrap()).unwrap();
+        saved.rebind(bal).unwrap();
+        assert_eq!((saved.length, saved.luck, saved.gold, saved.stats.gold_spent), (10, 2, 22, Some(18)));
+        assert_eq!(saved.wave_info(9).hp, blitz.wave_info(9).hp);
+        let old: RunStats = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.gold_spent, None);
+    }
+
+    #[test]
     fn run_lengths() {
         let (bal, _) = Balance::load();
         // The first 20 waves keep the classic curve on every difficulty; later waves grow slower.
@@ -2628,9 +2756,14 @@ mod tests {
             let late = bal.hp_scale(d, 40) / bal.hp_scale(d, 39);
             assert!(late < g, "diff {d}: late growth {late} should be below {g}");
         }
-        // Each length ends on a boss; the classic sequence is shared by all of them.
+        // Each length ends on a boss; longer runs share the classic opening.
         for &len in &bal.waves.lengths {
             assert!(bal.waves.kinds[bal.kind_for_wave(len - 1, len)].boss, "{len}-wave run should end on a boss");
+            if len == crate::data::BLITZ {
+                assert!(bal.waves.kinds[bal.kind_for_wave(4, len)].boss);
+                assert_eq!(bal.kind_for_wave(len, len), bal.endless_kinds[0]);
+                continue;
+            }
             for w in 0..20 {
                 assert_eq!(bal.kind_for_wave(w, len), bal.kind_for_wave(w, 20));
             }

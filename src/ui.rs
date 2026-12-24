@@ -89,7 +89,8 @@ pub fn record_key_with(map: &str, diff: &str, length: Option<u32>, mutators: &[M
 /// The run length for record keys: None for the default length.
 /// Last One Standing runs keep their own records (they never win, they outlast), apart from
 /// the same map's 20-wave runs.
-pub fn contest_key(key: String, last_standing: bool) -> String {
+pub fn contest_key(key: String, last_standing: bool, draft: bool) -> String {
+    let key = if draft { format!("{key} · Draft") } else { key };
     if last_standing { format!("{key} · Last One Standing") } else { key }
 }
 
@@ -204,6 +205,11 @@ pub struct UiState {
     pub page: Option<Page>,
     /// Title screen: the New Run page is open (otherwise the main menu).
     pub new_run: bool,
+    pub arcade: crate::arcade::Arcade,
+    pub seed_open: bool,
+    seed_input: String,
+    seed_error: Option<&'static str>,
+    pub seed: Option<u64>,
     /// Start the run on the New Run page (controller Start button).
     pub start_run: bool,
     /// Race: a click asked to watch a board (`Some(None)` = your own), applied by the
@@ -267,6 +273,11 @@ impl Default for UiState {
             cam_request: None,
             page: None,
             new_run: false,
+            arcade: default(),
+            seed_open: false,
+            seed_input: String::new(),
+            seed_error: None,
+            seed: None,
             start_run: false,
             watch_req: None,
             confirm_rock: None,
@@ -300,7 +311,10 @@ impl UiState {
         let fonts = self.fonts_set;
         let routes = std::mem::take(&mut self.title_routes);
         let toasts = std::mem::take(&mut self.toasts);
-        *self = UiState { speed: keep_speed, fonts_set: fonts, title_routes: routes, toasts, toast_env_read: self.toast_env_read, ..default() };
+        let mut arcade = std::mem::take(&mut self.arcade);
+        arcade.open = false;
+        arcade.preview = None;
+        *self = UiState { arcade, speed: keep_speed, fonts_set: fonts, title_routes: routes, toasts, toast_env_read: self.toast_env_read, ..default() };
     }
 
     /// Reacts to simulation events with banners, shake and red flashes.
@@ -521,6 +535,7 @@ fn short_num(x: f32) -> String {
 }
 
 fn wave_label(g: &Game) -> String {
+    if let Some(p) = g.puzzle { return format!("Puzzle · W{}", p.wave); }
     if g.phase == Phase::Victory {
         format!("Wave {}/{}", g.wave, g.wave_count())
     } else if g.endless || g.wave >= g.wave_count() {
@@ -541,7 +556,7 @@ fn map_ground(theme: &str) -> Color32 {
     }
 }
 
-fn minimap(p: &egui::Painter, m: &MapDef, route: &[Cell], r: Rect, time: f32, dim: bool) {
+pub(crate) fn minimap(p: &egui::Painter, m: &MapDef, route: &[Cell], r: Rect, time: f32, dim: bool) {
     let cs = (r.width() / m.w as f32).min(r.height() / m.h as f32);
     let size = V2::new(cs * m.w as f32, cs * m.h as f32);
     let o = r.center() - size / 2.0;
@@ -606,7 +621,7 @@ pub fn handle_request(sim: &mut Sim, st: &mut UiState, r: Request) {
     let leaving = matches!(r, Request::Quit | Request::Exit);
     if leaving && saves {
         sim.save_run(st.run_won);
-    } else if matches!(r, Request::Restart | Request::Quit | Request::Exit) {
+    } else if !sim.game.exhibition() && matches!(r, Request::Restart | Request::Quit | Request::Exit) {
         let key = sim.run_key();
         let Sim { game: g, save, .. } = sim;
         if !sim.debug && sim.test_map.is_none() && !st.run_ended && !st.run_won && (g.wave > 0 || g.phase == Phase::Wave) {
@@ -623,16 +638,21 @@ pub fn handle_request(sim: &mut Sim, st: &mut UiState, r: Request) {
             sim.quit = true;
         }
         Request::Endless => {
+            if !sim.rivals.is_empty() && !st.race_checked {
+                return;
+            }
             sim.game.continue_endless();
             st.page = None;
         }
-        Request::Restart => {
-            sim.restart();
+        Request::Restart | Request::Replay => {
+            sim.restart(r == Request::Replay);
             st.reset_run();
         }
         Request::Quit => {
+            let arcade = sim.game.exhibition();
             sim.to_title();
             st.reset_run();
+            st.arcade.open = arcade;
         }
     }
 }
@@ -668,13 +688,17 @@ pub fn interface(
     let screen = ctx.content_rect();
     match sim.screen {
         Screen::Title => {
+            if t < 3.0 && let Some(tab) = std::env::var("FACET3D_ARCADE").ok().and_then(|s| s.parse::<usize>().ok()) {
+                st.arcade.open = true;
+                st.arcade.tab = tab.min(3);
+            }
             let out = title(ctx, &mut sim, &mut st, &mut audio, screen, t, &mut clicked);
             if let Some(m) = out.select_map {
                 sim.select_map(m);
             }
             if out.start && st.page.is_none() {
                 sim.save.store();
-                sim.start_new();
+                sim.start_new(st.seed);
                 st.reset_run();
             } else if out.daily && st.page.is_none() {
                 sim.start_daily();
@@ -707,6 +731,10 @@ pub fn interface(
                 sim.resume_prompt = false;
             }
             // Debug: FACET3D_NEWRUN=1 opens the New Run page.
+            if !st.new_run && t < 3.0 && std::env::var_os("FACET3D_SEEDMENU").is_some() {
+                st.new_run = true;
+                st.seed_open = true;
+            }
             if !st.new_run && !st.start_run && t < 3.0 && std::env::var_os("FACET3D_NEWRUN").is_some() {
                 st.new_run = true;
             }
@@ -753,7 +781,7 @@ pub fn interface(
             if watching {
                 watch_frame(ctx, &sim, &mut st, view, t, &mut clicked);
             }
-            if !ended && !watching && st.page.is_none() && !st.book {
+            if !ended && !watching && sim.game.playback.is_none() && st.page.is_none() && !st.book {
                 let hh = handheld(&sim.save.settings);
                 tray(ctx, &mut sim.game, &mut st, view, t, hh, &mut clicked);
                 power_bar(ctx, &mut sim.game, view, &mut clicked);
@@ -764,7 +792,7 @@ pub fn interface(
             if st.book {
                 // Handheld: the whole screen (the board view beside the panel is narrow there).
                 let area = if handheld(&sim.save.settings) { screen } else { view };
-                book(ctx, &sim.game, area, t, &mut st.book, &mut clicked);
+                book(ctx, &mut sim.game, area, t, &mut st.book, &mut clicked);
             }
             let (bars, floats) = (sim.save.settings.health_bars, sim.save.settings.floating_text);
             if let (Ok((cam, ct)), Some(g)) = (cams.single(), sim.shown()) {
@@ -796,13 +824,21 @@ pub fn interface(
                 }
                 // (While watching a rival play on, the results wait behind the "back" button.)
                 if ended && !watching {
-                    let standings = if sim.rivals.is_empty() { Vec::new() } else { race::standings("You", &sim.game, &sim.rivals) };
+                    let standings = if sim.rivals.is_empty() || (sim.game.endless && sim.game.contest != Contest::LastStanding) { Vec::new() } else { race::standings("You", &sim.game, &sim.rivals) };
                     let mut watch = None;
                     let race_best = (sim.game.contest == Contest::Race && !sim.rivals.is_empty())
                         .then(|| sim.save.record(&sim.run_key()).best_race)
                         .flatten()
                         .map(|b| (b.time, st.new_best_race));
-                    req = menus::summary(ctx, view, &sim.game, &standings, st.new_best, race_best, t, &mut watch, &mut clicked);
+                    let share = !sim.game.exhibition() && sim.test_map.is_none() && sim.daily.is_none() && sim.maps.get(sim.map).is_some_and(|m| m.name == sim.game.map.name);
+                    let code = share.then(|| crate::challenge::code(&sim.game, &sim.rivals)).flatten();
+                    let best = if let Some(p) = sim.game.puzzle {
+                        sim.save.puzzles.get(&p.code()).map(|left| format!("Best · {left} gold remaining"))
+                    } else if share {
+                        sim.best.get(&sim.best_key()).and_then(|r| r.splits.last())
+                            .map(|s| format!("Best · {}", crate::arcade::score(s, sim.game.contest == Contest::Race)))
+                    } else { None };
+                    req = menus::summary(ctx, view, &sim.game, &standings, share, code.as_deref(), best.as_deref(), st.new_best, race_best, t, &mut watch, &mut clicked);
                     if let Some(name) = watch {
                         st.watch_req = Some(sim.rivals.iter().position(|r| r.name == name));
                     }
@@ -862,7 +898,7 @@ pub fn interface(
             }
             match st.page {
                 Some(Page::Pause) => {
-                    if let Some(r) = menus::pause(ctx, view, &mut st.page, crate::run::enabled(sim.debug) && sim.test_map.is_none(), &mut clicked) {
+                    if let Some(r) = menus::pause(ctx, view, &mut st.page, crate::run::enabled(sim.debug) && sim.test_map.is_none() && !sim.game.exhibition(), &mut clicked) {
                         req = Some(r);
                     }
                 }
@@ -926,8 +962,79 @@ pub fn interface(
     Ok(())
 }
 
+fn seed_dialog(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut bool) {
+    nav::group(ctx, Group::Modal);
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "seed_bg".into()))
+        .rect_filled(ctx.content_rect(), CornerRadius::ZERO, Color32::from_black_alpha(135));
+    egui::Area::new("seed_entry".into()).anchor(Align2::CENTER_CENTER, V2::ZERO).show(ctx, |ui| {
+        egui::Frame::new().inner_margin(Margin::same(24)).fill(Color32::from_rgb(17, 15, 12))
+            .stroke(Stroke::new(1.5, GOLD)).corner_radius(CornerRadius::same(6)).show(ui, |ui| {
+            ui.set_width(488.0);
+            ui.label(RichText::new("Seed or challenge").family(heading()).size(26.0).color(GOLD));
+            small(ui, "A number keeps your settings. An F1 code also sets the map, rules and rivals.", TEXT);
+            ui.add_space(10.0);
+            let edit = ui.add(egui::TextEdit::singleline(&mut st.seed_input).hint_text("Type or paste a seed or F1 code").char_limit(65).desired_width(488.0));
+            if !pad::active() && !edit.has_focus() {
+                edit.request_focus();
+            }
+            if edit.changed() { st.seed_error = None; }
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(8.0);
+            for row in [["1","2","3","F1-"],["4","5","6","-"],["7","8","9","Erase"],["Clear","0","Random","Back"]] {
+                ui.horizontal(|ui| {
+                    for key in row {
+                        if ui.add_sized([115.0, 34.0], egui::Button::new(key)).nav_clicked() {
+                            *clicked = true;
+                            st.seed_error = None;
+                            match key {
+                                "Clear" => st.seed_input.clear(),
+                                "Random" => { st.seed = None; st.seed_open = false; }
+                                "Back" => st.seed_open = false,
+                                "Erase" => { st.seed_input.pop(); }
+                                _ if st.seed_input.len() + key.len() <= 64 => st.seed_input.push_str(key),
+                                _ => {}
+                            }
+                        }
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            if let Some(error) = st.seed_error { small(ui, error, BAD); }
+            let apply = egui::Button::new(RichText::new("Apply to New Run").color(Color32::BLACK).size(17.0)).fill(GOLD);
+            if ui.add_sized([488.0, 40.0], apply).nav_clicked() || enter {
+                *clicked = true;
+                match crate::challenge::parse(&st.seed_input, &sim.bal, &sim.maps) {
+                    Err(error) => st.seed_error = Some(error),
+                    Ok((seed, rules)) => {
+                        if let Some(rules) = rules {
+                            sim.select_map(rules.map);
+                            let s = &mut sim.save.settings;
+                            s.run_diff = rules.diff;
+                            s.run_length = rules.length;
+                            s.run_mutators = rules.mutators;
+                            s.run_draft = rules.draft;
+                            s.run_contest = rules.contest;
+                            s.run_rivals = rules.lineup.iter().map(|k| k.name().into()).collect();
+                        }
+                        st.seed = Some(seed);
+                        st.seed_open = false;
+                    }
+                }
+            }
+        });
+    });
+}
+
 fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio, screen: Rect, t: f32, clicked: &mut bool) -> UiOut {
     let mut out = UiOut::default();
+    if st.arcade.open {
+        crate::arcade::show(ctx, sim, st, clicked);
+        return out;
+    }
+    if st.seed_open {
+        seed_dialog(ctx, sim, st, clicked);
+        return out;
+    }
     if st.title_routes.len() != sim.maps.len() {
         st.title_routes = sim.maps.iter().map(|m| full_route(m.w, m.h, &m.waypoints, &|x, y| m.is_wall(x, y)).unwrap_or_default()).collect();
     }
@@ -969,7 +1076,7 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
         p.text(Pos2::new(screen.min.x + 14.0, screen.max.y - 14.0), Align2::LEFT_BOTTOM, concat!("v", env!("CARGO_PKG_VERSION")), FontId::proportional(13.0), DIM);
     });
 
-    if st.page.is_some() {
+    if st.page.is_some() || st.seed_open || st.arcade.open {
         return out;
     }
     nav::group(ctx, Group::Title);
@@ -1043,6 +1150,7 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
     }
     items.push(("New Run", Some("Choose a map, difficulty and length".into()), GOLD, 1));
     items.push(("Daily Challenge", Some(daily_sub), INFO, 2));
+    items.push(("Puzzles & Replays", None, GOOD, 8));
     let have = facet_core::trophy::ALL.iter().filter(|a| sim.save.trophies.unlocked.contains_key(a.id)).count();
     items.push(("Trophies", Some(format!("Medals and achievements · {have} of {} unlocked", facet_core::trophy::ALL.len())), GOLD, 7));
     items.push(("Map Editor", None, TEXT, 3));
@@ -1052,7 +1160,10 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
 
     let w = 380.0f32.min(screen.width() - 40.0);
     let (tall, short, gap) = (pick(54.0, 48.0), pick(40.0, 34.0), pick(10.0, 7.0));
-    let mut y = ty + pick(120.0, 82.0);
+    let mut y = ty + pick(110.0, 72.0);
+    let need: f32 = items.iter().map(|item| if item.1.is_some() { tall + gap } else { short + gap }).sum();
+    let scale = ((screen.max.y - y - 40.0) / need).min(1.0);
+    let (tall, short, gap) = (tall * scale, short * scale, gap * scale);
     let mut first = None;
     for (label, sub, tint, what) in items {
         let h = if sub.is_some() { tall } else { short };
@@ -1072,6 +1183,7 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
                 4 => st.page = Some(Page::Settings),
                 5 => st.page = Some(Page::Help),
                 7 => st.page = Some(Page::Trophies),
+                8 => st.arcade.open = true,
                 _ => out.quit = true,
             }
             *clicked = true;
@@ -1091,7 +1203,11 @@ fn wrap_step(i: usize, step: i32, n: usize) -> usize {
 /// The New Run page's "what you will start" line: map, difficulty, length (None = endless),
 /// who you play against and the mutators.
 fn run_summary(map: &str, diff: &str, length: Option<u32>, contest: &str, rivals: usize, mutators: &[&str]) -> String {
-    let len = length.map_or("Endless".to_string(), |l| format!("{l} waves"));
+    let len = match length {
+        None => "Endless".to_string(),
+        Some(facet_core::data::BLITZ) => "Blitz · 10 waves".to_string(),
+        Some(l) => format!("{l} waves"),
+    };
     let vs = match rivals {
         0 => "Solo".to_string(),
         1 => format!("{contest} vs 1 rival"),
@@ -1174,14 +1290,6 @@ fn check_chip(ui: &mut egui::Ui, p: &egui::Painter, x: f32, cy: f32, text: &str,
     }
     p.text(Pos2::new(x + 30.0, cy), Align2::LEFT_CENTER, text, FontId::proportional(14.0), ink);
     (resp, cw)
-}
-
-fn length_name(i: usize, n: usize) -> &'static str {
-    match (i, n) {
-        (0, _) => "Classic",
-        (i, n) if i + 1 == n => "Long",
-        _ => "Extended",
-    }
 }
 
 /// Something to make of a tower: forge a recipe, or (a new gem while choosing) combine it.
@@ -1359,7 +1467,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         {
             let set = &sim.save.settings;
             let len = sim.run_length();
-            if let Some(md) = facet_core::trophy::medal(&sim.save, &sim.bal, &sim.maps[k].name, set.run_diff.min(sim.bal.difficulties.len() - 1), len) {
+            if !set.run_draft && !sim.last_standing_picked() && let Some(md) = facet_core::trophy::medal(&sim.save, &sim.bal, &sim.maps[k].name, set.run_diff.min(sim.bal.difficulties.len() - 1), len) {
                 medal_icon(p, Pos2::new(r.max.x - 16.0, r.min.y + 16.0), 9.0, Some(md));
             }
         }
@@ -1395,7 +1503,8 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     }
     y += rh + gap;
 
-    let lengths = sim.bal.waves.lengths.clone();
+    let mut lengths = sim.bal.waves.lengths.clone();
+    lengths.sort_unstable();
     let length = sim.run_length();
     let li = lengths.iter().position(|&l| l == length).unwrap_or(0);
     let last_kind = &sim.bal.waves.kinds[sim.bal.kind_for_wave(length - 1, length)];
@@ -1404,9 +1513,17 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         // skipped by the controller) so the rows below don't jump.
         "Endless: Last One Standing plays on until you're out.".to_string()
     } else {
-        format!("{}: final wave {}, then endless if you like.", length_name(li, lengths.len()), last_kind.name)
+        let name = if length == sim.bal.wave_count() { "Classic" } else if li + 1 == lengths.len() { "Long" } else { "Extended" };
+        if length == facet_core::data::BLITZ {
+            "+40 gold, better gems, half-price quality. Bosses on 5 and 10.".to_string()
+        } else {
+            format!("{name} ends with {}. Endless follows.", last_kind.name)
+        }
     };
-    let opts: Vec<(String, Color32)> = lengths.iter().map(|l| (format!("{l} waves"), GOLD)).collect();
+    let opts: Vec<(String, Color32)> = lengths.iter().map(|&l| {
+        let label = if l == facet_core::data::BLITZ { "Blitz · 10".to_string() } else { format!("{l} waves") };
+        (label, GOLD)
+    }).collect();
     if let Some(i) = choice_row(ui, p, row(y), "Length", &opts, li, &desc, "length", !sim.last_standing_picked(), clicked) {
         sim.save.settings.run_length = lengths[i];
     }
@@ -1472,7 +1589,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let contest = sim.save.settings.run_contest;
     let desc = match (lineup.is_empty(), contest) {
         (true, _) => "Add a rival to choose how the race is won.".to_string(),
-        (false, Contest::Showdown) => format!("Everyone plays the same {length} waves, wave for wave. Most lives left at the end wins."),
+        (false, Contest::Showdown) => format!("Clear {length} waves. Most lives wins, then fewest powers, then fastest combat. Build at your own pace."),
         (false, Contest::LastStanding) => "Endless: everyone plays on until they run out of lives. The last board standing wins; a tie goes to whoever held that wave longer.".to_string(),
         (false, Contest::Race) => format!(
             "Fastest time over {length} waves wins. Building runs at 1×. Fast-forward speeds up every board. Each life lost adds {}s.",
@@ -1508,6 +1625,9 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         }
         x += cw + 8.0;
     }
+    if help.is_empty() && sim.save.settings.run_draft {
+        help = "Draft · Choose one of three gems for each placement. Separate records.".to_string();
+    }
     if sim.save.settings.run_mutators.is_empty() && help.is_empty() {
         help = "Mutators change the rules of the run. Pick any, or none.".to_string();
     }
@@ -1519,19 +1639,22 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     let s = &sim.save.settings;
     let rival_n = lineup.len();
     let muts: Vec<&str> = s.run_mutators.iter().map(|m| m.name()).collect();
-    let summary = run_summary(&m.name, &sim.bal.difficulties[s.run_diff].name, (!sim.last_standing_picked()).then_some(length), contest.name(), rival_n, &muts);
+    let mut summary = run_summary(&m.name, &sim.bal.difficulties[s.run_diff].name, (!sim.last_standing_picked()).then_some(length), contest.name(), rival_n, &muts);
+    if s.run_draft {
+        summary.push_str(" · Draft");
+    }
     p.text(Pos2::new(cx, y), Align2::CENTER_TOP, summary, FontId::new(16.0, heading()), TEXT);
     y += pick(24.0, 21.0);
 
     // Record for this exact choice, then Back / Start.
     let s = &sim.save.settings;
     let d = &sim.bal.difficulties[s.run_diff];
-    let rec = sim.save.record(&contest_key(record_key_with(&m.name, &d.name, length_tag(&sim.bal, length), &s.run_mutators), sim.last_standing_picked()));
+    let rec = sim.save.record(&contest_key(record_key_with(&m.name, &d.name, length_tag(&sim.bal, length), &s.run_mutators), sim.last_standing_picked(), s.run_draft));
     let best = if rec.runs == 0 {
         "No runs yet with these choices".to_string()
     } else {
         let mut b = match rec.best_win_lives {
-            Some(l) => format!("Won {} of {} runs  ·  best {l} lives left", rec.wins, rec.runs),
+            Some(l) => format!("Cleared {} of {} runs  ·  best {l} lives left", rec.wins, rec.runs),
             None => format!("{} runs  ·  best: cleared {} of {length} waves", rec.runs, rec.best_cleared.min(length)),
         };
         if rec.best_cleared > length {
@@ -1545,7 +1668,7 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         Some(b) if racing => format!("{best}  ·  best race {} (building {})", facet_core::game::clock_text(b.time), facet_core::game::clock_text(b.build)),
         _ => best,
     };
-    let medal = if s.run_mutators.is_empty() { facet_core::trophy::medal(&sim.save, &sim.bal, &m.name, s.run_diff, length) } else { None };
+    let medal = if !s.run_draft && !sim.last_standing_picked() && s.run_mutators.is_empty() { facet_core::trophy::medal(&sim.save, &sim.bal, &m.name, s.run_diff, length) } else { None };
     let best = match medal {
         Some(md) => format!("{} medal  ·  {best}", md.name()),
         None => best,
@@ -1554,23 +1677,51 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
     if medal.is_some() {
         medal_icon(p, Pos2::new(tr.min.x - 14.0, tr.center().y), 8.0, medal);
     }
-    // Per rival skill in the lineup: contests settled and won (same record key), in Skill order.
-    let vs: Vec<String> = bot::Skill::ALL
-        .into_iter()
-        .chain([bot::Skill::Mazer])
-        .filter(|k| lineup.contains(k))
-        .filter_map(|k| rec.rivals.get(k.name()).filter(|c| c.races > 0).map(|c| format!("{} {} of {}", k.name(), c.wins, c.races)))
-        .collect();
-    if vs.is_empty() {
-        y += pick(28.0, 22.0);
-    } else {
+    let results = rec.contests.get(s.run_contest.name()).filter(|_| !lineup.is_empty());
+    if let Some(scores) = results {
+        let vs = race::RIVAL_SKILLS.into_iter()
+            .filter(|k| lineup.contains(k))
+            .filter_map(|k| scores.opponents.get(k.name()).map(|c| format!("{} {}/{}", k.name(), c.wins, c.races)))
+            .collect::<Vec<_>>();
         y += pick(24.0, 19.0);
-        p.text(Pos2::new(cx, y), Align2::CENTER_TOP, format!("vs {}", vs.join("  ·  ")), FontId::new(16.0, heading()), TEXT);
+        let mut line = format!("{} wins {}/{}  ·  Podiums {}", s.run_contest.name(), scores.wins, scores.played, scores.podiums);
+        if !vs.is_empty() {
+            line.push_str(&format!("  ·  vs {}", vs.join("  ·  ")));
+        }
+        p.text(Pos2::new(cx, y), Align2::CENTER_TOP, line, FontId::proportional(14.0), TEXT);
         y += pick(30.0, 24.0);
+    } else if !lineup.is_empty() && !rec.rivals.is_empty() {
+        // Before per-board results, one overall win counted once per skill across modes.
+        let legacy = race::RIVAL_SKILLS.into_iter()
+            .filter_map(|k| rec.rivals.get(k.name()).map(|c| format!("{} {}/{}", k.name(), c.wins, c.races)))
+            .collect::<Vec<_>>();
+        y += pick(24.0, 19.0);
+        let line = format!("Past match wins by lineup skill  ·  {}", legacy.join("  ·  "));
+        p.text(Pos2::new(cx, y), Align2::CENTER_TOP, line, FontId::proportional(14.0), DIM);
+        y += pick(30.0, 24.0);
+    } else {
+        y += pick(28.0, 22.0);
     }
     let bh = pick(46.0, 40.0);
-    let back = Rect::from_min_size(Pos2::new(cx - 230.0, y), V2::new(140.0, bh));
-    let start = Rect::from_min_size(Pos2::new(cx - 70.0, y), V2::new(300.0, bh));
+    let slot = |offset: f32, width: f32| Rect::from_min_size(Pos2::new(cx + offset, y), V2::new(width, bh));
+    let back = slot(-350.0, 104.0);
+    let start = slot(120.0, 230.0);
+    let draft = sim.save.settings.run_draft;
+    let label = if draft { "Draft · On" } else { "Draft · Off" };
+    let toggle = egui::Button::new(RichText::new(label).size(16.0).color(if draft { GOOD } else { TEXT })).selected(draft);
+    let r = ui.put(slot(-234.0, 130.0), toggle).on_hover_text("Choose one of three gems at each placement. Separate records.");
+    if r.nav_clicked() {
+        sim.save.settings.run_draft = !draft;
+        *clicked = true;
+    }
+    let seed = st.seed.map_or("Seed / Challenge".into(), |v| format!("Seed {v}"));
+    let r = ui.put(slot(-92.0, 200.0), egui::Button::new(RichText::new(seed).size(14.0).color(INFO)));
+    if r.nav_clicked() {
+        st.seed_open = true;
+        st.seed_input = st.seed.map(|v| v.to_string()).unwrap_or_default();
+        st.seed_error = None;
+        *clicked = true;
+    }
     if ui.put(back, egui::Button::new(RichText::new("Back").family(heading()).size(18.0))).nav_clicked() {
         st.new_run = false;
         *clicked = true;
@@ -1583,6 +1734,27 @@ fn new_run_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut Ui
         out.start = true;
         *clicked = true;
     }
+}
+
+fn pinned_recipe(ui: &mut egui::Ui, g: &Game, r: usize) {
+    let slots = g.recipe_slots(r);
+    let owned = slots.iter().filter(|(_, at)| at.is_some()).count();
+    let name = &g.bal.specials[r].name;
+    ui.label(RichText::new(format!("Pinned · {name}   {owned}/{}", slots.len())).family(bold()).size(15.0).color(RECIPE));
+    for (ing, at) in slots {
+        let (tag, color) = match at.and_then(|i| g.tower(i)) {
+            Some(t) if t.fresh => ("Placed", GOOD),
+            Some(_) => ("Owned", GOOD),
+            None => ("Need", GOLD),
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(g.ing_name(ing)).size(13.5).color(TEXT));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(tag).size(13.0).color(color));
+            });
+        });
+    }
+    ui.separator();
 }
 
 /// The side panel: what's selected, recipes, gem quality, the next wave; the recipe book and
@@ -1631,8 +1803,11 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
             }
             // Outside the scrolling body, so a tip, tab or unrelated selection can't hide it.
             let ready = sim.game.available_recipes();
-            if watched.is_none() && !ready.is_empty() {
+            if watched.is_none() && sim.game.playback.is_none() && !ready.is_empty() {
                 ready_specials(ui, &mut sim.game, st, &ready, clicked);
+            }
+            if watched.is_none() && let Some(r) = sim.game.pinned && matches!(sim.game.phase, Phase::Build | Phase::Choose) {
+                pinned_recipe(ui, &sim.game, r);
             }
             if hh && racing && st.side_page == SidePage::Rivals {
                 scoreboard(ui, sim, st, clicked);
@@ -1655,14 +1830,14 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
             egui::ScrollArea::vertical().max_height(body.max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_max_width(inner);
 
-            if watched.is_none() && st.page.is_none() && st.confirm_rock.is_none()
+            if !sim.game.exhibition() && watched.is_none() && st.page.is_none() && st.confirm_rock.is_none()
                 && st.forge_menu.is_none() && !st.powers_menu && !st.book
                 && menus::tips(ui, &sim.game, &mut sim.save.settings, dismiss_tip, clicked)
             {
                 sim.save.store();
             }
             let g = &mut sim.game;
-            if hh && watched.is_none() && matches!(g.phase, Phase::Build | Phase::Choose) {
+            if hh && watched.is_none() && !g.exhibition() && matches!(g.phase, Phase::Build | Phase::Choose) {
                 handheld_reminders(ui, g, st, ready.is_empty(), clicked);
             }
             let show_tower = !hh || st.side_page == SidePage::Tower;
@@ -1673,6 +1848,21 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                 glyph::rich(ui, &format!("You're watching {}'s board. This panel is still yours. Press {{Esc|B}} to return to your board.", r), 13.5, INFO);
             }
             if show_tower {
+            let offers = g.draft_offers();
+            if let Some(hand) = offers {
+                let (gem, tier) = hand[g.draft_pick];
+                let t = Tower::new(Kind::Gem(gem), tier, true);
+                let stats = g.stats(&t);
+                section(ui, &format!("Pick · {}", g.tower_name(&t)));
+                small(ui, format!("Dmg {:.0} · Range {:.1} · {:.1}s", stats.damage, stats.range, stats.cooldown), TEXT);
+                let effects = effects_text(&stats);
+                if !effects.is_empty() {
+                    small(ui, effects, INFO);
+                }
+                if let Some((r, 1)) = g.draft_links(&hand)[g.draft_pick] {
+                    small(ui, format!("Completes {}", g.bal.specials[r].name), GOOD);
+                }
+            }
             if let Some(i) = g.selected.filter(|i| g.phase == Phase::Choose && g.placed.contains(i)) {
                 section(ui, "Next wave");
                 for action in all_options(g, i) {
@@ -1695,6 +1885,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
             }
             match g.selected {
                 Some(sel) => selected(ui, g, sel, &mut st.confirm_rock, hh, clicked),
+                None if offers.is_some() => {}
                 None => {
                     section(ui, "Selected");
                     let t = if pad::active() { "Move the cursor onto a tower or rock and press {p:A} to see it here." } else { "Click a tower or rock on the board to see it here." };
@@ -1737,40 +1928,55 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                 }
             }
 
-            // Gem quality: the odds of each quality, worst to best.
-            section(ui, "Gem Quality");
-            let odds = g.bal.luck_odds[g.luck.min(g.bal.luck_odds.len() - 1)].clone();
-            let total: u32 = odds.iter().sum::<u32>().max(1);
-            small(ui, format!("Level {} of {} · odds for each gem you place", g.luck + 1, g.bal.luck_odds.len()), DIM);
-            ui.add_space(2.0);
-            let tiers = g.bal.tier_names.len();
-            let colw = ui.available_width() / tiers as f32;
-            let (r, _) = ui.allocate_exact_size(V2::new(ui.available_width(), 54.0), Sense::hover());
-            let p = ui.painter();
-            for (tier, name) in g.bal.tier_names.iter().enumerate() {
-                let x = r.min.x + colw * (tier as f32 + 0.5);
-                let o = odds.get(tier).copied().unwrap_or(0);
-                let on = o > 0;
-                p.text(Pos2::new(x, r.min.y + 7.0), Align2::CENTER_CENTER, name, FontId::proportional(12.5), if on { tier_rim(tier) } else { alpha(tier_rim(tier), 0.4) });
-                quality_pips(p, Pos2::new(x, r.min.y + 24.0), tier, tiers - 1, 9.0);
-                let pct = format!("{}%", o * 100 / total);
-                p.text(Pos2::new(x, r.min.y + 44.0), Align2::CENTER_CENTER, pct, FontId::new(14.0, bold()), if on { TEXT } else { alpha(DIM, 0.5) });
-                if tier > 0 {
-                    p.text(Pos2::new(r.min.x + colw * tier as f32, r.min.y + 7.0), Align2::CENTER_CENTER, "›", FontId::proportional(12.0), alpha(DIM, 0.6));
+            if g.puzzle.is_some() {
+                section(ui, "No leaks");
+                small(ui, "Fixed hand. Spend your starting gold on upgrades, rocks or powers. No kill rewards.", TEXT);
+            } else {
+                // Gem quality: the odds of each quality, worst to best.
+                section(ui, "Gem Quality");
+                let odds = g.bal.luck_odds[g.luck.min(g.bal.luck_odds.len() - 1)].clone();
+                let total: u32 = odds.iter().sum::<u32>().max(1);
+                small(ui, format!("Level {} of {} · odds for each gem you place", g.luck + 1, g.bal.luck_odds.len()), DIM);
+                ui.add_space(2.0);
+                let tiers = g.bal.tier_names.len();
+                let colw = ui.available_width() / tiers as f32;
+                let (r, _) = ui.allocate_exact_size(V2::new(ui.available_width(), 54.0), Sense::hover());
+                let p = ui.painter();
+                for (tier, name) in g.bal.tier_names.iter().enumerate() {
+                    let x = r.min.x + colw * (tier as f32 + 0.5);
+                    let o = odds.get(tier).copied().unwrap_or(0);
+                    let on = o > 0;
+                    p.text(Pos2::new(x, r.min.y + 7.0), Align2::CENTER_CENTER, name, FontId::proportional(12.5), if on { tier_rim(tier) } else { alpha(tier_rim(tier), 0.4) });
+                    quality_pips(p, Pos2::new(x, r.min.y + 24.0), tier, tiers - 1, 9.0);
+                    let pct = format!("{}%", o * 100 / total);
+                    p.text(Pos2::new(x, r.min.y + 44.0), Align2::CENTER_CENTER, pct, FontId::new(14.0, bold()), if on { TEXT } else { alpha(DIM, 0.5) });
+                    if tier > 0 {
+                        p.text(Pos2::new(r.min.x + colw * tier as f32, r.min.y + 7.0), Align2::CENTER_CENTER, "›", FontId::proportional(12.0), alpha(DIM, 0.6));
+                    }
                 }
-            }
-            let label = match g.luck_cost() {
-                Some(c) => format!("Upgrade quality ({c} gold)  {{U|Up}}"),
-                None => "Quality maxed".into(),
-            };
-            let can = g.luck_cost().is_some_and(|c| g.gold >= c) && !matches!(g.phase, Phase::GameOver | Phase::Victory);
-            if button_tip(ui, &label, can, GOLD, clicked, "Improves the odds of rolling higher-quality gems from now on.") {
-                g.buy_luck();
+                let label = match g.luck_cost() {
+                    Some(c) => format!("Upgrade quality ({c} gold)  {{U|Up}}"),
+                    None => "Quality maxed".into(),
+                };
+                let can = g.luck_cost().is_some_and(|c| g.gold >= c) && !matches!(g.phase, Phase::GameOver | Phase::Victory);
+                if button_tip(ui, &label, can, GOLD, clicked, "Improves the odds of rolling higher-quality gems from now on.") {
+                    g.buy_luck();
+                }
             }
 
             // Next wave.
             if !matches!(g.phase, Phase::GameOver | Phase::Victory) {
                 section(ui, if g.phase == Phase::Wave { "Current Wave" } else { "Next Wave" });
+                if g.contest == Contest::LastStanding && g.run_seed.is_some() {
+                    let level = g.pressure(g.wave);
+                    let next = g.length + 5 * (level + 1);
+                    let msg = if level == 0 {
+                        format!("Wave {next} adds escorts and stronger enemies.")
+                    } else {
+                        format!("Pressure {level} · +{}% HP · +{}% speed · Next rise W{next}", level * 6, level.min(5) * 2)
+                    };
+                    small(ui, msg, GOLD);
+                }
                 if let Some(groups) = g.mixed_groups(g.wave) {
                     for group in &groups {
                         wave_group(ui, g, group, true);
@@ -1799,7 +2005,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                 }
 
                 // The few waves after that, one line each (details on hover).
-                let last = if g.endless { u32::MAX } else { g.wave_count() };
+                let last = if g.puzzle.is_some() { g.wave + 1 } else if g.endless { u32::MAX } else { g.wave_count() };
                 let upcoming: Vec<u32> = (g.wave + 1..last).take(if hh { 3 } else { 4 }).collect();
                 if !upcoming.is_empty() {
                     ui.add_space(4.0);
@@ -2266,10 +2472,18 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 ui.spacing_mut().item_spacing.x = if view.width() < 700.0 { 8.0 } else { 16.0 };
                 ui.label(RichText::new(wave_label(g)).family(bold()).size(18.0));
                 let lives_col = if g.lives <= 5 { BAD } else { TEXT };
-                ui.label(RichText::new(format!("{} lives", g.lives)).family(bold()).size(18.0).color(lives_col));
+                if g.puzzle.is_some() {
+                    ui.label(RichText::new("No leaks").family(bold()).size(18.0).color(INFO));
+                } else {
+                    ui.label(RichText::new(format!("{} lives", g.lives)).family(bold()).size(18.0).color(lives_col));
+                }
                 ui.label(RichText::new(format!("{} gold", g.gold)).family(bold()).size(18.0).color(GOLD));
                 crate::rivals::rank_line(ui, &st.race, sim, sim.time);
             });
+            if g.playback.is_some() {
+                small(ui, format!("Replay  ·  {}", facet_core::game::clock_text(g.stats.clock as f32)), INFO);
+            }
+            if let Some(line) = crate::arcade::comparison(g) { small(ui, line, INFO); }
             let bare = match &st.bare_len {
                 Some((name, n)) if *name == g.map.name => *n,
                 _ => {
@@ -2279,7 +2493,11 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 }
             };
             let mut mode = format!("{} · {}", g.bal.difficulties[g.diff].name, g.map.name);
-            if g.endless {
+            if g.draft { mode.push_str(" · Draft"); }
+            if g.contest == Contest::LastStanding && g.run_seed.is_some() {
+                let next = g.length + 5 * (g.pressure(g.wave) + 1);
+                mode.push_str(&format!(" · Harder W{next}"));
+            } else if g.endless {
                 mode.push_str(" · Endless");
             }
             if sim.daily.is_some() {
@@ -2402,7 +2620,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 if active && (resp.hovered() || sim.watch == k) {
                     p.rect_filled(cell.shrink(1.0), CornerRadius::same(3), alpha(INFO, 0.13));
                 }
-                let label = format!("{}. {}", rank + 1, row.name);
+                let label = format!("{}. {}", row.place, row.name);
                 let value = match row.status.lives {
                     _ if row.status.out => "Out".into(),
                     1 => "1 life".into(),
@@ -2458,7 +2676,7 @@ fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool
     ui.separator();
     let rows = race::standings("You", &sim.game, &sim.rivals);
     egui::Grid::new("race_board").num_columns(4).spacing(V2::new(12.0, 3.0)).show(ui, |ui| {
-        for (rank, s) in rows.iter().enumerate() {
+        for s in &rows {
             let k = rival_index(sim, s);
             let state = if s.status.out {
                 format!("Out, wave {}", s.status.wave)
@@ -2473,7 +2691,7 @@ fn scoreboard(ui: &mut egui::Ui, sim: &Sim, st: &mut UiState, clicked: &mut bool
             };
             let (name_col, col) = standing_colors(sim, st, s, k);
             let peeking = k.is_some() && sim.watch == k;
-            ui.label(RichText::new(format!("{}.", rank + 1)).size(14.0).color(DIM));
+            ui.label(RichText::new(format!("{}.", s.place)).size(14.0).color(DIM));
             let name = RichText::new(&s.name).size(14.0).family(bold()).color(name_col);
             let watching = sim.watch.is_some();
             let resp = ui.add(egui::Label::new(if peeking { name.underline() } else { name }).sense(if k.is_some() || watching { Sense::click() } else { Sense::hover() }));
@@ -2568,8 +2786,64 @@ fn watch_frame(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, t: 
     });
 }
 
-/// Bottom of the board view while placing and choosing: what to do, this round's gems
-/// (click one to select it) and the keep / combine buttons.
+/// The highlighted offer is only consumed after a legal placement.
+fn draft_tray(ui: &mut egui::Ui, g: &mut Game, offers: &[(usize, usize); 3], tracked: &[(Ing, Option<usize>)], width: f32, pad: bool, clicked: &mut bool) {
+    let links = g.draft_links(offers);
+    let w = ((width - 78.0) / 3.0).clamp(90.0, 182.0);
+    let compact = w < 154.0;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("Draft {}/{}", g.placed.len()+1, g.bal.gems_per_round)).family(bold()).size(15.0).color(GOLD));
+        for &i in &g.placed {
+            if let Some(t) = g.tower(i) {
+                tower_icon(ui, g, t, 19.0);
+            }
+        }
+        let hint = if pad { "{p:LB} {p:RB} Pick    {p:A} Place" } else { "Click or {k:Tab} to pick · Place on the board" };
+        glyph::rich(ui, hint, 13.0, TEXT);
+    });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (k, &(gem, tier)) in offers.iter().enumerate() {
+            let t = Tower::new(Kind::Gem(gem),tier,true);
+            let ing = Ing::Gem(gem,tier);
+            let pinned = tracked.iter().any(|&(need, at)| need == ing && at.is_none());
+            let pair = g.placed.iter().any(|&i| g.tower(i).is_some_and(|tower| g.ing_of(tower) == ing)) && tier < g.bal.max_tier();
+            let (tag, color) = match links[k] {
+                Some((_, 1)) if pinned => ("Pinned · completes", GOOD),
+                Some((_, 1)) => ("Completes recipe", GOOD),
+                _ if pinned => ("Pinned ingredient", RECIPE),
+                _ if pair => ("Combine", INFO),
+                Some((r, 2)) => (g.bal.specials[r].name.as_str(), RECIPE),
+                _ => ("", DIM),
+            };
+            let (r, resp) = ui.allocate_exact_size(V2::new(w, if compact { 77.0 } else { 64.0 }), Sense::click());
+            if resp.clicked() {
+                g.draft_pick = k;
+                *clicked = true;
+            }
+            let picked = g.draft_pick == k;
+            let p = ui.painter();
+            let fill = if picked { Color32::from_rgb(57,45,25) } else { Color32::from_rgb(22,20,18) };
+            let rim = if picked { GOLD } else if resp.hovered() { TEXT } else { alpha(color, 0.55) };
+            p.rect_filled(r, CornerRadius::same(5), fill);
+            p.rect_stroke(r, CornerRadius::same(5), Stroke::new(if picked { 2.5 } else { 1.0 }, rim), StrokeKind::Inside);
+            let icon = if compact { Pos2::new(r.center().x,r.top()+17.0) } else { Pos2::new(r.left()+22.0, r.center().y) };
+            gem_icon(p, icon, if compact { 12.0 } else { 15.0 }, c32(g.color(t.kind)), tier, false);
+            let x = if compact { r.center().x } else { r.center().x+16.0 };
+            let y = r.bottom()-if tag.is_empty() { 24.0 } else { 33.0 };
+            p.text(Pos2::new(x,y), Align2::CENTER_CENTER, g.ing_name(ing), FontId::new(13.0,bold()), if picked { GOLD } else { TEXT });
+            p.text(Pos2::new(x,y+17.0), Align2::CENTER_CENTER, tag, FontId::proportional(12.0), color);
+            let s = g.stats(&t);
+            let mut tip = format!("{} · Dmg {:.0} · Range {:.1} · {:.1}s", g.ing_name(ing), s.damage, s.range, s.cooldown);
+            if let Some((id,n)) = links[k] {
+                tip.push_str(&format!("\n{} · {} more after this pick", g.bal.specials[id].name,n-1));
+            }
+            resp.on_hover_text(tip);
+        }
+    });
+}
+
+/// This round's gems and the keep / combine actions at the bottom of the board.
 fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32, hh: bool, clicked: &mut bool) {
     st.tray_hover = None;
     st.tray_top = None;
@@ -2579,6 +2853,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
     nav::group(ctx, Group::None);
     let padded = pad::active();
     let ready = if g.phase == Phase::Choose { g.available_recipes() } else { Vec::new() };
+    let tracked = g.pinned.map(|r| g.recipe_slots(r)).unwrap_or_default();
     let card = egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(12, 11, 10, 225))
         .inner_margin(Margin::symmetric(14, if hh { 5 } else { 9 }))
@@ -2586,10 +2861,18 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
         .corner_radius(CornerRadius::same(5));
     let tray = egui::Area::new("tray".into()).pivot(Align2::CENTER_BOTTOM).fixed_pos(Pos2::new(view.center().x, view.max.y - 12.0)).show(ctx, |ui| {
         card.show(ui, |ui| {
+            if let Some(offers) = g.draft_offers() {
+                draft_tray(ui, g, &offers, &tracked, view.width(), padded, clicked);
+                return;
+            }
             // What to do now.
             let hint_text = match g.phase {
                 Phase::Build if g.no_room && g.placed.is_empty() => "No room for new gems. Remove rocks to make space, or start the wave.".to_string(),
                 Phase::Build if st.marked.is_some() && !padded => "Click the marked cell again to place the gem there.".to_string(),
+                Phase::Build if g.puzzle.is_some() => {
+                    let p = g.puzzle.unwrap();
+                    format!("Place {} {} next. Keep one gem or forge.", g.bal.tier_names[p.tier], g.bal.gems[p.gems[g.placed.len()]].name)
+                }
                 Phase::Build => format!("Place {} more gem{}. Each gem is also a wall: shape the maze!", g.bal.gems_per_round - g.placed.len(), if g.bal.gems_per_round - g.placed.len() == 1 { "" } else { "s" }),
                 _ if padded => "Compare gems with {p:LB} {p:RB}. Unused gems become rocks.".to_string(),
                 _ => "Pick a gem (here, on the board, or {k:Tab}), then keep it. The others turn to rock.".to_string(),
@@ -2612,7 +2895,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                     p.rect_filled(r, CornerRadius::same(4), if sel { Color32::from_rgb(52, 44, 30) } else { Color32::from_rgb(16, 15, 13) });
                     // Any matching duplicate may serve as the forge location.
                     let ingredient = tw.as_ref().is_some_and(|t| ready.iter().any(|(id, _)| g.bal.recipes[*id].contains(&g.ing_of(t))));
-                    if ingredient {
+                    if ingredient || cell.is_some_and(|i| tracked.iter().any(|(_, at)| *at == Some(i))) {
                         p.rect_stroke(r.shrink(3.5), CornerRadius::same(3), Stroke::new(2.0, RECIPE), StrokeKind::Inside);
                     }
                     let border = if sel { Stroke::new(2.0, GOLD) } else if hovered { Stroke::new(1.5, alpha(GOLD, 0.8)) } else { Stroke::new(1.0, alpha(GOLD, 0.3)) };
@@ -2621,6 +2904,16 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                         Some(t) => {
                             gem_icon(p, r.center() - V2::new(0.0, 8.0), if hh { 16.0 } else { 19.0 }, c32(g.color(t.kind)), t.rank, false);
                             quality_pips(p, Pos2::new(r.center().x, r.max.y - 10.0), t.rank, g.bal.max_tier(), 8.5);
+                        }
+                        None if g.puzzle.is_some() => {
+                            let puzzle = g.puzzle.unwrap();
+                            let kind = Kind::Gem(puzzle.gems[k]);
+                            let next = k == g.placed.len();
+                            if next { p.rect_stroke(r, CornerRadius::same(4), Stroke::new(2.0, GOLD), StrokeKind::Inside); }
+                            resp.clone().on_hover_text(format!("{} {}", g.bal.tier_names[puzzle.tier], g.bal.gems[puzzle.gems[k]].name));
+                            gem_icon(p, r.center() - V2::new(0.0, 8.0), if next { 16.0 } else { 12.0 }, c32(g.color(kind)), puzzle.tier, false);
+                            let label = if next { "Next".to_string() } else { format!("#{}", k + 1) };
+                            p.text(Pos2::new(r.center().x, r.max.y - 10.0), Align2::CENTER_CENTER, label, FontId::new(13.0, bold()), if next { GOLD } else { DIM });
                         }
                         None => {
                             p.text(r.center(), Align2::CENTER_CENTER, "?", FontId::new(20.0, heading()), DIM);
@@ -2687,7 +2980,12 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                     ui.vertical(|ui| {
                         ui.set_width(163.0);
                         glyph::rich(ui, &format!("Place {left} more gem{}  {{p:A}}", if left == 1 { "" } else { "s" }), 14.5, GOLD);
-                        small(ui, "Bend the dotted path.", DIM);
+                        if let Some(p) = g.puzzle {
+                            let gem = p.gems[g.placed.len()];
+                            small(ui, format!("{} {}", g.bal.tier_names[p.tier], g.bal.gems[gem].name), TEXT);
+                        } else {
+                            small(ui, "Bend the dotted path.", DIM);
+                        }
                     });
                 }
             });
@@ -2753,7 +3051,7 @@ fn coming_threat(g: &Game, fc: &crate::forecast::Forecaster) -> Option<facet_cor
     // anti-air), or one that would end the run: the nearest such wave.
     // Quiet for the first two build rounds: a new board can't answer far-off waves yet.
     let early = g.wave < 2 || !forecast_ready(g);
-    (g.wave..g.wave + crate::forecast::AHEAD).filter(|_| !early).find_map(|w| {
+    (g.wave..g.wave + if g.puzzle.is_some() { 1 } else { crate::forecast::AHEAD }).filter(|_| !early).find_map(|w| {
         let (f, fresh) = fc.get(w)?;
         let prep = !matches!(f.gap, Some(facet_core::game::Gap::Damage) | None);
         (fresh && !f.timed_out && !f.safe() && (prep || f.lives >= g.lives)).then(|| f.clone())
@@ -3136,7 +3434,8 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
     }
 }
 
-fn book(ctx: &egui::Context, g: &Game, view: Rect, _t: f32, open: &mut bool, clicked: &mut bool) {
+fn book(ctx: &egui::Context, g: &mut Game, view: Rect, _t: f32, open: &mut bool, clicked: &mut bool) {
+    let mut pinned = g.pinned;
     nav::group(ctx, Group::Modal);
     let w = (view.width() - 60.0).min(900.0);
     // Dim the board behind the book.
@@ -3151,7 +3450,7 @@ fn book(ctx: &egui::Context, g: &Game, view: Rect, _t: f32, open: &mut bool, cli
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Recipe Book").family(heading()).size(30.0).color(GOLD));
                     ui.add_space(16.0);
-                    ui.label(RichText::new("Ingredients you own are green. Forge between waves.").size(14.0).color(DIM));
+                    ui.label(RichText::new("Pin one recipe to track it. Green means owned.").size(14.0).color(DIM));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if glyph::button(ui, "Close  {B|B}", 14.0, V2::new(110.0, 28.0), true, None, None, None).nav_clicked() {
                             *open = false;
@@ -3171,13 +3470,18 @@ fn book(ctx: &egui::Context, g: &Game, view: Rect, _t: f32, open: &mut bool, cli
                         let probe = Tower::new(Kind::Special(r), 0, false);
                         ui.separator();
                         ui.horizontal(|ui| {
-                            tower_icon(ui, g, &probe, 46.0);
+                            let tracked = pinned == Some(r);
+                            if ui.add(egui::Button::new(if tracked { "Unpin" } else { "Pin" }).selected(tracked).min_size(V2::new(62.0, 28.0))).nav_clicked() {
+                                pinned = (!tracked).then_some(r);
+                                *clicked = true;
+                            }
+                            tower_icon(ui, g, &probe, 40.0);
                             ui.vertical(|ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(RichText::new(&sp.name).family(heading()).size(20.0).color(lerp32(col, Color32::WHITE, 0.2)));
                                     ui.add_space(14.0);
-                                    for &ing in &g.bal.recipes[r] {
-                                        let own = g.owns(ing);
+                                    for (ing, at) in g.recipe_slots(r) {
+                                        let own = at.is_some();
                                         let gp = match ing {
                                             Ing::Gem(gem, tier) => Tower::new(Kind::Gem(gem), tier, false),
                                             Ing::Special(sp) => Tower::new(Kind::Special(sp), 0, false),
@@ -3196,9 +3500,9 @@ fn book(ctx: &egui::Context, g: &Game, view: Rect, _t: f32, open: &mut bool, cli
                 });
             });
         });
+    g.pinned = pinned;
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn overlay(
     ctx: &egui::Context,
@@ -3219,6 +3523,18 @@ fn overlay(
     let cx = view.center().x;
     let zoom = ctx.zoom_factor();
     let to_screen = |x: f32, y: f32, z: f32| cam.world_to_viewport(ct, bevy::math::Vec3::new(x, y, z)).ok().map(|v| Pos2::new(v.x, v.y) / zoom);
+
+    // Mark the actual matching cells, including kept ingredients from earlier rounds.
+    if own && let Some(r) = g.pinned && matches!(g.phase, Phase::Build | Phase::Choose) {
+        for (_, at) in g.recipe_slots(r) {
+            let Some(i) = at else { continue };
+            let pos = g.center(i);
+            if let Some(at) = to_screen(pos.x, ground(pos.x, pos.y) + 0.1, pos.y) && view.contains(at) {
+                p.circle_stroke(at, 10.0, Stroke::new(3.0, alpha(Color32::BLACK, 0.65)));
+                p.circle_stroke(at, 10.0, Stroke::new(1.6, RECIPE));
+            }
+        }
+    }
 
     // Checkpoint markers so the order is easy to follow.
     let n = g.map.waypoints.len();
@@ -3444,6 +3760,13 @@ mod forge_tests {
 #[cfg(test)]
 mod new_run_tests {
     use super::*;
+
+    #[test]
+    fn draft_has_independent_records() {
+        assert_eq!(contest_key("Classic".into(), false, false), "Classic");
+        assert_eq!(contest_key("Classic".into(), false, true), "Classic · Draft");
+        assert_eq!(contest_key("Classic".into(), true, true), "Classic · Draft · Last One Standing");
+    }
 
     /// Left/right on an option row wraps at both ends, and a one-choice row stays put.
     #[test]

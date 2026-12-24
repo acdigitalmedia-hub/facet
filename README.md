@@ -3,6 +3,8 @@
 An original 3D gem-themed maze-building tower defense, inspired by the classic
 Warcraft III / StarCraft II custom-map genre. Built in Rust with the Bevy engine.
 
+See the [project roadmap](docs/ROADMAP.md) for completed changes, current playtests and future modes.
+
 ## Play
 
 Download a release from the GitHub **Releases** page:
@@ -37,23 +39,61 @@ The in-game **How to Play** page (title screen, or `Esc` → How to Play) explai
 **Saved runs:** leaving a run (Save & Quit, closing the window) saves it, and so does the start
 of every round. Next time the title screen asks whether to continue it.
 
-**Racing:** on the New Run page, add up to five rivals (Amateur, Proficient, Expert or Mazer;
-click a rival to change its skill). They play the same map and gems on their own boards, wave
-for wave with you. **Showdown**: most lives left after the run's waves wins. **Last One
-Standing**: everyone plays on into endless, and the last board left wins (boards that fall on
-the same wave are split by who held it longer). **Race**: the lowest time wins. Your score is time building
+**Run length** defaults to Classic at 20 waves. For a short game, choose **Blitz · 10**.
+Start with 40 extra gold and a free gem quality level. Quality upgrades cost half as much,
+rounded up. Fight the Juggernaut on wave 5 and the Hydra on wave 10. Blitz supports solo,
+Showdown and Race, with its own records and medals.
+
+**Draft** is optional on New Run. Pick one of three gems for each of your five
+placements with a click, `Tab` / `Shift+Tab` or `LB` / `RB`. Place the highlighted gem
+to reveal the next three. After the last placement, keep, combine or forge as usual.
+Each board sees the same gem types and quality rolls for a given wave and placement.
+Quality upgrades change how those rolls translate into tiers. Draft has its own records.
+The standard medal grid tracks runs with Draft off.
+
+**Recipe tracking** works with either placement style. Open the Recipe Book with `B`
+or `Select`, then pin one special. The side panel marks each ingredient as owned, placed
+this round or still needed. Rings mark the matching towers and the Draft tray calls out
+useful picks. A placed gem counts toward a recipe only if you use it before it turns to rock.
+
+**Seeds and challenges** are available from New Run → Seed / Challenge. Use the keypad,
+type or paste a number to play your current setup with that seed. A complete F1 code
+also sets the built-in map, difficulty, length, mutators, Draft, contest and rival lineup.
+Try `F1-9427-0-0-10-0-1-0-1234` for a Normal Blitz Showdown on Crossroads with Draft and four
+rivals. Review the settings and press Start Run. Random clears a fixed seed.
+
+The results screen offers Same Seed and New Seed for ordinary runs. Copy challenge
+shares the setup of a built-in map. Custom maps need the same map file and a numeric
+seed. Daily challenges retain their own rules. Codes reproduce starting conditions
+with the same game rules and balance files. They contain no player moves or saves.
+
+**Rivals** play the same map and gem rolls on their own boards. Add up to five on the
+New Run page. Click each name to change its skill. Clearing the final wave earns personal
+credit. In solo it also wins the run. Against rivals, only outright first place wins the
+match. Equal scores share a place. If everyone falls in a finite match, nobody wins.
+
+**Showdown** ranks surviving boards by waves cleared, then lives left, then fewer emergency
+powers, then faster combat. Take as long as you like to build. **Last One Standing** plays
+into endless until one board remains. On wave 25 and every five waves after that, new
+Last One Standing runs add 6% of base wave HP and 2% of base speed per stage (speed
+capped at +10%). Escort groups grow from one to four enemies. Air waves keep flying
+escorts. The Run panel shows the next increase.
+
+Fallen boards rank by waves cleared, time survived
+on the final wave and damage dealt. **Race** rewards the fastest finish. Your score is time building
 at 1× plus time fighting in game seconds plus 5 seconds per life lost. Fast-forward
 advances all boards together, so a 60-second wave counts for a minute even if you
 watch it in under two seconds at 32×. No one waits for you. On each round,
 the bots take human-like time to build (pausing stops the clock, but you can't build while
 paused). Your place shows on the HUD, rivals' forges
 and knockouts pop up on the right, and each wave ends with everyone's results.
-Each lineup keeps its own record per map, difficulty and contest: the New Run page shows your
-wins against each rival skill ("vs Amateur 2 of 3 · Expert 1 of 4"), and a win on the results
-screen credits the skills you beat.
+New Run shows your clears, match wins and podiums. The head-to-head totals count each
+opposing board you finished ahead of, even in a second-place finish. Each contest has
+separate standings records for the selected map, difficulty, length and mutators.
 
-**Trophies:** winning a run without mutators earns a medal for that map, difficulty and run
-length (bronze: a win, silver: half your lives or more left, gold: no lives lost). There are
+**Trophies** include medals for clearing a standard run without mutators at each map, difficulty and run
+length. Bronze requires a clear, silver requires at least half your lives and gold requires
+a flawless defense. There are
 54 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
 sound), some counted across all your runs. Both are on the title screen under **Trophies**.
 
@@ -110,6 +150,41 @@ rivals · `Start` menu · `Select` recipe book. In menus the
 stick or D-pad moves the highlight, `A` chooses, `B` goes back. Touching the mouse or trackpad
 switches the on-screen hints back to keyboard and mouse.
 
+## Puzzles & Replays
+
+Open **Puzzles & Replays** on the title screen. **Weekly** rotates through eight
+one-wave puzzles on Mondays at 00:00 UTC. Pick any of them under **All puzzles**.
+You start with two towers, three rocks, an ordered hand of five gems and one life.
+Place all five, then keep, combine or forge. Spend carefully. Kills pay no gold.
+**Retry** restores the exact starting board. Your best clear keeps the most gold.
+
+**Edit copy** changes the built-in maze, wave, starting gold, gem quality and
+the five gems. Select a gem to cycle its type. Use **Playtest** before sharing.
+The editor checks settings and space for the hand. A custom challenge can still
+be impossible. **Copy puzzle** copies a P1 code. To try one, paste
+`P1-0-5-60-1-0-1-0-2-4` into the import box, choose **Import**, then **Playtest**.
+
+**Replays** keeps a local best for each combination of built-in map, difficulty,
+length, mutators, Draft and mode. Solo and Showdown favor lives left, fewer
+powers, then faster combat. Race uses the penalized finish time. When nobody
+clears, surviving more waves wins, then time on the last wave and damage.
+Daily runs, custom maps and optional Endless continuations are excluded.
+
+- **Watch** plays the recorded board. Pause or change speed as usual. Playback
+  stops if a decision fails or a wave ends with different results.
+- **Challenge ghost** starts a scored run on the same seed with the same rules
+  and rival lineup. Compare your results after each wave. Finish a suspended
+  run first. Watching and puzzle play leave a suspended run available.
+- **Copy replay** on results or in the library copies R1 text. Send the entire
+  text to a friend to paste into **Import**. Replays contain the F1 setup,
+  timed decisions and per-wave stats. They require compatible rules and data.
+  Local bests live in `replays-r1.json` alongside your save.
+
+Scroll down on results for wave-by-wave lives, damage and spending. Each column
+uses its own scale. Surviving towers show kills, effective damage, share of run
+damage and DPS averaged across all combat time. Damage from consumed towers
+still counts toward the total.
+
 ## Steam Deck
 
 1. In Desktop Mode, download the AppImage (e.g. into `~/Applications`). Right-click it →
@@ -164,6 +239,7 @@ runs the rules tests and a headless bot through 6 games as a balance check
 
 Debug helpers (debug runs never write records): `FACET3D_MAP=n`, `FACET3D_PLAY=difficulty`
 (skip the title), `FACET3D_WAVE=n` (bot fast-forwards to wave n; `FACET3D_INTO=1` stops mid-wave, `FACET3D_PLACE=n` places n gems),
+`FACET3D_DRAFT=1`, `FACET3D_SEED=9427`, `FACET3D_PIN=0` (zero-based recipe), `FACET3D_SEEDMENU=1` (open the code entry screen),
 `FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_NEWRUN=1` (open the New Run page), `FACET3D_FOCUS=diff|length|contest` (focus that New Run row; use with `FACET3D_NEWRUN=1 FACET3D_PAD=1`), `FACET3D_XMENU=1` (open the controller's X menu),
 `FACET3D_RACE=expert,mazer` (race those rivals; `FACET3D_MODE=last|race` for Last One Standing or a timed Race), `FACET3D_TOAST=id,id` (preview achievement notices), `FACET3D_EDITOR=1`, `FACET_ASSETS=path` (assets folder),
 `FACET3D_SIZE=1280x800` (window size), `FACET3D_DECK=1` (imitate the Steam Deck: 1280x800 at one pixel per point, windowed, handheld layout), `FACET3D_SELECT=gem|special` (select the strongest built tower of that kind), `FACET3D_SETTINGS=1` (open Settings), `FACET3D_UISCALE=1.3`, `FACET3D_PADLOG=1` (print controller buttons), `FACET3D_FAKE_VERSION=0.0.1` (pretend to be old, to test

@@ -78,7 +78,12 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
             // rather than stalling the round.
             let spot = spot.or_else(|| (0..g.grid.len()).map(|i| g.cell_of(i)).find(|&c| g.can_place(c).is_ok()));
             match spot {
-                Some(c) => g.place(c),
+                Some(c) => {
+                    if let Some(offers) = g.draft_offers() {
+                        g.draft_pick = draft_choice(g, skill, seed, c, &offers);
+                    }
+                    g.place(c);
+                },
                 None if g.no_room => g.skip_round(),
                 None => return false,
             }
@@ -753,6 +758,34 @@ impl Ctx {
             late: g.wave >= 14,
         }
     }
+}
+
+/// Evaluate the three choices on this bot's board, at the cell it plans to use.
+fn draft_choice(g: &Game, skill: Skill, seed: u64, c: Cell, offers: &[(usize, usize); 3]) -> usize {
+    let links = g.draft_links(offers);
+    let ctx = Ctx::new(g);
+    let score = |k: usize| {
+        let (gem, tier) = offers[k];
+        let mut t = Tower::new(Kind::Gem(gem), tier, true);
+        let pair = g.placed.iter().any(|&i| g.tower(i).is_some_and(|o| o.kind == t.kind && o.rank == tier));
+        if pair && tier < g.bal.max_tier() {
+            t.rank += 1;
+        }
+        let stats = g.stats(&t);
+        let bonus = match links[k] {
+            Some((_, 1)) => 1e7,
+            Some((_, 2)) => 30.0,
+            _ => 0.0,
+        };
+        match skill {
+            Skill::Amateur => stats.damage * (0.6 + noise(g, seed, k as u64 + 91)),
+            Skill::Mazer => stats.damage + if bonus > 1e6 { bonus } else { 0.0 },
+            Skill::Proficient => raw_dps(&stats) + bonus + if stats.detect && ctx.need_detect { 1e8 } else { 0.0 },
+            Skill::Expert => value_of(g, &t, g.idx(c), &g.route, &ctx) + bonus,
+        }
+    };
+    let scores = [score(0), score(1), score(2)];
+    (0..3).max_by(|&a, &b| scores[a].total_cmp(&scores[b])).unwrap()
 }
 
 /// How much a tower (existing or hypothetical) at cell `i` adds to the defense.

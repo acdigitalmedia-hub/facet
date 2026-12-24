@@ -4,7 +4,9 @@
 // No console window behind the game on Windows (debug builds keep it for logs).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod arcade;
 mod atmosphere;
+mod challenge;
 mod audio;
 mod creatures;
 mod editor;
@@ -59,6 +61,7 @@ pub enum Screen {
 #[derive(Resource)]
 pub struct Sim {
     pub game: Game,
+    pub best: arcade::Library,
     pub scene: SceneState,
     pub screen: Screen,
     pub bal: Balance,
@@ -201,11 +204,12 @@ impl Sim {
     }
 
     /// A new run on the selected map with the New Run page's choices.
-    pub fn start_new(&mut self) {
+    pub fn start_new(&mut self, seed: Option<u64>) {
         let s = &self.save.settings;
         let (diff, muts) = (s.run_diff.min(self.bal.difficulties.len() - 1), s.run_mutators.clone());
         let (lineup, contest) = (race::parse_lineup(&s.run_rivals), s.run_contest);
-        self.start(self.map, diff, self.run_length(), muts, lineup, contest);
+        let rules = challenge::Rules { map: self.map, diff, length: self.run_length(), draft: s.run_draft, mutators: muts, lineup, contest };
+        self.start(rules, seed);
     }
 
     /// The race rivals' skills in the run in progress.
@@ -213,16 +217,19 @@ impl Sim {
         self.rivals.iter().map(|r| r.skill).collect()
     }
 
-    pub fn start(&mut self, map: usize, diff: usize, length: u32, mutators: Vec<Mutator>, lineup: Vec<bot::Skill>, contest: Contest) {
+    pub fn start(&mut self, rules: challenge::Rules, seed: Option<u64>) {
+        let challenge::Rules { map, diff, length, draft, mutators, lineup, contest } = rules;
         self.discard_saved_run();
         Self::seed();
         self.test_map = None;
         self.map = map;
         // A race shares one gem seed between everyone.
-        let seed = (!lineup.is_empty()).then(|| rng::gen_range(1u64, u64::MAX));
-        self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, length, mutators, seed);
+        let seed = seed.unwrap_or_else(|| rng::gen_range(10_000_000u64, 100_000_000));
+        self.game = Game::with_options(self.bal.clone(), self.maps[map].clone(), diff, length, mutators, Some(seed));
+        self.game.draft = draft;
         self.game.set_contest(if lineup.is_empty() { Contest::Showdown } else { contest });
-        self.rivals = race::field(&self.game, &lineup, seed.unwrap_or(0));
+        self.rivals = race::field(&self.game, &lineup, seed);
+        if !self.game.map.custom { self.game.tape = Some(facet_core::game::Tape::default()); }
         self.daily = None;
         self.screen = Screen::Playing;
         self.acc = 0.0;
@@ -246,14 +253,22 @@ impl Sim {
     }
 
     /// Restart whatever kind of run is in progress.
-    pub fn restart(&mut self) {
-        if let Some(m) = self.test_map.clone() {
+    pub fn restart(&mut self, replay: bool) {
+        if let Some(p) = self.game.puzzle {
+            let _ = self.puzzle(p);
+        } else if let Some(player) = &self.game.playback {
+            let _ = self.replay(player.replay.clone(), false);
+        } else if let Some(m) = self.test_map.clone() {
             self.start_test(m);
         } else if self.daily.is_some() {
             self.start_daily();
         } else {
             let (lineup, g) = (self.lineup(), &self.game);
-            self.start(self.map, g.diff, g.length, g.mutators.clone(), lineup, g.contest);
+            let rules = challenge::Rules { map: self.map, diff: g.diff, length: g.length, draft: g.draft,
+                mutators: g.mutators.clone(), lineup, contest: g.contest };
+            let ghost = if replay { g.ghost.clone() } else { Vec::new() };
+            self.start(rules, if replay { g.run_seed } else { None });
+            self.game.ghost = ghost;
         }
     }
 
@@ -329,7 +344,7 @@ impl Sim {
             Some(d) => d.key(),
             None => {
                 let g = &self.game;
-                ui::contest_key(ui::record_key_with(&g.map.name, &g.bal.difficulties[g.diff].name, ui::length_tag(&g.bal, g.length), &g.mutators), g.contest == Contest::LastStanding)
+                ui::contest_key(ui::record_key_with(&g.map.name, &g.bal.difficulties[g.diff].name, ui::length_tag(&g.bal, g.length), &g.mutators), g.contest == Contest::LastStanding, g.draft)
             }
         }
     }
@@ -612,6 +627,7 @@ fn main() {
     let mut sim = Sim {
         game,
         scene: SceneState::default(),
+        best: arcade::library(),
         screen: Screen::Title,
         bal,
         maps,
@@ -677,7 +693,14 @@ fn main() {
             Ok("race") => Contest::Race,
             _ => Contest::Showdown,
         };
-        sim.start(map, d, length, Vec::new(), lineup, contest);
+        let draft = std::env::var_os("FACET3D_DRAFT").is_some();
+        let seed = std::env::var("FACET3D_SEED").ok().and_then(|s| s.parse().ok());
+        sim.start(challenge::Rules { map, diff: d, length, draft, mutators: Vec::new(), lineup, contest }, seed);
+        if let Some(p) = std::env::var("FACET3D_PUZZLE").ok().and_then(|s| s.parse::<usize>().ok())
+            .and_then(|i| facet_core::game::Puzzle::SET.get(i).copied()) {
+            let _ = sim.puzzle(p);
+        }
+        sim.game.pinned = std::env::var("FACET3D_PIN").ok().and_then(|s| s.parse::<usize>().ok()).filter(|&r| r < sim.bal.recipes.len());
         if let Some(n) = std::env::var("FACET3D_WAVE").ok().and_then(|v| v.parse::<u32>().ok()) {
             let Sim { game: g, rivals, .. } = &mut sim;
             // FACET3D_SKILL=expert: which bot plays the fast-forward (proficient by default).
@@ -722,6 +745,14 @@ fn main() {
                 }
             }
         }
+    }
+
+    // Preview the first local replay using the same launch paths as the library.
+    let ghost = std::env::var_os("FACET3D_GHOST").is_some();
+    if (ghost || std::env::var_os("FACET3D_WATCH").is_some()) && !run::enabled(sim.debug)
+        && let Some(replay) = sim.best.values().next().cloned()
+    {
+        if let Err(e) = sim.replay(replay, ghost) { eprintln!("Replay preview: {e}"); }
     }
 
     App::new()
@@ -833,6 +864,16 @@ fn setup(
 
 /// Keyboard shortcuts (the egui panel handles its own buttons).
 fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
+    if st.arcade.open {
+        if input.just_pressed(KeyCode::Escape) { st.arcade.open = false; }
+        return;
+    }
+    if st.seed_open {
+        if input.just_pressed(KeyCode::Escape) {
+            st.seed_open = false;
+        }
+        return;
+    }
     if sim.screen == Screen::Editor || st.typing {
         return;
     }
@@ -943,7 +984,10 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     // Tab / Shift+Tab: next / previous tower (this round's new gems while choosing).
     if input.just_pressed(KeyCode::Tab) {
         let back = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
-        g.cycle_selection(if back { -1 } else { 1 });
+        let dir = if back { -1 } else { 1 };
+        if !st.book && !g.cycle_draft(dir) {
+            g.cycle_selection(dir);
+        }
     }
     if let Some(sel) = g.selected {
         if input.just_pressed(KeyCode::KeyT)
@@ -1174,10 +1218,24 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     if sim.screen != Screen::Playing {
         return;
     }
-    let debug = sim.debug || sim.test_map.is_some();
+    let debug = sim.debug || sim.test_map.is_some() || sim.game.exhibition();
+    if !sim.debug && !st.run_won && !st.run_ended && matches!(sim.game.phase, Phase::Victory | Phase::GameOver) {
+        if let Some(puzzle) = sim.game.puzzle && sim.game.phase == Phase::Victory {
+            st.run_won = true;
+            let left = sim.game.gold;
+            let best = sim.save.puzzles.entry(puzzle.code()).or_insert(0);
+            *best = (*best).max(left);
+            sim.save.store();
+        } else if !debug && sim.daily.is_none() {
+            sim.capture();
+        }
+    }
     if sim.watch.is_none() {
         for e in &sim.game.events {
-            audio.event(e, &sim.game);
+            // Rival clears can be decided several frames after the final wave.
+            if sim.rivals.is_empty() || !matches!(e, Event::Victory) {
+                audio.event(e, &sim.game);
+            }
             st.effect(e);
         }
     } else {
@@ -1185,7 +1243,10 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         // ending, lives lost); everything else you hear and feel is the board on screen.
         let headline = |e: &Event| matches!(e, Event::GateWarning | Event::Leak { .. } | Event::WaveStart { .. } | Event::WaveClear | Event::Victory | Event::Defeat);
         for e in sim.game.events.iter().filter(|e| headline(e)) {
-            audio.event(e, &sim.game);
+            // Rival clears can be decided several frames after the final wave.
+            if sim.rivals.is_empty() || !matches!(e, Event::Victory) {
+                audio.event(e, &sim.game);
+            }
             st.effect(e);
         }
         if let Some(g) = sim.watched().and_then(|r| r.game()) {
@@ -1230,9 +1291,12 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         st.race_checked = true;
         trigger = true;
         if won {
-            race_won = Some(trophy::RaceWin { contest: sim.game.contest, rivals: skills.clone() });
+            race_won = Some(trophy::RaceWin { contest: sim.game.contest, rivals: skills });
         }
-        settled = Some((won, skills));
+        if sim.game.phase == Phase::Victory {
+            audio.event(if won { &Event::Victory } else { &Event::WaveClear }, &sim.game);
+        }
+        settled = Some(race::standings("You", &sim.game, &sim.rivals));
     }
     let builtin = sim.test_map.is_none() && sim.maps.iter().any(|m| !m.custom && m.name == sim.game.map.name);
     let custom_map = sim.test_map.is_none() && sim.daily.is_none() && sim.maps.iter().any(|m| m.custom && m.name == sim.game.map.name);
@@ -1246,8 +1310,8 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         if trophy::tally(save, &g.events) {
             save.store();
         }
-        if let Some((won, skills)) = &settled {
-            save.record_rivals(&key, skills, *won);
+        if let Some(rows) = &settled {
+            save.record_contest(&key, g.contest, rows);
         }
         if g.phase == Phase::Victory && !st.run_won {
             st.run_won = true;
@@ -1283,6 +1347,7 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     let g = &sim.game;
     // Saved runs: save at the start of every round; drop the save once the run is over.
     let (resumable, round_start, wave) = (run::resumable(g), g.phase == Phase::Build && g.placed.is_empty() && g.wave > 0, g.wave);
+    if g.exhibition() { return; }
     if !resumable {
         sim.forget_saved_run();
     } else if round_start && st.autosaved != Some(wave) {
@@ -1478,7 +1543,7 @@ fn hover(
     mut audio: ResMut<Audio>,
 ) {
     st.hover = None;
-    if sim.screen != Screen::Playing {
+    if sim.screen != Screen::Playing || sim.game.playback.is_some() {
         return;
     }
     let (Ok(window), Ok((camera, ct))) = (window.single(), cam.single()) else { return };

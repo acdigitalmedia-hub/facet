@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Record {
     pub runs: u32,
+    /// Historical JSON field for personal clears, including lower placements.
     pub wins: u32,
     /// Most waves cleared in a single run (including endless waves).
     pub best_cleared: u32,
@@ -20,6 +21,17 @@ pub struct Record {
     /// Settled contests per rival skill (`Skill::name()`), each skill once per contest.
     #[serde(default)]
     pub rivals: BTreeMap<String, RivalCount>,
+    /// Per contest, separate from historical whole-field totals.
+    #[serde(default)]
+    pub contests: BTreeMap<String, ContestRecord>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct ContestRecord {
+    pub played: u32,
+    pub wins: u32,
+    pub podiums: u32,
+    pub opponents: BTreeMap<String, RivalCount>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq)]
@@ -90,6 +102,7 @@ pub struct Settings {
     /// The last New Run choices: difficulty, run length (0 = default) and mutators.
     pub run_diff: usize,
     pub run_length: u32,
+    pub run_draft: bool,
     pub run_mutators: Vec<crate::game::Mutator>,
     /// Race opponents from before lineups (1–3: one of that skill, 4: one of each). Moved
     /// into `run_rivals` when the save loads.
@@ -121,6 +134,7 @@ impl Default for Settings {
             confirm_place: false,
             run_diff: 0,
             run_length: 0,
+            run_draft: false,
             run_mutators: Vec::new(),
             run_race: 0,
             run_rivals: Vec::new(),
@@ -135,6 +149,9 @@ pub struct Save {
     pub sfx: bool,
     /// Keyed by "map / difficulty".
     pub records: HashMap<String, Record>,
+    /// Most gold retained on a leak-free clear, keyed by the complete puzzle code.
+    #[serde(default)]
+    pub puzzles: HashMap<String, u32>,
     #[serde(default)]
     pub settings: Settings,
     /// Achievements (medals come from the records).
@@ -144,7 +161,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Save {
-        Save { music: true, sfx: true, records: HashMap::new(), settings: Settings::default(), trophies: Default::default() }
+        Save { music: true, sfx: true, records: HashMap::new(), puzzles: HashMap::new(), settings: Settings::default(), trophies: Default::default() }
     }
 }
 
@@ -226,6 +243,7 @@ impl Save {
             music: m.remove("music").and_then(|v| v.as_bool()).unwrap_or(d.music),
             sfx: m.remove("sfx").and_then(|v| v.as_bool()).unwrap_or(d.sfx),
             records: field(&mut m, "records"),
+            puzzles: field(&mut m, "puzzles"),
             settings: field(&mut m, "settings"),
             trophies: field(&mut m, "trophies"),
         })
@@ -275,8 +293,32 @@ impl Save {
         better
     }
 
-    /// Records a settled contest against `rivals`: each distinct skill gets a race, and a win when `won`.
-    pub fn record_rivals(&mut self, key: &str, rivals: &[crate::bot::Skill], won: bool) {
+    /// Record each opposing board independently, including multiple bots of one skill.
+    pub fn record_contest(&mut self, key: &str, contest: crate::game::Contest, rows: &[crate::race::Standing]) {
+        use crate::race::{Outcome, outcome, rank};
+        let result = outcome(rows, contest);
+        if rows.len() < 2 || result == Outcome::Pending {
+            return;
+        }
+        let record = self.records.entry(key.to_string()).or_default();
+        let scores = record.contests.entry(contest.name().into()).or_default();
+        let (place, _) = rank(rows);
+        scores.played += 1;
+        scores.wins += u32::from(result == Outcome::Victory);
+        scores.podiums += u32::from(place <= 3 && result != Outcome::Defeated);
+        for row in rows {
+            if let Some(skill) = row.skill {
+                let c = scores.opponents.entry(skill.name().into()).or_default();
+                c.races += 1;
+                c.wins += u32::from(place < row.place);
+            }
+        }
+        self.store();
+    }
+
+    /// Recreate the old whole-field format in compatibility tests only.
+    #[cfg(test)]
+    fn record_rivals(&mut self, key: &str, rivals: &[crate::bot::Skill], won: bool) {
         let r = self.records.entry(key.to_string()).or_default();
         let names: std::collections::BTreeSet<&str> = rivals.iter().map(|s| s.name()).collect();
         for n in names {
@@ -289,7 +331,7 @@ impl Save {
         self.store();
     }
 
-    /// Records a run ending in defeat. `counted` is false when the run was already
+    /// Records a run ending in defeat. `counted` is true when the run was already
     /// counted by a win (an endless run after victory). Returns true if it's a new best.
     pub fn record_end(&mut self, difficulty: &str, cleared: u32, counted: bool) -> bool {
         let r = self.records.entry(difficulty.to_string()).or_default();
@@ -353,6 +395,7 @@ mod tests {
         let b = s.record("The Coil / Hard · 40 waves");
         assert_eq!((b.runs, b.wins, b.best_cleared, b.best_win_lives, b.best_race), (3, 0, 27, None, None));
         assert!(a.rivals.is_empty() && b.rivals.is_empty());
+        assert!(a.contests.is_empty() && b.contests.is_empty());
     }
 
     #[test]

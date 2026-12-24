@@ -98,21 +98,21 @@ const fn h(id: &'static str, name: &'static str, desc: &'static str) -> Achievem
 
 pub const ALL: &[Achievement] = &[
     // Winning
-    e("first_win", "First Light", "Win a run."),
-    m("flawless", "Flawless", "Win a run without losing a life."),
-    m("hard", "Hardened", "Win on Hard."),
-    h("nightmare", "Nightmare's End", "Win on Nightmare."),
-    h("unbreakable", "Unbreakable", "Win on Nightmare without losing a life."),
-    m("long", "The Long Road", "Win a run of 40 waves or more."),
-    h("by_a_thread", "By a Thread", "Win a run with exactly 1 life left."),
-    m("stone", "Set in Stone", "Win without removing a rock."),
-    m("purist", "Purist", "Win without forging a special tower."),
-    h("minimalist", "Less Is More", "Win with 10 or fewer towers on the board."),
-    m("team_effort", "Team Effort", "Win with no single tower dealing more than a quarter of the damage."),
-    h("one_gem_army", "One-Gem Army", "Win a run of 40 waves or more where one tower dealt over 60% of the damage."),
-    e("mutated", "Twisted Rules", "Win with a mutator on."),
-    h("rule_breaker", "Rule Breaker", "Win with three or more mutators on."),
-    m("architect", "Architect", "Win on a map you made in the editor."),
+    e("first_win", "First Light", "Clear a run."),
+    m("flawless", "Flawless", "Clear a run without losing a life."),
+    m("hard", "Hardened", "Clear a run on Hard."),
+    h("nightmare", "Nightmare's End", "Clear a run on Nightmare."),
+    h("unbreakable", "Unbreakable", "Clear a run on Nightmare without losing a life."),
+    m("long", "The Long Road", "Clear a run of 40 waves or more."),
+    h("by_a_thread", "By a Thread", "Clear a run with exactly 1 life left."),
+    m("stone", "Set in Stone", "Clear a run without removing a rock."),
+    m("purist", "Purist", "Clear a run without forging a special tower."),
+    h("minimalist", "Less Is More", "Clear at least 20 waves with 10 or fewer towers on the board."),
+    m("team_effort", "Team Effort", "Clear a run with no single tower dealing more than a quarter of the damage."),
+    h("one_gem_army", "One-Gem Army", "Clear a run of 40 waves or more where one tower dealt over 60% of the damage."),
+    e("mutated", "Twisted Rules", "Clear a run with a mutator on."),
+    h("rule_breaker", "Rule Breaker", "Clear a run with three or more mutators on."),
+    m("architect", "Architect", "Clear a run on a map you made in the editor."),
     // Towers
     e("forge", "Forged in Fire", "Forge a special tower."),
     m("ascend", "Ascended", "Forge an ascended special tower (one made from other specials)."),
@@ -147,15 +147,15 @@ pub const ALL: &[Achievement] = &[
     m("giant_slayer", "Giant Slayer", "Defeat 25 bosses across all your runs."),
     m("veteran", "Veteran", "Clear 250 waves across all your runs."),
     // Modes
-    e("daily", "Daily Ritual", "Win a daily challenge."),
-    m("devotee", "Devotee", "Win 7 daily challenges."),
+    e("daily", "Daily Ritual", "Clear a daily challenge."),
+    m("devotee", "Devotee", "Clear 7 daily challenges."),
     m("racer", "Photo Finish", "Finish first in a race against the Expert."),
     h("grand_prix", "Grand Prix", "Finish first in a race against five rivals."),
     m("last_standing", "Last One Standing", "Be the last one standing against three or more rivals."),
     m("fast_lane", "Fast Lane", "Win a Race against three or more rivals."),
     h("survivor", "Sole Survivor", "Win Last One Standing against five Expert rivals."),
     // Medals
-    m("cartographer", "Cartographer", "Win on every built-in map."),
+    m("cartographer", "Cartographer", "Clear every built-in map."),
     m("gold_medal", "Gold Standard", "Earn a gold medal."),
     h("golden_atlas", "Golden Atlas", "Earn a gold medal on every built-in map."),
     // Odds and ends
@@ -274,7 +274,7 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
         if g.lives == 1 {
             hit.push("by_a_thread");
         }
-        if towers().count() <= 10 {
+        if g.length >= 20 && towers().count() <= 10 {
             hit.push("minimalist");
         }
         let total = g.stats.damage as f32;

@@ -198,7 +198,7 @@ pub fn gamepad(
         return;
     }
 
-    if sim.watch.is_some() {
+    if sim.watch.is_some() || sim.game.playback.is_some() {
         watching(&mut sim, &mut st, &mut rig, pressed, left, right, trig(B::LeftTrigger2) - trig(B::RightTrigger2), dpad, &mut pad, dt);
         return;
     }
@@ -253,7 +253,9 @@ pub fn gamepad(
 
     // LB / RB: jump between towers (this round's new gems while choosing).
     let cycle = if pressed(B::RightTrigger) { 1 } else if pressed(B::LeftTrigger) { -1 } else { 0 };
-    if cycle != 0
+    if cycle != 0 && g.cycle_draft(cycle) {
+        audio.click();
+    } else if cycle != 0
         && let Some(i) = g.cycle_selection(cycle)
     {
         cur = (i as i32 % w, i as i32 / w);
@@ -423,6 +425,16 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
         pad.nav.scroll = right.y * 900.0 * dt;
     }
     let playing = sim.screen == Screen::Playing;
+    if !playing && st.arcade.open {
+        if pressed(B::East) { st.arcade.open = false; }
+        return;
+    }
+    if !playing && st.seed_open {
+        if pressed(B::East) {
+            st.seed_open = false;
+        }
+        return;
+    }
     if pressed(B::East) {
         if !playing {
             if st.page.is_some() {

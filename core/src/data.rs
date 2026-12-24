@@ -346,6 +346,8 @@ pub struct WaveDefs {
     /// Run lengths offered on the title screen. The first is the default.
     #[serde(default)]
     pub lengths: Vec<u32>,
+    #[serde(default)]
+    pub blitz_sequence: Vec<String>,
     /// 0-based wave where HP growth starts easing from `hp_growth` toward `hp_growth_late`...
     #[serde(default)]
     pub ease_from: u32,
@@ -399,6 +401,8 @@ pub struct Balance {
     #[serde(skip)]
     pub wave_kinds: Vec<usize>,
     #[serde(skip)]
+    pub blitz_kinds: Vec<usize>,
+    #[serde(skip)]
     pub long_kinds: Vec<usize>,
     #[serde(skip)]
     pub endless_kinds: Vec<usize>,
@@ -406,6 +410,8 @@ pub struct Balance {
     #[serde(skip)]
     pub late_kinds: Vec<Vec<(usize, u32)>>,
 }
+
+pub const BLITZ: u32 = 10;
 
 impl Balance {
     pub fn load() -> (Balance, Option<String>) {
@@ -452,6 +458,7 @@ impl Balance {
         b.recipes = recipes;
         let kinds = &b.waves.kinds;
         let kind_idx = |name: &str| kinds.iter().position(|k| k.name == name).ok_or(format!("unknown wave kind '{name}'"));
+        b.blitz_kinds = b.waves.blitz_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.wave_kinds = b.waves.sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.long_kinds = b.waves.long_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.endless_kinds = b.waves.endless_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
@@ -506,7 +513,11 @@ impl Balance {
         if b.waves.lengths.is_empty() {
             b.waves.lengths = vec![b.wave_kinds.len() as u32];
         }
-        if let Some(l) = b.waves.lengths.iter().find(|&&l| l < b.wave_kinds.len() as u32 || l > most) {
+        if b.waves.lengths.contains(&BLITZ) && (b.blitz_kinds.len() != BLITZ as usize
+            || ![4, 9].iter().all(|&i| b.waves.kinds[b.blitz_kinds[i]].boss)) {
+            return Err("Blitz requires 10 waves with bosses on waves 5 and 10".into());
+        }
+        if let Some(l) = b.waves.lengths.iter().find(|&&l| l != BLITZ && (l < b.wave_kinds.len() as u32 || l > most)) {
             return Err(format!("run length {l} needs {} to {most} waves", b.wave_kinds.len()));
         }
         Ok(b)
@@ -540,6 +551,9 @@ impl Balance {
 
     fn single_kind(&self, w: u32, length: u32) -> usize {
         let (w, length) = (w as usize, length as usize);
+        if length == BLITZ as usize && !self.blitz_kinds.is_empty() {
+            return self.blitz_kinds.get(w).copied().unwrap_or_else(|| self.endless_kinds[(w - length) % self.endless_kinds.len()]);
+        }
         let main = self.wave_kinds.len();
         if w < main {
             self.wave_kinds[w]

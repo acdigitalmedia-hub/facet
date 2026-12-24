@@ -45,6 +45,7 @@ pub fn enabled(debug: bool) -> bool {
 
 /// Is this run worth saving (in progress, not a finished game)?
 pub fn resumable(g: &Game) -> bool {
+    if g.exhibition() { return false; }
     match g.phase {
         Phase::GameOver => false,
         Phase::Victory => g.endless,
@@ -102,6 +103,7 @@ pub fn summary(g: &Game, daily: &Option<Daily>, rivals: &[RivalSave]) -> Summary
         Some(d) => format!("Daily challenge ({})", d.date),
         None => format!("{} · {diff}", g.map.name),
     };
+    let title = if g.draft { format!("{title} · Draft") } else { title };
     let title = if rivals.is_empty() { title } else { format!("{title} · race") };
     let wave = if g.endless { format!("Endless wave {}", g.wave + 1) } else { format!("Wave {}/{}", g.wave + 1, g.wave_count()) };
     Summary { title, detail: format!("{wave} · {} lives · {} gold", g.lives, g.gold) }

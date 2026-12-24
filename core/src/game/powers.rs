@@ -100,12 +100,14 @@ impl Game {
 
     /// Casts a power. Returns false (with a message) if it can't be used now.
     pub fn use_power(&mut self, p: Power) -> bool {
+        if self.playback.is_some() { return false; }
         if let Some(why) = self.power_blocked(p) {
             self.flash(why);
             self.events.push(Event::Error);
             return false;
         }
-        self.gold -= self.power_price(p);
+        self.log(super::Decision::Cast(p));
+        self.spend(self.power_price(p));
         // (A run saved mid-wave by an older version has no list yet.)
         self.powers_used.resize(Power::ALL.len(), false);
         self.powers_used[p.index()] = true;

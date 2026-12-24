@@ -44,6 +44,11 @@ pub struct Status {
     pub damage: f64,
     /// Specials forged this run.
     pub forged: u32,
+    pub powers: u32,
+    pub path: usize,
+    pub spent: Option<u32>,
+    /// Fixed simulation ticks, independent of thinking time and playback speed.
+    pub combat_ticks: u64,
     /// Game clock (seconds), and the race time once every wave is cleared (lives lost add
     /// [`crate::game::LIFE_PENALTY`] each).
     pub clock: f32,
@@ -66,6 +71,10 @@ impl Status {
             survived: g.stats.wave_time,
             damage: g.stats.damage,
             forged: g.stats.forged,
+            powers: g.stats.powers,
+            path: g.route.len(),
+            spent: g.stats.gold_spent,
+            combat_ticks: ((g.stats.clock - g.stats.build_time) / STEP as f64).round() as u64,
             clock: g.stats.clock as f32,
             build_time: g.stats.build_time as f32,
             life_penalty: g.stats.lives_lost as f32 * crate::game::LIFE_PENALTY,
@@ -382,7 +391,9 @@ fn round_pace(skill: Skill, seed: u64, g: &Game) -> f32 {
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^= x >> 32;
     let vary = 0.75 + (x % 1000) as f32 / 1000.0 * 0.5;
-    (g.placed.len() as f32 * place + keep) * vary
+    // Give rivals a decision budget for each three-way choice as well as placement.
+    let pick = if g.draft { keep * 0.5 } else { 0.0 };
+    (g.placed.len() as f32 * (place + pick) + keep) * vary
 }
 
 /// The names of the specials on a board.
@@ -445,6 +456,8 @@ pub fn field(start: &Game, skills: &[Skill], seed: u64) -> Vec<Rival> {
 /// One line of the standings.
 #[derive(Clone, Debug)]
 pub struct Standing {
+    /// Shared places use competition ranking (1, 1, 3).
+    pub place: usize,
     pub name: String,
     /// The rival's skill (None for the player).
     pub skill: Option<Skill>,
@@ -454,58 +467,91 @@ pub struct Standing {
     pub playing: bool,
 }
 
-/// Everyone ranked. Players still in the race come first, by lives, then waves cleared (a
-/// long maze makes a wave take longer, so a rival can briefly trail by a wave without doing
-/// worse). Players who ran out of lives follow, by how far they got; two who fell on the
-/// same wave are split by who held it longer, then by damage dealt.
+/// Live standings. Only compare combat times once both boards have cleared the run.
 pub fn standings(player_name: &str, player: &Game, rivals: &[Rival]) -> Vec<Standing> {
     let p = Status::of(player);
     // In Last One Standing nobody is done until they're out.
     let last = player.contest == Contest::LastStanding;
-    let mut v: Vec<Standing> = vec![Standing { name: player_name.into(), skill: None, player: true, status: p, playing: !p.out && (last || !p.won) }];
+    let mut v: Vec<Standing> = vec![Standing { place: 0, name: player_name.into(), skill: None, player: true, status: p, playing: !p.out && (last || !p.won) }];
     for r in rivals {
-        v.push(Standing { name: r.name.clone(), skill: Some(r.skill), player: false, status: r.status(), playing: !r.finished() });
+        v.push(Standing { place: 0, name: r.name.clone(), skill: Some(r.skill), player: false, status: r.status(), playing: !r.finished() });
     }
-    let race = player.contest == Contest::Race;
-    v.sort_by(|a, b| order(a, b, race));
+    v.sort_by(|a, b| order(&a.status, &b.status, player.contest));
+    for i in 0..v.len() {
+        v[i].place = if i > 0 && order(&v[i - 1].status, &v[i].status, player.contest).is_eq() {
+            v[i - 1].place
+        } else {
+            i + 1
+        };
+    }
     v
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Outcome {
+    Pending,
+    Victory,
+    Placed { place: usize, joint: bool },
+    Defeated,
+}
+
+/// A clear earns personal credit. Only a sole first place wins a contest.
+pub fn outcome(rows: &[Standing], contest: Contest) -> Outcome {
+    let Some(me) = rows.iter().find(|s| s.player) else { return Outcome::Pending };
+    if rows.iter().any(|s| s.playing && !(s.player && contest == Contest::LastStanding)) {
+        return Outcome::Pending;
+    }
+    let joint = rows.iter().any(|s| !s.player && s.place == me.place);
+    if me.place == 1 && !joint && (me.status.won && !me.status.out || contest == Contest::LastStanding) {
+        Outcome::Victory
+    } else if me.status.out {
+        Outcome::Defeated
+    } else {
+        Outcome::Placed { place: me.place, joint }
+    }
 }
 
 /// A settled contest: `Some((player came first, the rivals' skills))` once the player is done
 /// (or Last One Standing) and every rival has finished; None while it's still going.
 pub fn settle(player: &Game, rivals: &[Rival]) -> Option<(bool, Vec<Skill>)> {
+    // An optional endless continuation can be saved and resumed. Its original match
+    // already settled before the player chose Endless.
+    if player.endless && player.contest != Contest::LastStanding {
+        return None;
+    }
     let done = matches!(player.phase, Phase::GameOver | Phase::Victory) || player.contest == Contest::LastStanding;
     if rivals.is_empty() || !done || !rivals.iter().all(|r| r.finished()) {
         return None;
     }
-    let won = standings("You", player, rivals).first().is_some_and(|s| s.player);
+    let won = outcome(&standings("You", player, rivals), player.contest) == Outcome::Victory;
     Some((won, rivals.iter().map(|r| r.skill).collect()))
 }
 
-/// Who ranks higher (see [`standings`]). In a race, finishers come first, fastest first.
-fn order(a: &Standing, b: &Standing, race: bool) -> std::cmp::Ordering {
-    let (x, y) = (&a.status, &b.status);
-    let done = |s: &Status| race && !s.out && s.time.is_some();
-    done(y)
-        .cmp(&done(x))
-        .then_with(|| match (done(x), x.time, y.time) {
-            (true, Some(p), Some(q)) => p.total_cmp(&q),
-            _ => std::cmp::Ordering::Equal,
-        })
-        .then(x.out.cmp(&y.out))
-        .then_with(|| {
-            if x.out {
-                y.cleared.cmp(&x.cleared).then(y.survived.total_cmp(&x.survived)).then(y.damage.total_cmp(&x.damage))
-            } else {
-                y.lives.cmp(&x.lives).then(y.cleared.cmp(&x.cleared))
-            }
-        })
-        .then(b.player.cmp(&a.player))
+fn order(x: &Status, y: &Status, contest: Contest) -> std::cmp::Ordering {
+    if x.out || y.out {
+        return x.out.cmp(&y.out)
+            .then(y.cleared.cmp(&x.cleared))
+            .then(y.survived.total_cmp(&x.survived))
+            .then(y.damage.total_cmp(&x.damage));
+    }
+    if contest == Contest::Race {
+        match (x.time, y.time) {
+            (Some(p), Some(q)) => return p.total_cmp(&q),
+            (Some(_), None) => return std::cmp::Ordering::Less,
+            (None, Some(_)) => return std::cmp::Ordering::Greater,
+            (None, None) => {}
+        }
+    }
+    if contest == Contest::Showdown {
+        let score = y.cleared.cmp(&x.cleared).then(y.lives.cmp(&x.lives)).then(x.powers.cmp(&y.powers));
+        return if x.won && y.won { score.then(x.combat_ticks.cmp(&y.combat_ticks)) } else { score };
+    }
+    y.lives.cmp(&x.lives).then(y.cleared.cmp(&x.cleared))
 }
 
 /// The player's place (1-based) and the field size.
 pub fn rank(rows: &[Standing]) -> (usize, usize) {
-    (rows.iter().position(|s| s.player).map_or(0, |k| k + 1), rows.len())
+    (rows.iter().find(|s| s.player).map_or(0, |s| s.place), rows.len())
 }
 
 /// "1st", "2nd", ...
@@ -626,7 +672,64 @@ mod tests {
         }
     }
 
-    /// A settled contest reports win or loss once, and feeds the per-skill rival records.
+    #[test]
+    fn showdown_scores_clears_places_and_individual_opponents() {
+        let mut player = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(0), 0, 20, vec![], Some(9));
+        let mut rivals = field(&player, &[Skill::Expert, Skill::Expert, Skill::Mazer], 5);
+        player.phase = Phase::Victory;
+        player.wave = 20;
+        player.lives = 18;
+        player.stats.clock = 260.0;
+        player.stats.build_time = 200.0;
+        let mut save = crate::save::Save::default();
+        let rows = standings("You", &player, &rivals);
+        assert_eq!(outcome(&rows, player.contest), Outcome::Pending);
+        save.record_contest("k", player.contest, &rows);
+        assert!(save.record("k").contests.is_empty());
+        let base = Status::of(&player);
+        rivals[0].status = Status { lives: 19, powers: 2, ..base };
+        rivals[1].status = Status { combat_ticks: 1, powers: 1, ..base };
+        rivals[2].status = Status { combat_ticks: base.combat_ticks + 1, ..base };
+        let rows = standings("You", &player, &rivals);
+        assert_eq!(outcome(&rows, player.contest), Outcome::Placed { place: 2, joint: false });
+        assert_eq!(rows[2].skill, Some(Skill::Mazer));
+        assert!(!settle(&player, &rivals).unwrap().0);
+        save.record_win("k", player.lives, 20);
+        save.record_contest("k", player.contest, &rows);
+        let rec: crate::save::Record = serde_json::from_str(&serde_json::to_string(&save.record("k")).unwrap()).unwrap();
+        let scores = &rec.contests["Showdown"];
+        assert_eq!((rec.wins, scores.played, scores.wins, scores.podiums), (1, 1, 0, 1));
+        assert_eq!((scores.opponents["Expert"].races, scores.opponents["Expert"].wins), (2, 1));
+        assert_eq!(scores.opponents["Mazer"].wins, 1);
+        rivals[0].status = Status { clock: 60.0, build_time: 0.0, ..base };
+        let rows = standings("You", &player, &rivals);
+        assert_eq!(outcome(&rows, player.contest), Outcome::Placed { place: 1, joint: true });
+        assert_eq!(rows.iter().map(|r| r.place).collect::<Vec<_>>(), [1, 1, 3, 4]);
+        assert!(!settle(&player, &rivals).unwrap().0);
+        player.stats.clock -= STEP as f64;
+        assert!(settle(&player, &rivals).unwrap().0);
+        player.continue_endless();
+        player.phase = Phase::GameOver;
+        assert!(settle(&player, &rivals).is_none());
+    }
+
+    #[test]
+    fn equal_race_times_share_first_and_no_finish_is_no_win() {
+        let mut player = Game::with_options(Balance::load().0, MapDef::load_all().0.remove(0), 0, 10, vec![], Some(9));
+        player.contest = Contest::Race;
+        let mut rivals = field(&player, &[Skill::Expert], 5);
+        player.phase = Phase::Victory;
+        player.stats.finish = Some(60.0);
+        rivals[0].status = Status { lives: 10, ..Status::of(&player) };
+        assert!(!settle(&player, &rivals).unwrap().0);
+        player.phase = Phase::GameOver;
+        player.wave = 8;
+        rivals[0].status = Status { out: true, cleared: 7, ..Default::default() };
+        assert_eq!(outcome(&standings("You", &player, &rivals), Contest::Race), Outcome::Defeated);
+        assert!(!settle(&player, &rivals).unwrap().0);
+    }
+
+    /// Settled Race and Last One Standing results feed their own records.
     #[test]
     fn settle_reports_and_records() {
         let (bal, _) = Balance::load();
@@ -649,9 +752,9 @@ mod tests {
             let (won, skills) = settle(&player, &rivals).expect("settled");
             assert!(!won);
             assert_eq!(skills, vec![Skill::Amateur, Skill::Expert]);
-            save.record_rivals(key, &skills, won);
+            save.record_contest(key, contest, &standings("You", &player, &rivals));
             for s in [Skill::Amateur, Skill::Expert] {
-                let c = save.record(key).rivals[s.name()];
+                let c = save.record(key).contests[contest.name()].opponents[s.name()];
                 assert_eq!((c.races, c.wins), (1, 0), "{contest:?} loss");
             }
             // Won: the player cleared every wave; the rivals are out.
@@ -662,11 +765,14 @@ mod tests {
                 player.wave = 20;
                 player.phase = Phase::Build;
             }
-            let (won, skills) = settle(&player, &rivals).expect("settled");
+            let (won, _) = settle(&player, &rivals).expect("settled");
             assert!(won, "{contest:?} win");
-            save.record_rivals(key, &skills, won);
+            save.record_contest(key, contest, &standings("You", &player, &rivals));
+            let rec = save.record(key);
+            let scores = &rec.contests[contest.name()];
+            assert_eq!((scores.played, scores.wins, scores.podiums), (2, 1, 1));
             for s in [Skill::Amateur, Skill::Expert] {
-                let c = save.record(key).rivals[s.name()];
+                let c = save.record(key).contests[contest.name()].opponents[s.name()];
                 assert_eq!((c.races, c.wins), (2, 1), "{contest:?} win");
             }
         }
@@ -727,10 +833,10 @@ mod tests {
     #[test]
     fn tiebreak_on_the_same_wave() {
         let out = |survived: f32, damage: f64| Status { cleared: 30, wave: 31, out: true, survived, damage, ..Default::default() };
-        let mk = |name: &str, status| Standing { name: name.into(), skill: Some(Skill::Expert), player: false, status, playing: false };
+        let mk = |name: &str, status| Standing { place: 0, name: name.into(), skill: Some(Skill::Expert), player: false, status, playing: false };
         let mut v = vec![mk("a", out(10.0, 900.0)), mk("b", out(25.0, 100.0)), mk("c", out(10.0, 950.0))];
         v.push(mk("d", Status { cleared: 28, wave: 29, lives: 3, ..Default::default() }));
-        v.sort_by(|a, b| order(a, b, false));
+        v.sort_by(|a, b| order(&a.status, &b.status, Contest::LastStanding));
         let order: Vec<&str> = v.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(order, ["d", "b", "c", "a"], "still playing first, then by time held, then damage");
         assert_eq!(ordinal(1), "1st");

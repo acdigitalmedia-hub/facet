@@ -164,6 +164,7 @@ impl Forecaster {
                     }
                 }
             }
+            if copy.puzzle.is_some() { return; }
             for wave in from + 1..from + AHEAD {
                 if cancel.load(Ordering::Relaxed) || (!copy.endless && wave >= copy.length) {
                     break;

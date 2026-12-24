@@ -1285,7 +1285,11 @@
       "Imps",
       "Hydra"
     ],
-    "lengths": [20, 30, 40, 50],
+    "lengths": [20, 30, 40, 50, 10],
+    "blitz_sequence": [
+      "Grunts", "Runners", "Swarm", "Flyers", "Juggernaut",
+      "Menders", "Armored", "Flyers", "Imps", "Hydra"
+    ],
     "ease_from": 20,
     "ease_waves": 3,
     "long_sequence": [
