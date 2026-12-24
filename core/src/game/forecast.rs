@@ -77,6 +77,7 @@ impl Game {
             run_seed: self.run_seed,
             draft: self.draft,
             draft_pick: self.draft_pick,
+            expedition: self.expedition.clone(),
             puzzle: self.puzzle, tape: None, history: Vec::new(), ghost: Vec::new(), playback: None,
             pinned: self.pinned,
             sim_state: self.sim_state,
@@ -98,9 +99,10 @@ impl Game {
 
     fn forecast_base(&self, keep: Option<usize>) -> Option<Game> {
         let mut g = self.sim_copy();
+        let twin = keep.and_then(|i| g.twin_keep(i, &[]));
         for &i in &g.placed.clone() {
             match &mut g.grid[i] {
-                Occ::Tower(t) if Some(i) == keep => t.fresh = false,
+                Occ::Tower(t) if Some(i) == keep || Some(i) == twin => t.fresh = false,
                 Occ::Tower(_) => g.grid[i] = Occ::Rock,
                 _ => {}
             }

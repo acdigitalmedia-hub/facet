@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod arcade;
+mod expedition;
 mod atmosphere;
 mod challenge;
 mod audio;
@@ -291,9 +292,9 @@ impl Sim {
         }
         if let Some(s) = run::load()
             && !self.debug
-            && (s.game.wave > 0 || s.game.phase == Phase::Wave)
+            && (s.game.waves_cleared() > 0 || s.game.phase == Phase::Wave)
         {
-            self.save.record_end(&s.key, s.game.wave, s.won);
+            self.save.record_end(&s.key, s.game.waves_cleared(), s.won);
         }
         run::delete();
         self.saved = None;
@@ -318,6 +319,10 @@ impl Sim {
         }
         let mut game = s.game;
         game.rebind(self.bal.clone())?;
+        if game.expedition.is_some() && (!s.rivals.is_empty() || s.daily.is_some() || self.maps.len() < 8
+            || self.maps[..8].iter().any(|m| m.custom)) {
+            return Err("Expedition requires the original maps and a solo board".into());
+        }
         let rivals = s.rivals.into_iter().map(|r| Rival::load(r, self.bal.clone())).collect::<Result<Vec<_>, _>>()?;
         self.rivals = rivals;
         self.test_map = None;
@@ -340,6 +345,7 @@ impl Sim {
 
     /// The records key for the run in progress.
     pub fn run_key(&self) -> String {
+        if self.game.expedition.is_some() { return facet_core::game::expedition::RECORD.into(); }
         match &self.daily {
             Some(d) => d.key(),
             None => {
@@ -747,6 +753,9 @@ fn main() {
         }
     }
 
+    if let Ok(stop) = std::env::var("FACET3D_EXPEDITION") && stop != "intro" {
+        expedition::preview(&mut sim, &stop);
+    }
     // Preview the first local replay using the same launch paths as the library.
     let ghost = std::env::var_os("FACET3D_GHOST").is_some();
     if (ghost || std::env::var_os("FACET3D_WATCH").is_some()) && !run::enabled(sim.debug)
@@ -802,6 +811,7 @@ fn main() {
                 Ok("help") => Some(menus::Page::Help),
                 _ => None,
             };
+            st.report_tab = std::env::var("FACET3D_REPORT").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
             st.new_run = std::env::var("FACET3D_PAGE").as_deref() == Ok("newrun");
             if std::env::var("FACET3D_TOP").is_ok() {
                 st.cam_request = Some(true);
@@ -864,6 +874,13 @@ fn setup(
 
 /// Keyboard shortcuts (the egui panel handles its own buttons).
 fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
+    if st.journey.is_some() || sim.game.in_camp() {
+        if input.just_pressed(KeyCode::Escape) {
+            if st.journey.is_some() { st.journey = None; }
+            else { ui::handle_request(&mut sim, &mut st, menus::Request::Quit); }
+        }
+        return;
+    }
     if st.arcade.open {
         if input.just_pressed(KeyCode::Escape) { st.arcade.open = false; }
         return;
@@ -1218,7 +1235,8 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     if sim.screen != Screen::Playing {
         return;
     }
-    let debug = sim.debug || sim.test_map.is_some() || sim.game.exhibition();
+    let journey = sim.game.expedition.is_some();
+    let debug = sim.debug || sim.test_map.is_some() || sim.game.exhibition() || journey;
     if !sim.debug && !st.run_won && !st.run_ended && matches!(sim.game.phase, Phase::Victory | Phase::GameOver) {
         if let Some(puzzle) = sim.game.puzzle && sim.game.phase == Phase::Victory {
             st.run_won = true;
@@ -1304,7 +1322,18 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     trigger |= !sim.game.events.is_empty();
     let daily = sim.daily.is_some();
     let racing = !sim.rivals.is_empty();
+    let record_journey = journey && !sim.debug && !sim.game.in_camp();
     let Sim { game: g, save, maps, .. } = &mut *sim;
+    if record_journey {
+        // Only the final Hydra clear is a win. Keep relic-assisted boards out of
+        // medals, trophies, replays, and regular map rankings.
+        if !st.run_won && !st.run_ended && matches!(g.phase, Phase::Victory | Phase::GameOver) {
+            st.run_won = g.phase == Phase::Victory;
+            st.run_ended = !st.run_won;
+            let score = g.journal().map(|j| j.points().total());
+            st.new_best = save.record_expedition(g.waves_cleared(), g.lives, score);
+        }
+    }
     if !debug {
         // Lifetime counts, saved once a wave (a lost run is saved just below).
         if trophy::tally(save, &g.events) {
@@ -1350,7 +1379,7 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     if g.exhibition() { return; }
     if !resumable {
         sim.forget_saved_run();
-    } else if round_start && st.autosaved != Some(wave) {
+    } else if (round_start || g.in_camp()) && st.autosaved != Some(wave) {
         st.autosaved = Some(wave);
         sim.save_run(st.run_won);
     }
@@ -1522,7 +1551,7 @@ fn viewport(sim: Res<Sim>, mut st: ResMut<UiState>, window: Query<&Window, With<
             rig.target = Some(view_preset(mw, mh, rig.top, aspect));
         }
     }
-    let panel = if sim.screen == Screen::Playing && !no_ui() { (ui::panel_w(&sim.save.settings) * win.scale_factor() * ui_scale) as u32 } else { 0 };
+    let panel = if sim.screen == Screen::Playing && !sim.game.in_camp() && !no_ui() { (ui::panel_w(&sim.save.settings) * win.scale_factor() * ui_scale) as u32 } else { 0 };
     let vw = w.saturating_sub(panel).max(1);
     let size = UVec2::new(vw, h.max(1));
     if cam.viewport.as_ref().is_none_or(|v| v.physical_size != size) {
@@ -1543,7 +1572,7 @@ fn hover(
     mut audio: ResMut<Audio>,
 ) {
     st.hover = None;
-    if sim.screen != Screen::Playing || sim.game.playback.is_some() {
+    if sim.screen != Screen::Playing || sim.game.playback.is_some() || sim.game.in_camp() {
         return;
     }
     let (Ok(window), Ok((camera, ct))) = (window.single(), cam.single()) else { return };

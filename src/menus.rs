@@ -55,7 +55,7 @@ fn big_button(ui: &mut egui::Ui, label: &str, w: f32, clicked: &mut bool) -> boo
 
 /// The pause menu. Returns a request when a button asks for one.
 /// `saves`: leaving keeps the run to continue later (not for editor playtests).
-pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, saves: bool, clicked: &mut bool) -> Option<Request> {
+pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, expedition: bool, saves: bool, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "pause_dim");
     let mut req = None;
@@ -69,7 +69,7 @@ pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, saves: bo
                 if big_button(ui, "Resume", w, clicked) {
                     *page = None;
                 }
-                if big_button(ui, "Restart", w, clicked) {
+                if big_button(ui, if expedition { "Restart Expedition" } else { "Restart" }, w, clicked) {
                     req = Some(Request::Restart);
                 }
                 if big_button(ui, "Settings", w, clicked) {
@@ -988,13 +988,13 @@ fn awards(ui: &mut egui::Ui, rows: &[Standing]) {
 
 /// Each column has its own scale. Print the value inside every bar so a controller
 /// user can read the entire run by scrolling, without positioning a pointer.
-fn wave_chart(ui: &mut egui::Ui, g: &Game) {
-    if g.history.is_empty() { return; }
+pub(crate) fn wave_chart(ui: &mut egui::Ui, waves: &[facet_core::game::Split], puzzle: bool) {
+    if waves.is_empty() { return; }
     let mut rows = Vec::new();
     let mut peak = [1u64; 3];
     let mut prev = (0, Some(0));
-    for (i, s) in g.history.iter().enumerate() {
-        let known = i != 0 || s.wave == 1 || g.puzzle.is_some();
+    for (i, s) in waves.iter().enumerate() {
+        let known = i != 0 || s.wave == 1 || puzzle;
         let values = [
             Some(s.lives as u64),
             known.then(|| s.damage.saturating_sub(prev.0)),
@@ -1033,7 +1033,7 @@ fn wave_chart(ui: &mut egui::Ui, g: &Game) {
 /// The victory / defeat summary with the run's best towers. Returns a request from its buttons.
 /// `watch` is set to a rival's name when its "Watch" button is pressed.
 #[allow(clippy::too_many_arguments)]
-pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], share: bool, code: Option<&str>, best: Option<&str>, new_best: bool, race_best: Option<(f32, bool)>, t: f32, watch: &mut Option<String>, clicked: &mut bool) -> Option<Request> {
+pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], share: bool, code: Option<&str>, best: Option<&str>, new_best: bool, race_best: Option<(f32, bool)>, t: f32, watch: &mut Option<String>, report_tab: &mut usize, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "summary_dim");
     let mut req = None;
@@ -1043,6 +1043,8 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
     let result = race::outcome(standings, g.contest);
     let settled = !competitive || result != Outcome::Pending;
     let (title, col) = match result {
+        _ if g.expedition.is_some() && won => ("Expedition Won".into(), GOLD),
+        _ if g.expedition.is_some() => ("Expedition Lost".into(), BAD),
         _ if g.puzzle.is_some() && won => ("Puzzle Solved".into(), GOLD),
         _ if g.puzzle.is_some() => ("Leak Detected".into(), BAD),
         _ if g.playback.as_ref().is_some_and(|p| p.failed) => ("Replay Mismatch".into(), BAD),
@@ -1076,11 +1078,16 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     } else if new_best {
                         ui.label(RichText::new("New Personal Best!").family(heading()).size(22.0).color(alpha(GOLD, pulse)));
                     }
-                    ui.label(RichText::new(title).family(heading()).size(if competitive || g.exhibition() { 36.0 } else { 48.0 }).color(col));
+                    ui.label(RichText::new(title).family(heading()).size(if competitive || g.exhibition() || g.expedition.is_some() { 36.0 } else { 48.0 }).color(col));
                     let diff = &g.bal.difficulties[g.diff];
                     let mode = if g.length == facet_core::data::BLITZ { "  ·  Blitz" } else { "" };
                     let draft = if g.draft { "  ·  Draft" } else { "" };
-                    ui.label(RichText::new(format!("{}  ·  {}{mode}{draft}", g.map.name, diff.name)).size(16.0).color(diff_color(g.diff)));
+                    if let Some(j) = g.journal() {
+                        let record = best.map(|b| format!("   ·   {b}")).unwrap_or_default();
+                        ui.label(RichText::new(format!("{} points{record}   ·   {} / 20 waves",j.points().total(),g.waves_cleared())).family(bold()).size(17.0).color(GOLD));
+                    } else {
+                        ui.label(RichText::new(format!("{}  ·  {}{mode}{draft}", g.map.name, diff.name)).size(16.0).color(diff_color(g.diff)));
+                    }
                 });
                 ui.add_space(8.0);
                 if competitive {
@@ -1140,77 +1147,91 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         small(ui, rule, DIM);
                     }
                 }
+                if let Some(j) = g.journal() {
+                    crate::expedition::report_tabs(ui,j,report_tab,clicked);
+                }
                 let stats = |ui: &mut egui::Ui| {
-                    if let Some(p) = g.puzzle {
-                        small(ui, format!("{} gold left   ·   {}", g.gold, p.code()), GOLD);
-                    }
-                    if let Some(best) = best { small(ui, best, GOOD); }
-                    if let Some(line) = crate::arcade::comparison(g) { small(ui, line, INFO); }
-                    if share && let Some(seed) = g.run_seed {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Seed {seed}")).size(14.0).color(INFO));
-                            if let Some(code) = code {
-                                let now = ui.input(|i| i.time);
-                                let copied = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::new("copied_challenge"))).is_some_and(|time| now - time < 2.0);
-                                if ui.button(if copied { "Copied" } else { "Copy challenge" }).nav_clicked() {
-                                    ui.ctx().copy_text(code.to_string());
-                                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("copied_challenge"), now));
+                    if let Some(j) = g.journal() {
+                        crate::expedition::report(ui,g,j,*report_tab);
+                        if *report_tab != j.battles.len() || *report_tab == 0 { return; }
+                    } else {
+                        if let Some(e) = &g.expedition {
+                            small(ui, format!("{} of 20 waves cleared  ·  {} gold  ·  Seed {}", g.waves_cleared(),g.gold,e.seed), GOLD);
+                            small(ui, e.path.iter().map(|k| k.name()).collect::<Vec<_>>().join(" → "), INFO);
+                            small(ui, e.relics.iter().map(|r| r.name()).collect::<Vec<_>>().join(" · "), RECIPE);
+                            small(ui, "Battle statistics below cover the final board.", DIM);
+                        }
+                        if let Some(p) = g.puzzle {
+                            small(ui, format!("{} gold left   ·   {}", g.gold, p.code()), GOLD);
+                        }
+                        if let Some(best) = best { small(ui, best, GOOD); }
+                        if let Some(line) = crate::arcade::comparison(g) { small(ui, line, INFO); }
+                        if share && let Some(seed) = g.run_seed {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("Seed {seed}")).size(14.0).color(INFO));
+                                if let Some(code) = code {
+                                    let now = ui.input(|i| i.time);
+                                    let copied = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::new("copied_challenge"))).is_some_and(|time| now - time < 2.0);
+                                    if ui.button(if copied { "Copied" } else { "Copy challenge" }).nav_clicked() {
+                                        ui.ctx().copy_text(code.to_string());
+                                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("copied_challenge"), now));
+                                    }
+                                    let id = egui::Id::new("copied_replay");
+                                    let copied = ui.ctx().data(|d| d.get_temp::<f64>(id)).is_some_and(|time| now - time < 2.0);
+                                    if g.tape.is_some() && ui.button(if copied { "Copied" } else { "Copy replay" }).nav_clicked()
+                                        && let Some(replay) = crate::arcade::recording(g, code)
+                                    {
+                                        ui.ctx().copy_text(crate::arcade::encode(&replay));
+                                        ui.ctx().data_mut(|d| d.insert_temp(id, now));
+                                    }
                                 }
-                                let id = egui::Id::new("copied_replay");
-                                let copied = ui.ctx().data(|d| d.get_temp::<f64>(id)).is_some_and(|time| now - time < 2.0);
-                                if g.tape.is_some() && ui.button(if copied { "Copied" } else { "Copy replay" }).nav_clicked()
-                                    && let Some(replay) = crate::arcade::recording(g, code)
-                                {
-                                    ui.ctx().copy_text(crate::arcade::encode(&replay));
-                                    ui.ctx().data_mut(|d| d.insert_temp(id, now));
+                            });
+                            if let Some(code) = code {
+                                ui.label(RichText::new(code).size(13.0).color(DIM));
+                            }
+                        }
+                        let reached = if let Some(p) = g.puzzle {
+                            format!("Wave {} · {}", p.wave, if won { "No leaks" } else { "Enemy escaped" })
+                        } else if g.playback.as_ref().is_some_and(|p| p.failed) {
+                            "Recording and simulation disagree".into()
+                        } else if won { format!("Cleared all {} waves", g.wave_count()) } else { format!("Reached wave {}", g.wave + 1) };
+                        egui::Grid::new("summary_stats").num_columns(2).spacing(V2::new(24.0, 4.0)).show(ui, |ui| {
+                            let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                                ui.label(RichText::new(k).size(15.0).color(DIM));
+                                ui.label(RichText::new(v).family(bold()).size(15.0));
+                                ui.end_row();
+                            };
+                            row(ui, "Result", reached);
+                            row(ui, "Lives left", g.lives.max(0).to_string());
+                            if let Some(spent) = g.stats.gold_spent {
+                                row(ui, "Gold spent", spent.to_string());
+                            }
+                            row(ui, "Emergency powers", g.stats.powers.to_string());
+                            row(ui, "Enemies defeated", g.total_kills.to_string());
+                            row(ui, "Tower damage", format!("{total:.0} (+{:.0} overkill)", g.stats.overkill));
+                            row(ui, "Towers standing", g.grid.iter().filter(|o| matches!(o, Occ::Tower(_))).count().to_string());
+                            if timed {
+                                let st = &g.stats;
+                                let clock = facet_core::game::clock_text;
+                                row(ui, "Time building", clock(st.build_time as f32));
+                                row(ui, "Time in waves", clock((st.clock - st.build_time) as f32));
+                                if let Some(t) = st.race_time() {
+                                    let pen = st.lives_lost as f32 * facet_core::game::LIFE_PENALTY;
+                                    row(ui, "Race time", if pen > 0.0 { format!("{} (+{pen:.0}s for lives)", clock(t)) } else { clock(t) });
+                                    if let Some((best, new)) = race_best {
+                                        row(ui, "Best race time", if new { format!("{} (new!)", clock(best)) } else { clock(best) });
+                                    }
                                 }
                             }
                         });
-                        if let Some(code) = code {
-                            ui.label(RichText::new(code).size(13.0).color(DIM));
+                        if !won && let Some(e) = g.escapes.iter().max_by_key(|e| e.lives) {
+                            small(ui, crate::ui::escape_text(g, e), BAD);
                         }
-                    }
-                    let reached = if let Some(p) = g.puzzle {
-                        format!("Wave {} · {}", p.wave, if won { "No leaks" } else { "Enemy escaped" })
-                    } else if g.playback.as_ref().is_some_and(|p| p.failed) {
-                        "Recording and simulation disagree".into()
-                    } else if won { format!("Cleared all {} waves", g.wave_count()) } else { format!("Reached wave {}", g.wave + 1) };
-                    egui::Grid::new("summary_stats").num_columns(2).spacing(V2::new(24.0, 4.0)).show(ui, |ui| {
-                        let row = |ui: &mut egui::Ui, k: &str, v: String| {
-                            ui.label(RichText::new(k).size(15.0).color(DIM));
-                            ui.label(RichText::new(v).family(bold()).size(15.0));
-                            ui.end_row();
-                        };
-                        row(ui, "Result", reached);
-                        row(ui, "Lives left", g.lives.max(0).to_string());
-                        if let Some(spent) = g.stats.gold_spent {
-                            row(ui, "Gold spent", spent.to_string());
+                        if competitive && settled {
+                            awards(ui, standings);
                         }
-                        row(ui, "Emergency powers", g.stats.powers.to_string());
-                        row(ui, "Enemies defeated", g.total_kills.to_string());
-                        row(ui, "Tower damage", format!("{total:.0} (+{:.0} overkill)", g.stats.overkill));
-                        row(ui, "Towers standing", g.grid.iter().filter(|o| matches!(o, Occ::Tower(_))).count().to_string());
-                        if timed {
-                            let st = &g.stats;
-                            let clock = facet_core::game::clock_text;
-                            row(ui, "Time building", clock(st.build_time as f32));
-                            row(ui, "Time in waves", clock((st.clock - st.build_time) as f32));
-                            if let Some(t) = st.race_time() {
-                                let pen = st.lives_lost as f32 * facet_core::game::LIFE_PENALTY;
-                                row(ui, "Race time", if pen > 0.0 { format!("{} (+{pen:.0}s for lives)", clock(t)) } else { clock(t) });
-                                if let Some((best, new)) = race_best {
-                                    row(ui, "Best race time", if new { format!("{} (new!)", clock(best)) } else { clock(best) });
-                                }
-                            }
-                        }
-                    });
-                    if !won && let Some(e) = g.escapes.iter().max_by_key(|e| e.lives) {
-                        small(ui, crate::ui::escape_text(g, e), BAD);
+                        wave_chart(ui, &g.history, g.puzzle.is_some());
                     }
-                    if competitive && settled {
-                        awards(ui, standings);
-                    }
-                    wave_chart(ui, g);
                     if !towers.is_empty() {
                         ui.add_space(10.0);
                         ui.label(RichText::new("Tower performance").family(heading()).size(18.0).color(GOLD));
@@ -1233,14 +1254,14 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                 ui.add_space(8.0);
                 ui.separator();
                 let room = (view.height() - (ui.cursor().min.y - ui.min_rect().top()) - 122.0).max(64.0);
-                egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(("results_scroll", *report_tab)).max_height(room).show(ui, |ui| {
                     nav::scroll(ui);
                     stats(ui);
                 });
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     let replay = settled && share && g.run_seed.is_some();
-                    let endless_ok = won && settled && !g.exhibition();
+                    let endless_ok = won && settled && !g.exhibition() && g.expedition.is_none();
                     let n = 2.0 + if endless_ok { 1.0 } else { 0.0 } + if replay { 1.0 } else { 0.0 };
                     let w = (456.0 - (n - 1.0) * 8.0) / n;
                     let mut btn = |ui: &mut egui::Ui, label: &str| {
@@ -1258,7 +1279,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     if replay && btn(ui, "Same Seed") {
                         req = Some(Request::Replay);
                     }
-                    if btn(ui, if g.puzzle.is_some() { "Retry" } else if g.playback.is_some() { "Watch again" } else if replay { "New Seed" } else { "Play Again" }) {
+                    if btn(ui, if g.expedition.is_some() { "New Expedition" } else if g.puzzle.is_some() { "Retry" } else if g.playback.is_some() { "Watch again" } else if replay { "New Seed" } else { "Play Again" }) {
                         req = Some(Request::Restart);
                     }
                     if btn(ui, if g.exhibition() { "Back" } else { title }) {

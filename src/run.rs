@@ -46,6 +46,9 @@ pub fn enabled(debug: bool) -> bool {
 /// Is this run worth saving (in progress, not a finished game)?
 pub fn resumable(g: &Game) -> bool {
     if g.exhibition() { return false; }
+    if g.expedition.is_some() {
+        return g.in_camp() || matches!(g.phase, Phase::Build | Phase::Choose | Phase::Wave);
+    }
     match g.phase {
         Phase::GameOver => false,
         Phase::Victory => g.endless,
@@ -98,6 +101,11 @@ pub fn delete() {
 }
 
 pub fn summary(g: &Game, daily: &Option<Daily>, rivals: &[RivalSave]) -> Summary {
+    if let Some(e) = &g.expedition {
+        let status = if g.in_camp() { "Camp".into() } else { format!("W{}/{}",g.wave+1,g.length) };
+        return Summary { title: format!("Expedition · {}/4",e.path.len()),
+            detail: format!("{status} · {} lives · {} gold",g.lives,g.gold) };
+    }
     let diff = g.bal.difficulties.get(g.diff).map_or("", |d| d.name.as_str());
     let title = match daily {
         Some(d) => format!("Daily challenge ({})", d.date),

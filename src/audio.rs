@@ -543,6 +543,7 @@ fn mood(sim: &crate::Sim) -> Mood {
                 Phase::Wave if !g.endless && g.wave + 1 == g.length => Mood::Final { wave: g.wave, boss },
                 Phase::Wave if boss => Mood::Boss,
                 Phase::Wave => Mood::Wave(g.wave),
+                Phase::Victory if g.in_camp() => Mood::Build(theme),
                 Phase::Victory if !sim.rivals.is_empty() && !facet_core::race::settle(g, &sim.rivals).is_some_and(|(won, _)| won) => Mood::Build(theme),
                 Phase::Victory => Mood::End { won: true, theme },
                 Phase::GameOver => Mood::End { won: false, theme },

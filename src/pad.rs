@@ -425,6 +425,13 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
         pad.nav.scroll = right.y * 900.0 * dt;
     }
     let playing = sim.screen == Screen::Playing;
+    if st.journey.is_some() || sim.game.in_camp() {
+        if pressed(B::East) {
+            if st.journey.is_some() { st.journey = None; }
+            else { crate::ui::handle_request(sim, st, crate::menus::Request::Quit); }
+        }
+        return;
+    }
     if !playing && st.arcade.open {
         if pressed(B::East) { st.arcade.open = false; }
         return;

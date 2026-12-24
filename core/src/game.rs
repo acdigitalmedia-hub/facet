@@ -14,6 +14,10 @@ mod puzzle;
 mod replay;
 pub use puzzle::Puzzle;
 pub use replay::{Decision, Tape, Split, Replay, Playback};
+pub mod expedition;
+pub mod journey;
+use journey::{Battle, Journal};
+use expedition::{Encounter, Expedition, Relic};
 mod draft;
 mod forecast;
 mod powers;
@@ -487,6 +491,8 @@ pub struct Game {
     #[serde(default)]
     pub puzzle: Option<Puzzle>,
     #[serde(default)]
+    pub expedition: Option<Expedition>,
+    #[serde(default)]
     pub tape: Option<Tape>,
     #[serde(default)]
     pub history: Vec<Split>,
@@ -672,6 +678,7 @@ impl Game {
             run_seed: Some(seed),
             draft: false,
             draft_pick: 0,
+            expedition: None,
             puzzle: None, tape: None, history: Vec::new(), ghost: Vec::new(), playback: None,
             pinned: None,
             roll_state: Some(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
@@ -703,6 +710,10 @@ impl Game {
 
     /// Enemy kind of 0-based wave `w` in this run.
     pub fn kind_for_wave(&self, w: u32) -> usize {
+        if let Some(e) = &self.expedition {
+            if let Some(pack) = e.pack_wave(w, &self.bal) { return pack[0].0; }
+            return self.bal.blitz_kinds[e.kind_index(w)];
+        }
         self.bal.kind_for_wave(w, self.length)
     }
 
@@ -780,6 +791,11 @@ impl Game {
         if self.puzzle.is_some() {
             return Err("puzzles restart from their scenario code".into());
         }
+        if let Some(e) = &self.expedition
+            && (!e.valid(self) || bal.blitz_kinds.len() != 10 || self.luck >= bal.luck_odds.len())
+        {
+            return Err("the saved expedition is incompatible".into());
+        }
         let max = bal.max_tier();
         for o in &self.grid {
             if let Occ::Tower(t) = o {
@@ -792,7 +808,7 @@ impl Game {
                 }
             }
         }
-        if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() || !bal.waves.lengths.contains(&self.length) {
+        if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() || (self.expedition.is_none() && !bal.waves.lengths.contains(&self.length)) {
             return Err("the saved run doesn't fit this version".into());
         }
         if self.draft && self.run_seed.is_none() {
@@ -847,6 +863,11 @@ impl Game {
             Kind::Gem(_) => self.bal.tier_damage_mult[t.rank],
             Kind::Special(_) => self.bal.special_level_mult[t.rank],
         };
+        let bounty = d.bounty * mult.sqrt();
+        let mult = if let Some(e) = &self.expedition {
+            let diamond = if e.relics.contains(&Relic::Diamond) { 1.3 } else { 1.0 };
+            mult * diamond * if e.sharpened { 1.15 } else { 1.0 }
+        } else { mult };
         let r = t.rank as f32;
         let scaled = |base: f32, per: f32| if base > 0.0 { base + per * r } else { 0.0 };
         Stats {
@@ -854,7 +875,9 @@ impl Game {
             cooldown: d.cooldown,
             range: d.range + self.bal.range_per_rank * r,
             splash: scaled(d.splash, 0.15),
-            slow: scaled(d.slow, 0.07).min(0.7),
+            slow: if d.slow > 0.0 && self.has_relic(Relic::Heart) {
+                (scaled(d.slow, 0.07) + 0.15).min(0.8)
+            } else { scaled(d.slow, 0.07).min(0.7) },
             poison: d.poison * mult,
             chain: scaled(d.chain, 1.0) as usize,
             crit: scaled(d.crit, 0.05).min(0.6),
@@ -865,7 +888,7 @@ impl Game {
             ground_only: d.ground_only,
             detect: d.detect,
             burn: d.burn * mult,
-            bounty: d.bounty * mult.sqrt(),
+            bounty,
             road: d.road,
             growth: d.growth,
         }
@@ -1119,6 +1142,11 @@ impl Game {
         if combine && steps == 0 {
             return;
         }
+        let mut consumed = Vec::new();
+        if steps > 0 && self.twin_ready() {
+            consumed = self.combine_partners(sel);
+            consumed.truncate((1 << steps) - 1);
+        }
         if let Occ::Tower(t) = &mut self.grid[sel] {
             t.rank += steps;
             t.fresh = false;
@@ -1127,7 +1155,7 @@ impl Game {
             self.stats.four_kinds += 1;
         }
         self.log(Decision::Keep(sel, combine));
-        self.finish_choose(sel);
+        self.finish_choose(sel, &consumed);
         let col = self.color(self.tower(sel).unwrap().kind);
         self.ring(sel, if steps > 0 { 2.0 } else { 1.2 }, col, 0.6);
         let pos = self.center(sel);
@@ -1139,8 +1167,13 @@ impl Game {
         self.start_wave();
     }
 
-    /// Turns every remaining fresh gem (except `keep`) to rock and ends the choose step.
-    fn finish_choose(&mut self, keep: usize) {
+    /// Retain the chosen gem and any Twin Prism bonus before turning leftovers to rock.
+    fn finish_choose(&mut self, keep: usize, consumed: &[usize]) {
+        if let Some(i) = self.twin_keep(keep, consumed)
+            && let Occ::Tower(t) = &mut self.grid[i]
+        {
+            t.fresh = false;
+        }
         for j in std::mem::take(&mut self.placed) {
             if j != keep && self.tower(j).is_some_and(|t| t.fresh) {
                 self.grid[j] = Occ::Rock;
@@ -1303,7 +1336,7 @@ impl Game {
         self.events.push(Event::Forge { pos: self.center(sel), color: col });
         self.flash(format!("Forged {}!", self.bal.specials[r].name));
         if used_fresh {
-            self.finish_choose(sel);
+            self.finish_choose(sel, &[]);
             self.start_wave();
         } else {
             self.board_changed();
@@ -1321,7 +1354,7 @@ impl Game {
 
     pub fn luck_cost(&self) -> Option<u32> {
         if self.puzzle.is_some() { return None; }
-        self.bal.luck_costs.get(self.luck).map(|&cost| if self.length == crate::data::BLITZ { cost.div_ceil(2) } else { cost })
+        self.bal.luck_costs.get(self.luck).map(|&cost| if self.length == crate::data::BLITZ || self.expedition.is_some() { cost.div_ceil(2) } else { cost })
     }
 
     pub fn buy_luck(&mut self) {
@@ -1516,7 +1549,7 @@ impl Game {
     }
 
     pub fn can_remove_rock(&self, i: usize) -> bool {
-        self.is_rock(i) && self.between_waves() && self.gold >= self.bal.rock_removal_cost && !self.has(Mutator::Bedrock)
+        self.is_rock(i) && self.between_waves() && self.gold >= self.rock_cost() && !self.has(Mutator::Bedrock)
     }
 
     pub fn remove_rock(&mut self, i: usize) {
@@ -1531,13 +1564,14 @@ impl Game {
             self.events.push(Event::Error);
             return;
         }
-        if self.gold < self.bal.rock_removal_cost {
+        if self.gold < self.rock_cost() {
             self.flash("Not enough gold");
             self.events.push(Event::Error);
             return;
         }
         self.log(Decision::Remove(i));
-        self.spend(self.bal.rock_removal_cost);
+        self.spend(self.rock_cost());
+        if let Some(e) = &mut self.expedition { e.free_rock_used = true; }
         self.stats.rocks_removed += 1;
         self.grid[i] = Occ::Empty;
         self.selected = None;
@@ -1583,6 +1617,9 @@ impl Game {
 
     /// The (kind, the wave's own count for it) parts of wave `w`, lead first: one part, with no count of its own, for a plain wave.
     fn wave_parts(&self, w: u32) -> Vec<(usize, Option<u32>)> {
+        if let Some(pack) = self.expedition.as_ref().and_then(|e| e.pack_wave(w, &self.bal)) {
+            return pack.into_iter().map(|(k,n)| (k, Some(n))).collect();
+        }
         match self.bal.mix_for_wave(w, self.length) {
             Some(mix) => mix.iter().map(|&(k, c)| (k, Some(c))).collect(),
             None => {
@@ -1627,8 +1664,9 @@ impl Game {
         }
         let pressure = self.pressure(w) as f32;
         // Compress the difficulty curve without skipping the opening wave or doubling income.
-        let w = if self.length == crate::data::BLITZ { w + w.min(crate::data::BLITZ) / 2 } else { w };
+        let w = if self.length == crate::data::BLITZ || self.expedition.is_some() { w + w.min(crate::data::BLITZ) / 2 } else { w };
         let hp = wd.base_hp * self.bal.hp_scale(self.diff, w) * k.hp_mult * (1.0 + pressure * 0.06) * if horde { 0.75 } else { 1.0 };
+        let hp = hp * self.expedition.as_ref().map_or(1.0, |e| e.hp_scale(k.boss));
         WaveInfo {
             name: k.name.clone(),
             count,
@@ -1639,7 +1677,7 @@ impl Game {
             air: k.air,
             boss: k.boss,
             elite: k.elite,
-            desc: k.desc.clone(),
+            desc: if k.boss { self.boss_plan().unwrap_or(&k.desc).to_owned() } else { k.desc.clone() },
         }
     }
 
@@ -1698,11 +1736,17 @@ impl Game {
         kind
     }
 
+    pub fn boss_cost(&self) -> i32 {
+        if let Some(e) = &self.expedition && e.current() == Encounter::Boss {
+            e.max_lives(&self.bal)
+        } else { self.bal.difficulties[self.diff].boss_lives }
+    }
+
     fn spawn_creep(&mut self, kind: usize, pos: Vec2, next: usize, traveled: f32) {
         let info = self.kind_info(kind, self.wave);
         let age = self.sim_range(0.0, 10.0);
         let k = &self.bal.waves.kinds[kind];
-        let lives = if k.boss { self.bal.difficulties[self.diff].boss_lives } else { k.lives };
+        let lives = if k.boss { self.boss_cost() } else { k.lives };
         self.creeps.push(Creep {
             id: self.next_id,
             kind,
@@ -1773,7 +1817,7 @@ impl Game {
 
     /// After winning, keep playing endless waves.
     pub fn continue_endless(&mut self) {
-        if self.phase == Phase::Victory && !self.exhibition() {
+        if self.phase == Phase::Victory && !self.exhibition() && self.expedition.is_none() {
             self.tape = None;
             self.endless = true;
             self.phase = Phase::Build;
@@ -1861,6 +1905,8 @@ impl Game {
                 }
             }
         }
+
+        if self.expedition.is_some() { self.boss_transition(); }
 
         // Rallying enemies (warlords) hurry their neighbours along.
         let rallies: Vec<(u64, Vec2, f32)> = self.creeps.iter().filter(|c| c.rally > 0.0 && c.hp > 0.0).map(|c| (c.id, c.pos, c.rally)).collect();
@@ -2137,6 +2183,7 @@ impl Game {
         if self.lives <= 0 {
             self.lives = 0;
             self.finish_split();
+            self.record_battle_wave();
             self.phase = Phase::GameOver;
             self.events.push(Event::Defeat);
             return;
@@ -2148,16 +2195,18 @@ impl Game {
             self.patches.clear();
             self.wave_towers = None;
             self.finish_split();
-            if self.puzzle.is_none() { self.gold += self.bal.waves.wave_bonus; }
+            let bonus = self.expedition_income();
+            if self.puzzle.is_none() { self.gold += bonus; }
+            self.record_battle_wave();
             self.wave += 1;
             if self.puzzle.is_some() || (self.wave == self.length && !self.endless) {
                 self.stats.finish.get_or_insert(self.stats.clock);
                 self.phase = Phase::Victory;
-                self.events.push(Event::Victory);
+                self.events.push(if self.in_camp() { Event::WaveClear } else { Event::Victory });
             } else {
                 self.events.push(Event::WaveClear);
                 self.phase = Phase::Build;
-                self.flash(format!("Wave cleared! +{} gold", self.bal.waves.wave_bonus));
+                self.flash(format!("Wave cleared! +{bonus} gold"));
                 self.update_room();
             }
             for o in &mut self.grid {
@@ -2169,6 +2218,7 @@ impl Game {
     }
 
     fn damage_creep(&mut self, ci: usize, dmg: f32, src: usize, pierce: bool) {
+        let dmg = if self.creeps[ci].boss && self.has_relic(Relic::Eye) { dmg * 1.6 } else { dmg };
         let c = &mut self.creeps[ci];
         if c.hp <= 0.0 {
             return;

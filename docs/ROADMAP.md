@@ -2,7 +2,30 @@
 
 Updated 2026-12-24. A check marks implemented work. The section heading distinguishes local changes from published releases. Future versions are tentative. Move completed items under their Git tag when shipping.
 
-## Local build · proposed v0.1.22
+## On main · proposed v0.2.0
+
+### Expedition framework and economy
+
+- [x] Add a solo journey across four seeded maps with five waves each, Blitz starting resources and escalating health. Branch between normal and elite battles. Finish at the Hydra, whose escape ends the run.
+- [x] Carry lives and gold to each fresh board. Award 20 gold for a normal clear or 85 for an elite clear with 45% more enemy health. Offer healing, training and sharpening on shop routes and before the boss.
+- [x] Offer three distinct, unowned relics after each of the first three battles. Include Jeweler’s Lens, Philosopher’s Purse, Frozen Heart, Twin Prism, Dragon’s Eye, Stonebreaker and Blood Diamond. Keep these effects out of all other modes.
+- [x] Preserve the board, offers, route, inventory and purchases on resume. Track clears, lives and waves separately. Exclude assisted runs from standard medals, achievements, challenges and ghosts.
+- [x] Run both paths on seed 9427 with Expert, reloading during each fight and between maps. Check the shop and reload a saved shop visit in the 1280×800 desktop Deck preview.
+- [x] Sample 48 bot runs on seeds 10–21, taking the first offered relic, buying training and then healing if affordable. Amateur cleared 10/12 normal and 5/12 elite routes. Proficient cleared 12/12 normal and 10/12 elite routes. Of 40 runs reaching the Hydra, 37 won.
+
+### Expedition stage 3
+
+- [x] Preview seven seeded wave 3 enemy pairs across the route map. Add the Juggernaut’s armor break and charge, Hydra broods and frenzy, phase warnings and live boss stats.
+- [x] Score waves, clean waves, elite wins, power-free battles, full clears and lives remaining. Save a separate high score. Preserve earlier suspended runs under their original unscored rules.
+- [x] Add Journey, Score and map tabs on victory and defeat. Track wave history, relics, shop purchases, kills, damage, powers and top tower for each board.
+- [x] Check boss transitions across saves, simultaneous thresholds, score accounting, pack previews and legacy saves. Inspect the route, fights, rewards, shop, resume and results at 1280×800 in the desktop Deck preview. Check the last shop and score breakdown at 145% scale.
+- [x] Repeat the 48 earlier bot runs with the new encounters. Amateur cleared 7/12 normal and 5/12 elite routes. Proficient cleared 12/12 normal and 11/12 elite routes. Of 41 runs reaching the Hydra, 35 won.
+- [x] Alternate normal and elite choices on seeds 22–33 with the same purchase and relic strategy. Amateur cleared 5/12 starting normal and 7/12 starting elite. Proficient cleared 10/12 and 11/12 respectively. Of 41 runs reaching the Hydra, 33 won.
+- [ ] Play on a physical Deck before release. Check readability, controller navigation, first-battle difficulty, relic value, shop prices and duration. Compare more seeds and player strategies before adjusting balance.
+
+The next three milestones are included in commit `b7e5e40` and await release.
+
+## On main · proposed v0.1.22
 
 ### Puzzles and replays
 
@@ -14,7 +37,7 @@ Updated 2026-12-24. A check marks implemented work. The section heading distingu
 - [x] Inspect the 1280×800 desktop Deck preview, including the editor at 145%, puzzle hand, retry, results, replay library, playback and ghost challenge. Verify a sample 106-decision Draft Blitz replay across all ten waves.
 - [ ] Playtest with a physical Deck. Check clipboard sharing between Linux and Windows, controller navigation and difficulty across a full eight-week rotation.
 
-## Local build · proposed v0.1.21
+## On main · proposed v0.1.21
 
 ### Draft and recipe tracking
 
@@ -35,7 +58,7 @@ Updated 2026-12-24. A check marks implemented work. The section heading distingu
 - [x] Compare Normal bot runs on seed 9 with and without escalation. Waves cleared changed from 56 to 47 on The Crucible and 52 to 47 on The Coil for Expert. Mazer stayed at 24 on Hourglass and 27 on Crossroads. Overall balance needs a larger sample.
 - [ ] Playtest Draft on a physical Deck, including switching pins and entering a challenge. Compare Race decision time and late survival across additional seeds and difficulties.
 
-## Local build · proposed v0.1.20
+## On main · proposed v0.1.20
 
 ### Competitive scoring
 
@@ -77,13 +100,6 @@ Updated 2026-12-24. A check marks implemented work. The section heading distingu
 - [x] Improve forecasts, leak feedback, power behavior and effective damage reporting. Add options for shake and effects and refine audio feedback.
 
 ## Next proposals
-
-### v0.2.0 · Expedition
-
-- [ ] Prototype a series of short maps with branching normal, elite, shop and boss routes. Reuse Blitz pacing as a starting point.
-- [ ] Offer a choice of three relics between encounters. Keep bonuses inside the expedition. Keep Classic and competitive starting stats unchanged.
-- [ ] Test Jeweler’s Lens for gem quality, Philosopher’s Purse for interest, Frozen Heart for stronger slows and Twin Prism for an occasional second keep.
-- [ ] Test Dragon’s Eye for boss damage, Stonebreaker for one free rock removal per round and Blood Diamond for extra damage in exchange for maximum lives.
 
 ### Further experiments
 

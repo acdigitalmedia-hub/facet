@@ -150,6 +150,69 @@ rivals · `Start` menu · `Select` recipe book. In menus the
 stick or D-pad moves the highlight, `A` chooses, `B` goes back. Touching the mouse or trackpad
 switches the on-screen hints back to keyboard and mouse.
 
+## Expedition
+
+Select **Expedition** on the title screen for a solo run through four maps. Each
+battle lasts five waves on Normal difficulty. Choose a path on the route screen.
+Entering the first battle replaces any suspended run.
+
+- A **Normal** battle awards 20 extra gold on clear. From the second battle on,
+  choosing this path takes you to the shop before the fight.
+- An **Elite** battle has 45% more enemy health than the normal path and awards
+  85 extra gold on clear. The elite path skips the shop.
+- The last stop always offers a shop. Defeat the **Hydra** on wave 5 of the
+  final map. An escaped Hydra ends the expedition.
+
+Each route shows the two enemy groups coming on wave 3. The seven stops on
+the map draw different pairs from a seeded pool, so you can plan around the
+mix before committing. On wave 5 of the first three battles, the **Juggernaut**
+charges at half health. It moves 40% faster, loses four armor and becomes
+vulnerable to slows. The **Hydra** releases two Hydralings at two-thirds health
+and two more at one-third. It gains 30% speed at one-third health and splits
+into another six Hydralings when killed.
+
+You start with Blitz gold, gem quality and half-price quality upgrades. Lives,
+gold, training and relics carry between maps. Towers, rocks and quality upgrades
+bought on the board reset when you enter a new battle. At the shop, 30 gold
+restores up to four lives, 65 gold permanently raises starting quality by one
+level for the rest of this expedition, and 35 gold sharpens towers for 15% more
+damage in the next battle. Training and sharpening are limited to once per shop.
+
+Choose one of three relics after each of the first three victories.
+
+| Relic | Effect |
+| --- | --- |
+| Jeweler’s Lens | Start each remaining battle one quality level higher. |
+| Philosopher’s Purse | Earn 10% interest after each wave, capped at 20 gold. |
+| Frozen Heart | Add 15 percentage points to tower slows, capped at 80%. |
+| Twin Prism | On wave 3, keep the highest-tier unused gem too. Ties favor the first placed. |
+| Dragon’s Eye | Deal 60% more tower damage to bosses. |
+| Stonebreaker | Remove one rock free each wave. |
+| Blood Diamond | Gain 30% tower damage and lose five maximum lives. |
+
+Choose **Save & quit to title** at a stop, or use the pause menu during battle.
+**Continue Run** restores the board or camp, including offers and purchases.
+Expedition keeps separate records for clears, waves, lives and high score.
+Runs saved before the new encounter and scoring rules use their original waves
+and boss behavior. They still count toward clears, waves and lives.
+
+### Expedition scoring
+
+| Accomplishment | Points |
+| --- | ---: |
+| Clear a wave | 100 |
+| Clear it without losing a life | +25 |
+| Win an Elite battle | +150 |
+| Win a battle without using powers on that board | +75 |
+| Finish all four battles | +1,100 |
+| Each life left after finishing all four battles | +10 |
+
+A clear always beats an unfinished run. Build time and fast-forward speed have
+no effect. After a win or loss, **Journey** summarizes all the boards you played
+and **Score** lists each bonus. Select a map to review its waves, top tower,
+relic, shop purchases and spending. The final board also lists individual tower
+performance.
+
 ## Puzzles & Replays
 
 Open **Puzzles & Replays** on the title screen. **Weekly** rotates through eight

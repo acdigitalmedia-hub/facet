@@ -149,7 +149,7 @@ fn handheld_auto_leaves_manual_and_desktop_sizes_alone() {
 /// The interface size in use. The menus are laid out for up to 130% (the 1280x800 handheld
 /// screen); only the game itself, with no menu open, goes bigger.
 pub fn zoom(sim: &Sim, st: &UiState) -> f32 {
-    let menu = sim.screen != Screen::Playing || st.page.is_some();
+    let menu = sim.screen != Screen::Playing || st.page.is_some() || sim.game.in_camp();
     base_scale(&sim.save.settings, st).clamp(0.75, if menu { 1.3 } else { 2.0 })
 }
 
@@ -205,6 +205,8 @@ pub struct UiState {
     pub page: Option<Page>,
     /// Title screen: the New Run page is open (otherwise the main menu).
     pub new_run: bool,
+    pub report_tab: usize,
+    pub journey: Option<facet_core::game::expedition::Expedition>,
     pub arcade: crate::arcade::Arcade,
     pub seed_open: bool,
     seed_input: String,
@@ -273,6 +275,8 @@ impl Default for UiState {
             cam_request: None,
             page: None,
             new_run: false,
+            report_tab: 0,
+            journey: None,
             arcade: default(),
             seed_open: false,
             seed_input: String::new(),
@@ -624,8 +628,8 @@ pub fn handle_request(sim: &mut Sim, st: &mut UiState, r: Request) {
     } else if !sim.game.exhibition() && matches!(r, Request::Restart | Request::Quit | Request::Exit) {
         let key = sim.run_key();
         let Sim { game: g, save, .. } = sim;
-        if !sim.debug && sim.test_map.is_none() && !st.run_ended && !st.run_won && (g.wave > 0 || g.phase == Phase::Wave) {
-            save.record_end(&key, g.wave, false);
+        if !sim.debug && sim.test_map.is_none() && !st.run_ended && !st.run_won && (g.waves_cleared() > 0 || g.phase == Phase::Wave) {
+            save.record_end(&key, g.waves_cleared(), false);
         }
         if r == Request::Restart && sim.test_map.is_none() {
             sim.forget_saved_run();
@@ -643,6 +647,11 @@ pub fn handle_request(sim: &mut Sim, st: &mut UiState, r: Request) {
             }
             sim.game.continue_endless();
             st.page = None;
+        }
+        Request::Restart | Request::Replay if sim.game.expedition.is_some() => {
+            sim.to_title();
+            st.reset_run();
+            crate::expedition::open(st);
         }
         Request::Restart | Request::Replay => {
             sim.restart(r == Request::Replay);
@@ -688,6 +697,9 @@ pub fn interface(
     let screen = ctx.content_rect();
     match sim.screen {
         Screen::Title => {
+            if t < 3.0 && std::env::var("FACET3D_EXPEDITION").as_deref() == Ok("intro") {
+                st.journey = Some(facet_core::game::expedition::Expedition::new(9427));
+            }
             if t < 3.0 && let Some(tab) = std::env::var("FACET3D_ARCADE").ok().and_then(|s| s.parse::<usize>().ok()) {
                 st.arcade.open = true;
                 st.arcade.tab = tab.min(3);
@@ -766,6 +778,9 @@ pub fn interface(
             }
         }
         Screen::Editor => {}
+        Screen::Playing if sim.game.in_camp() => {
+            crate::expedition::show(ctx, &mut sim, &mut st, &mut clicked);
+        }
         Screen::Playing => {
             let menu = st.forge_menu.map(|(i, _)| i);
             st.forecast.update(&sim.game, menu);
@@ -830,15 +845,20 @@ pub fn interface(
                         .then(|| sim.save.record(&sim.run_key()).best_race)
                         .flatten()
                         .map(|b| (b.time, st.new_best_race));
-                    let share = !sim.game.exhibition() && sim.test_map.is_none() && sim.daily.is_none() && sim.maps.get(sim.map).is_some_and(|m| m.name == sim.game.map.name);
+                    let share = sim.game.expedition.is_none() && !sim.game.exhibition() && sim.test_map.is_none() && sim.daily.is_none() && sim.maps.get(sim.map).is_some_and(|m| m.name == sim.game.map.name);
                     let code = share.then(|| crate::challenge::code(&sim.game, &sim.rivals)).flatten();
-                    let best = if let Some(p) = sim.game.puzzle {
+                    let best = if sim.game.expedition.is_some() {
+                        let record = sim.save.record(&sim.run_key());
+                        if sim.game.journal().is_some() {
+                            record.expedition_points.map(|p| format!("Best · {p} pts"))
+                        } else { record.best_win_lives.map(|l| format!("Best Expedition clear · {l} lives")) }
+                    } else if let Some(p) = sim.game.puzzle {
                         sim.save.puzzles.get(&p.code()).map(|left| format!("Best · {left} gold remaining"))
                     } else if share {
                         sim.best.get(&sim.best_key()).and_then(|r| r.splits.last())
                             .map(|s| format!("Best · {}", crate::arcade::score(s, sim.game.contest == Contest::Race)))
                     } else { None };
-                    req = menus::summary(ctx, view, &sim.game, &standings, share, code.as_deref(), best.as_deref(), st.new_best, race_best, t, &mut watch, &mut clicked);
+                    req = menus::summary(ctx, view, &sim.game, &standings, share, code.as_deref(), best.as_deref(), st.new_best, race_best, t, &mut watch, &mut st.report_tab, &mut clicked);
                     if let Some(name) = watch {
                         st.watch_req = Some(sim.rivals.iter().position(|r| r.name == name));
                     }
@@ -886,7 +906,7 @@ pub fn interface(
                     st.confirm_rock = None;
                 } else {
                     let can = g.can_remove_rock(rock);
-                    match menus::confirm_rock(ctx, view, g.bal.rock_removal_cost, can, &mut clicked) {
+                    match menus::confirm_rock(ctx, view, g.rock_cost(), can, &mut clicked) {
                         Some(true) => {
                             g.remove_rock(rock);
                             st.confirm_rock = None;
@@ -898,7 +918,7 @@ pub fn interface(
             }
             match st.page {
                 Some(Page::Pause) => {
-                    if let Some(r) = menus::pause(ctx, view, &mut st.page, crate::run::enabled(sim.debug) && sim.test_map.is_none() && !sim.game.exhibition(), &mut clicked) {
+                    if let Some(r) = menus::pause(ctx, view, &mut st.page, sim.game.expedition.is_some(), crate::run::enabled(sim.debug) && sim.test_map.is_none() && !sim.game.exhibition(), &mut clicked) {
                         req = Some(r);
                     }
                 }
@@ -1027,6 +1047,10 @@ fn seed_dialog(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &m
 
 fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio, screen: Rect, t: f32, clicked: &mut bool) -> UiOut {
     let mut out = UiOut::default();
+    if st.journey.is_some() {
+        crate::expedition::show(ctx, sim, st, clicked);
+        return out;
+    }
     if st.arcade.open {
         crate::arcade::show(ctx, sim, st, clicked);
         return out;
@@ -1076,7 +1100,7 @@ fn title(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, audio: &mut Audio
         p.text(Pos2::new(screen.min.x + 14.0, screen.max.y - 14.0), Align2::LEFT_BOTTOM, concat!("v", env!("CARGO_PKG_VERSION")), FontId::proportional(13.0), DIM);
     });
 
-    if st.page.is_some() || st.seed_open || st.arcade.open {
+    if st.page.is_some() || st.seed_open || st.arcade.open || st.journey.is_some() {
         return out;
     }
     nav::group(ctx, Group::Title);
@@ -1149,6 +1173,7 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
         items.push(("Continue Run", Some(format!("{} · {}", s.title, s.detail)), GOLD, 0));
     }
     items.push(("New Run", Some("Choose a map, difficulty and length".into()), GOLD, 1));
+    items.push(("Expedition", None, RECIPE, 9));
     items.push(("Daily Challenge", Some(daily_sub), INFO, 2));
     items.push(("Puzzles & Replays", None, GOOD, 8));
     let have = facet_core::trophy::ALL.iter().filter(|a| sim.save.trophies.unlocked.contains_key(a.id)).count();
@@ -1184,6 +1209,7 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
                 5 => st.page = Some(Page::Help),
                 7 => st.page = Some(Page::Trophies),
                 8 => st.arcade.open = true,
+                9 => crate::expedition::open(st),
                 _ => out.quit = true,
             }
             *clicked = true;
@@ -1318,7 +1344,7 @@ pub(crate) fn all_options(g: &Game, at: usize) -> Vec<ForgeOpt> {
     let mut v = Vec::new();
     if g.is_rock(at) {
         if matches!(g.phase, Phase::Build | Phase::Choose) && !g.has(facet_core::game::Mutator::Bedrock) {
-            v.push(ForgeOpt::RemoveRock(g.bal.rock_removal_cost));
+            v.push(ForgeOpt::RemoveRock(g.rock_cost()));
         }
         return v;
     }
@@ -1797,7 +1823,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                 side_tabs(ui, st, inner, racing, clicked);
                 if let Some((label, fraction)) = sim.shown().and_then(boss_status) {
                     small(ui, label, TEXT);
-                    ui.add(egui::ProgressBar::new(fraction).fill(Color32::from_rgb(185, 44, 32)).show_percentage());
+                    let percent = if fraction < 0.01 { "<1%".to_owned() } else { format!("{:.0}%", fraction * 100.0) };
+                    ui.add(egui::ProgressBar::new(fraction).fill(Color32::from_rgb(185, 44, 32)).text(percent));
                     ui.add_space(4.0);
                 }
             }
@@ -1830,7 +1857,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
             egui::ScrollArea::vertical().max_height(body.max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_max_width(inner);
 
-            if !sim.game.exhibition() && watched.is_none() && st.page.is_none() && st.confirm_rock.is_none()
+            if !sim.game.exhibition() && sim.game.expedition.is_none() && watched.is_none() && st.page.is_none() && st.confirm_rock.is_none()
                 && st.forge_menu.is_none() && !st.powers_menu && !st.book
                 && menus::tips(ui, &sim.game, &mut sim.save.settings, dismiss_tip, clicked)
             {
@@ -2064,6 +2091,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                 }
             }
 
+            crate::expedition::inventory(ui, g);
+
             // Damage by tower in the wave being fought (or the last one, between waves).
             if !st.wave_dmg.is_empty() && !matches!(g.phase, Phase::GameOver | Phase::Victory) {
                 let mut rows: Vec<(usize, f32)> = st
@@ -2151,9 +2180,8 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
 
 /// In mixed waves each group has its own stats, movement and mutator-adjusted count.
 fn wave_group(ui: &mut egui::Ui, g: &Game, wi: &facet_core::game::WaveInfo, mixed: bool) {
-    let d = &g.bal.difficulties[g.diff];
     let tag = if wi.boss {
-        if d.boss_lives >= g.lives { "BOSS: escape = defeat".to_string() } else { format!("BOSS: costs {} lives", d.boss_lives) }
+        if g.boss_cost() >= g.lives { "BOSS: escape = defeat".to_string() } else { format!("BOSS: costs {} lives", g.boss_cost()) }
     } else if wi.air {
         "FLYING".to_string()
     } else if mixed {
@@ -2167,7 +2195,11 @@ fn wave_group(ui: &mut egui::Ui, g: &Game, wi: &facet_core::game::WaveInfo, mixe
         ui.label(RichText::new(format!("{} ×{}", wi.name, wi.count)).family(bold()).size(15.0));
         ui.label(RichText::new(tag).size(13.0).color(if wi.boss { BAD } else if wi.elite && !wi.air { GOLD } else { INFO }));
     });
-    small(ui, format!("HP {}    Armor {}    Speed {:.1}", wi.hp, wi.armor, wi.speed), DIM);
+    if wi.boss && g.journal().is_some() && let Some(c) = g.creeps.iter().find(|c| c.boss && c.hp > 0.0) {
+        small(ui, format!("HP {:.0}/{:.0}    Armor {:.0}    Speed {:.1}", c.hp.ceil(), c.max_hp, c.armor, c.speed), DIM);
+    } else {
+        small(ui, format!("HP {}    Armor {}    Speed {:.1}", wi.hp, wi.armor, wi.speed), DIM);
+    }
     if !wi.desc.is_empty() && (!mixed || wi.boss) {
         small(ui, &wi.desc, if wi.boss { BAD } else { INFO });
     }
@@ -2374,6 +2406,9 @@ pub(crate) fn toasts(ctx: &egui::Context, st: &mut UiState, audio: &mut crate::a
 
 fn boss_status(g: &Game) -> Option<(String, f32)> {
     let c = g.creeps.iter().find(|c| c.boss && c.hp > 0.0)?;
+    if let Some(label) = g.boss_phase_label() {
+        return Some((label.into(), (c.hp / c.max_hp).clamp(0.0, 1.0)));
+    }
     let kind = &g.bal.waves.kinds[c.kind];
     let mut traits = Vec::new();
     if c.air { traits.push("Flying"); }
@@ -2478,6 +2513,9 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                     ui.label(RichText::new(format!("{} lives", g.lives)).family(bold()).size(18.0).color(lives_col));
                 }
                 ui.label(RichText::new(format!("{} gold", g.gold)).family(bold()).size(18.0).color(GOLD));
+                if let Some(j) = g.journal() {
+                    ui.label(RichText::new(format!("{} pts",j.points().total())).family(bold()).size(16.0).color(INFO));
+                }
                 crate::rivals::rank_line(ui, &st.race, sim, sim.time);
             });
             if g.playback.is_some() {
@@ -2493,6 +2531,17 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
                 }
             };
             let mut mode = format!("{} · {}", g.bal.difficulties[g.diff].name, g.map.name);
+            if let Some(e) = &g.expedition {
+                mode = format!("{}/4 · {} · {}", e.path.len(), e.current().name(), g.map.name);
+                if g.wave == 4 && matches!(g.phase, Phase::Build | Phase::Choose) && g.journal().is_some() {
+                    small(ui, if e.current() == facet_core::game::expedition::Encounter::Boss {
+                        "Hydra · Broods at 67% and 33% HP"
+                    } else { "Juggernaut · Slow it below half HP" }, RECIPE);
+                }
+                if g.twin_ready() && matches!(g.phase, Phase::Build | Phase::Choose) {
+                    small(ui, "Twin Prism · Keep an extra gem this wave", RECIPE);
+                }
+            }
             if g.draft { mode.push_str(" · Draft"); }
             if g.contest == Contest::LastStanding && g.run_seed.is_some() {
                 let next = g.length + 5 * (g.pressure(g.wave) + 1);
@@ -3313,7 +3362,7 @@ fn selected(ui: &mut egui::Ui, g: &mut Game, sel: usize, confirm: &mut Option<us
     if g.is_rock(sel) {
         section(ui, "Rock");
         small(ui, "Rocks are walls. Remove one to reshape your maze (between waves only).", DIM);
-        let label = format!("Remove rock ({} gold)  {{X|X}}", g.bal.rock_removal_cost);
+        let label = format!("Remove rock ({} gold)  {{X|X}}", g.rock_cost());
         if button_tip(ui, &label, g.can_remove_rock(sel), GOLD, clicked, "Rocks can only be removed between waves.") {
             *confirm = Some(sel);
         }

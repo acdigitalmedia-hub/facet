@@ -16,7 +16,7 @@ pub struct Rules {
 }
 
 pub fn code(g: &Game, rivals: &[Rival]) -> Option<String> {
-    if g.map.custom { return None; }
+    if g.map.custom || g.expedition.is_some() { return None; }
     let map = MAPS.iter().position(|&name| name == g.map.name)?;
     let rules = Rules { map, diff: g.diff, length: g.length, draft: g.draft, mutators: g.mutators.clone(),
         contest: g.contest, lineup: rivals.iter().map(|r| r.skill).collect() };

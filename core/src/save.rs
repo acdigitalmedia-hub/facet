@@ -15,6 +15,9 @@ pub struct Record {
     pub best_cleared: u32,
     /// Most lives left when winning the run (all of its main waves).
     pub best_win_lives: Option<i32>,
+    /// Only populated for scored expeditions. Older saves retain their separate life record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expedition_points: Option<u32>,
     /// Fastest Race finish (whatever place), with its building time.
     #[serde(default)]
     pub best_race: Option<RaceBest>,
@@ -266,6 +269,21 @@ impl Save {
 
     pub fn record(&self, difficulty: &str) -> Record {
         self.records.get(difficulty).cloned().unwrap_or_default()
+    }
+
+    /// A completed expedition or an elimination, written once with the matching score.
+    pub fn record_expedition(&mut self, cleared: u32, lives: i32, score: Option<u32>) -> bool {
+        let r = self.records.entry(crate::game::expedition::RECORD.into()).or_default();
+        r.runs += 1;
+        r.best_cleared = r.best_cleared.max(cleared);
+        if lives > 0 {
+            r.wins += 1;
+            r.best_win_lives = Some(r.best_win_lives.unwrap_or(0).max(lives));
+        }
+        let better = score.is_some_and(|points| r.expedition_points.is_none_or(|old| points > old));
+        if better { r.expedition_points = score; }
+        self.store();
+        better
     }
 
     /// Records the main game being won. Returns true if it's a new best.
