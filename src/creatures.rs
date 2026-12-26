@@ -273,7 +273,7 @@ impl Models {
                 name,
                 [
                     hide(Guise::Plain, rim, AlphaMode::Opaque),
-                    hide(Guise::Hidden, Vec4::new(0.52, 0.42, 1.05, 1.0), AlphaMode::Premultiplied),
+                    hide(Guise::Hidden, HAZE, AlphaMode::Premultiplied),
                     hide(Guise::Revealed, Vec4::new(0.80, 0.74, 1.0, 0.9), AlphaMode::Premultiplied),
                 ],
             );
@@ -392,6 +392,9 @@ fn start_animation(
 /// The light along a creature's edge, and what it is on snow.
 const LIT_EDGE: Vec3 = Vec3::new(1.0, 0.94, 0.80);
 const DEEP_EDGE: Vec3 = Vec3::new(0.10, 0.16, 0.50);
+/// The outline of a hidden one and how dense it is, and what it is on snow.
+const HAZE: Vec4 = Vec4::new(0.52, 0.42, 1.05, 1.0);
+const DEEP_HAZE: Vec4 = Vec4::new(0.13, 0.08, 0.42, 1.7);
 
 /// Creatures stand out by a bright edge, but on snow by a dark one.
 pub fn edges(sim: Res<crate::Sim>, models: Res<Models>, mut mats: ResMut<Assets<HideMaterial>>, mut snowy: Local<bool>) {
@@ -399,7 +402,10 @@ pub fn edges(sim: Res<crate::Sim>, models: Res<Models>, mut mats: ResMut<Assets<
     if std::mem::replace(&mut *snowy, snow) == snow {
         return;
     }
-    for (name, [plain, ..]) in &models.hides {
+    for (name, [plain, hidden, _]) in &models.hides {
+        if let Some(mut m) = mats.get_mut(hidden) {
+            m.extension.looks[0] = if snow { DEEP_HAZE } else { HAZE };
+        }
         let look = name.trim_end_matches("_elite");
         let lit = edge_of(look, look.len() < name.len());
         if let Some(mut m) = mats.get_mut(plain) {

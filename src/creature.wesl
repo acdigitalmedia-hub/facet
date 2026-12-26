@@ -87,7 +87,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if kind == 1 {
         // Hidden: only the outline shows, rippling like heat.
         let wave = 0.5 + 0.5 * sin(at.y * 16.0 - globals.time * 3.0 + 5.0 * cloud(p * 4.0 + globals.time * 0.6));
-        let a = pow(edge, 1.7) * (0.35 + 0.50 * wave) + 0.04;
+        let a = min((pow(edge, 1.7) * (0.35 + 0.50 * wave) + 0.04) * hide.rim.a, 0.9);
         out.color = main_pass_post_lighting_processing(pbr_input_from_standard_material(in, is_front), vec4(hide.rim.rgb * a, a * 0.85));
         return out;
     }

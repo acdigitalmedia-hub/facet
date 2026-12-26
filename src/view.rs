@@ -780,7 +780,7 @@ pub fn sync(
         let height = k.size * 3.3;
         if c.visible() {
             let crown = k.elite.then(|| facet_core::game::rgb(k.color));
-            fx.surround(c, &Body { foot: tf.translation, tall: height, size: k.size, crown }, time, lighter);
+            fx.surround(c, &Body { foot: tf.translation, tall: height, size: k.size, snow: g.map.theme == "snow", crown }, time, lighter);
         }
         match scene.creeps.get(&c.id) {
             Some(&e) => {

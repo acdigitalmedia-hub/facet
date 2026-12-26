@@ -20,6 +20,8 @@ pub struct Body {
     pub foot: Vec3,
     pub tall: f32,
     pub size: f32,
+    /// On snow, where light hardly shows and paint does.
+    pub snow: bool,
     /// An elite's color.
     pub crown: Option<facet_core::color::Color>,
 }
@@ -34,7 +36,8 @@ impl Effects {
             if on {
                 let k = (time * pace + own).fract();
                 let r = reach * (0.25 + 0.75 * k);
-                self.now(Shape { pose: Pose::Flat(0.0), cover: 0.15, strength: 0.75 * (1.0 - k) * (k * 8.0).min(1.0), ..held(Look::Ring, low, r * 2.0 / 0.85, color) });
+                let (cover, strength, color) = if b.snow { (1.0, 1.25 * (1.0 - k * k), color * 0.55) } else { (0.4, 0.75 * (1.0 - k), color) };
+                self.now(Shape { pose: Pose::Flat(0.0), cover, strength: strength * (k * 8.0).min(1.0), ..held(Look::Ring, low, r * 2.0 / 0.85, color) });
             }
         }
         if let Some(color) = b.crown {
@@ -51,10 +54,10 @@ impl Effects {
         if c.sprinting() {
             let back = -Vec3::new(c.dir.x, 0.0, c.dir.y).normalize_or_zero();
             let side = back.cross(Vec3::Y);
-            for (j, (o, up)) in [(-0.7, 0.35), (0.1, 0.75), (0.8, 0.5)].into_iter().enumerate() {
+            for (j, (o, up)) in [(-0.85, 0.30), (-0.3, 0.85), (0.35, 0.55), (0.9, 0.25)].into_iter().enumerate() {
                 let slip = (time * 3.5 + j as f32 * 0.37 + own).fract();
-                let at = b.foot + side * o * b.size + Vec3::Y * up * b.tall + back * (b.size * 1.5 + slip * 0.55);
-                self.now(Shape { pose: Pose::Along(back, 5.0), cover: 0.25, strength: 0.95 * (1.0 - slip), ..held(Look::Beam, at, 0.22, Vec3::new(1.0, 0.96, 0.86)) });
+                let at = b.foot + side * o * b.size + Vec3::Y * up * b.tall + back * (b.size * 2.0 + slip * 0.8);
+                self.now(Shape { pose: Pose::Along(back, 6.0), cover: 0.45, strength: 1.0 - slip * slip, ..held(Look::Beam, at, 0.30, Vec3::new(1.5, 1.45, 1.3)) });
             }
         }
         let (slow, sick, torn) = (c.effective_slow() > 0.0, c.poison_dps > 0.0 && c.poison_t > 0.0, c.shred > 0.0 && c.shred_t > 0.0);
@@ -145,12 +148,55 @@ mod tests {
         }
         let mut c = g.creeps[0].clone();
         (c.heal, c.rally, c.slow, c.slow_t, c.poison_dps, c.poison_t) = (0.03, 0.2, 0.4, 9.0, 1.0, 9.0);
-        let body = Body { foot: Vec3::ZERO, tall: 1.0, size: 0.3, crown: None };
+        let body = Body { foot: Vec3::ZERO, tall: 1.0, size: 0.3, snow: false, crown: None };
         let mut fx = Effects::default();
         fx.surround(&c, &body, 1.0, true);
         assert_eq!(fx.now.len(), 2);
         assert!(fx.now.iter().all(|s| s.look == Look::Ring) && fx.shapes.is_empty());
         fx.surround(&c, &body, 1.0, false);
         assert!(fx.now.len() > 4);
+    }
+
+    /// Whatever happens to an enemy can be seen round it, each in its own shape and color.
+    #[test]
+    fn every_state_has_a_look_of_its_own() {
+        let mut g = facet_core::game::Game::new(facet_core::data::Balance::load().0, facet_core::data::MapDef::load_all().0.remove(0), 0);
+        while g.creeps.is_empty() {
+            if !facet_core::bot::act_as(&mut g, facet_core::bot::Skill::Amateur, 0) {
+                g.step();
+            }
+        }
+        let plain = g.creeps[0].clone();
+        let look = |change: &dyn Fn(&mut Creep)| {
+            let mut c = plain.clone();
+            change(&mut c);
+            // A second in one step, so that everything that shows now and then shows.
+            let mut fx = Effects::default();
+            fx.dt = 1.0;
+            fx.surround(&c, &Body { foot: Vec3::ZERO, tall: 1.0, size: 0.3, snow: false, crown: None }, 1.0, false);
+            let mut seen: Vec<String> = fx.now.iter().chain(&fx.shapes).map(|s| format!("{:?} {:?}", s.look, s.color.0)).collect();
+            seen.sort();
+            seen.dedup();
+            seen
+        };
+        assert!(look(&|_| ()).is_empty(), "nothing round an enemy nothing happens to");
+        let states: [(&str, &dyn Fn(&mut Creep)); 6] = [
+            ("slowed", &|c| (c.slow, c.slow_t) = (0.4, 9.0)),
+            ("poisoned", &|c| (c.poison_dps, c.poison_t) = (1.0, 9.0)),
+            ("shredded", &|c| (c.shred, c.shred_t) = (2.0, 9.0)),
+            ("healing", &|c| c.heal = 0.03),
+            ("rallying", &|c| c.rally = 0.2),
+            ("sprinting", &|c| {
+                c.sprint = 2.4;
+                while !c.sprinting() {
+                    c.age += 0.05;
+                }
+            }),
+        ];
+        let looks: Vec<_> = states.iter().map(|(name, change)| (name, look(change))).collect();
+        for (i, (name, seen)) in looks.iter().enumerate() {
+            assert!(!seen.is_empty(), "{name} shows nothing");
+            assert!(looks[..i].iter().all(|(_, other)| other != seen), "{name} looks like another state");
+        }
     }
 }
