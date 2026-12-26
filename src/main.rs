@@ -11,6 +11,7 @@ mod atmosphere;
 mod challenge;
 mod audio;
 mod creatures;
+mod desk;
 mod editor;
 mod env;
 mod menus;
@@ -542,6 +543,12 @@ fn frame_times(time: Res<Time<Real>>, mut all: Local<Vec<f32>>, mut win: Query<&
 fn lineup(mut sim: ResMut<Sim>, mut done: Local<bool>) {
     use facet_core::game::{Kind, Occ, Tower};
     let Some(mut sets) = std::env::var("FACET3D_LINEUP").ok().and_then(|v| v.parse::<usize>().ok()) else { return };
+    if sets == 26 && *done {
+        // Enemies tough enough for a fight to listen to.
+        for c in sim.game.creeps.iter_mut().filter(|c| c.max_hp < 500.0) {
+            (c.hp, c.max_hp) = (c.hp * 10.0, c.max_hp * 10.0);
+        }
+    }
     if sim.screen == Screen::Playing && (sets == 31 || *done && sets >= 40) {
         // Enemies that last, to see a strong tower's shots; for timing they also stand
         // still among the towers, so that all of those go on firing at any speed.
@@ -577,19 +584,19 @@ fn lineup(mut sim: ResMut<Sim>, mut done: Local<bool>) {
     }
     if sets >= 10 {
         // One gem at its five qualities, side by side; from 20, beside the first
-        // stretch of road; from 30, thirty of them along the whole road,
+        // stretch of road (26: Rubies and Sapphires); from 30, thirty of them along the whole road,
         // with two sets of the special towers; from 40, five of one special tower by the first
         // stretch.
         let row = g.map.h / 2 + 2;
         let mut cells: Vec<(i32, i32)> = (0..5).map(|q| (g.map.w / 2 - 4 + q * 2, row)).collect();
         if sets >= 20 {
-            let near = |c: &(i32, i32)| g.route.iter().take(if (30..40).contains(&sets) { 999 } else { 16 }).skip(3).map(|r| (r.0 - c.0).abs().max((r.1 - c.1).abs())).min();
-            cells = (1..g.map.h - 1).flat_map(|y| (1..g.map.w - 1).map(move |x| (x, y))).filter(|c| near(c) == Some(1) && !g.route.contains(c) && !g.map.is_wall(c.0, c.1) && (c.0 + c.1 * 2) % 5 == 0).take(if (30..40).contains(&sets) { 30 } else { 5 }).collect();
+            let near = |c: &(i32, i32)| g.route.iter().take(if (30..40).contains(&sets) { 999 } else if sets == 26 { 48 } else { 16 }).skip(3).map(|r| (r.0 - c.0).abs().max((r.1 - c.1).abs())).min();
+            cells = (1..g.map.h - 1).flat_map(|y| (1..g.map.w - 1).map(move |x| (x, y))).filter(|c| near(c) == Some(1) && !g.route.contains(c) && !g.map.is_wall(c.0, c.1) && (c.0 + c.1 * 2) % 5 == 0).take(if (30..40).contains(&sets) { 30 } else if sets == 26 { 10 } else { 5 }).collect();
         }
         for (q, c) in cells.into_iter().enumerate() {
             eprintln!("lineup: quality {q} at {c:?}");
             let i = g.idx(c);
-            g.grid[i] = Occ::Tower(Tower::new(if sets >= 40 { Kind::Special((sets - 40) % g.bal.specials.len()) } else { Kind::Gem(if sets >= 30 { q % 6 } else { sets % 10 }) }, q % 5, false));
+            g.grid[i] = Occ::Tower(Tower::new(if sets >= 40 { Kind::Special((sets - 40) % g.bal.specials.len()) } else { Kind::Gem(if sets >= 30 { q % 6 } else if sets == 26 { q % 2 } else { sets % 10 }) }, if sets == 26 { q / 2 } else { q % 5 }, false));
         }
         if !(30..40).contains(&sets) {
             let bal = g.bal.clone();
@@ -1042,6 +1049,7 @@ fn main() {
         .add_plugins((EguiPlugin::default(), gems::GemPlugin, creatures::CreaturePlugin))
         .init_resource::<effects::Effects>()
         .add_audio_source::<audio::Music>()
+        .add_audio_source::<desk::Desk>()
         .insert_resource(sim)
         // Animated creature bones must follow their moving roots every frame.
         .insert_resource(bevy::transform::StaticTransformOptimizations::Disabled)
@@ -1089,7 +1097,6 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut sounds: ResMut<Assets<AudioSource>>,
     server: Res<AssetServer>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut gizmo_store: ResMut<GizmoConfigStore>,
@@ -1115,7 +1122,7 @@ fn setup(
     commands.insert_resource(Gfx::new(&sim.bal, &mut meshes, &mut mats, &mut images, &mut stones));
     let looks = sim.bal.waves.kinds.iter().map(|k| (k.look.as_str(), k.elite, k.boss));
     commands.insert_resource(creatures::Models::load(&asset_dir(), looks, &server, &mut graphs, &mut meshes, &mut hides));
-    commands.insert_resource(Audio::load(&mut sounds, &server, sim.bal.gems.len(), sim.save.music, sim.save.sfx));
+    commands.insert_resource(Audio::load(&asset_dir(), &sim.bal.gems.iter().map(|g| g.name.to_lowercase()).collect::<Vec<_>>(), sim.save.music, sim.save.sfx));
     let (def, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();
     def.line.width = 2.5;
 
@@ -1496,6 +1503,7 @@ fn drive(time: Res<Time>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
 
 /// Routes simulation events to sound and the interface, and saves records.
 fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio>) {
+    audio.speed = st.speed;
     if sim.screen != Screen::Playing {
         return;
     }

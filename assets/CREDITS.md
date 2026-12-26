@@ -11,6 +11,15 @@ Everything here is CC0 (public domain). No attribution is required, but credit i
   (shared texture atlas split out of each glTF).
 - **Sound effects** – Kenney "Impact Sounds", "Interface Sounds" and "RPG Audio" (CC0),
   https://kenney.nl. License files are in `sfx/`.
+- **Ruby and Sapphire sounds (`sfx/cut/`)** – cut and layered with `scripts/cut_sounds.py`, which
+  lists the exact piece of each recording, from these CC0 packs on https://opengameart.org/content/:
+  - "80 CC0 RPG SFX" (`80-cc0-rpg-sfx`), "75 CC0 breaking / falling / hit sfx"
+    (`75-cc0-breaking-falling-hit-sfx`), "100 CC0 SFX" (`100-cc0-sfx`) and "100 CC0 SFX #2"
+    (`100-cc0-sfx-2`) by rubberduck
+  - "Flare ignition" (`flare-ignition`) by qubodup; "Catching fire" (`catching-fire`) by
+    themightyglider, after a recording by qubodup
+  - "Ice breaking/shattering" (`ice-breakingshattering`) by IgnasD; "Ice spells" (`ice-spells`) by
+    bart, after a recording by Stephan at pdsounds
 - **Music (new soundtrack, `music/new/`)** – made for Facet with an AI music generator from prompts
   written for the game, then cut into seamless loops and short stings with `scripts/music/`.
 - **Music (classic soundtrack, Settings → Soundtrack → Classic)** – Juhani Junkala (SubspaceAudio), CC0,
