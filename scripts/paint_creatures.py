@@ -250,6 +250,93 @@ def warded():
     return recolor("Cactus", [("234617", "44d49c 9cf8cc"), ("5d1d65", "ff5cb0 ff9cd4"), ("6f6a44", "ffc42c"), ("271b05", "1c6c5c"), ("450d2c", "d8477f", FACE), ("0d0d0d", "1c4c4c")])
 
 
+def seams(s, across, seed, tall=1.0):
+    """How far each spot is from the nearest seam between random plates (0 on it), and each
+    plate's own number, 0 to 1. `across` is how many plates fit in the creature's height,
+    `tall` how much taller than wide they are."""
+    at = np.stack([s.x, s.y / tall, s.z], -1)[s.used] * across
+    rng = np.random.default_rng(seed)
+    n = int(across * 2 + 6)
+    lattice = np.stack(np.meshgrid(*[np.arange(-2, n)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    points = lattice + [0, 0, -n / 2] + rng.random(lattice.shape)
+    best, next_, which = np.full(len(at), 9.0), np.full(len(at), 9.0), np.zeros(len(at), int)
+    lo, hi = at.min(0) - 1.5, at.max(0) + 1.5
+    for i in np.nonzero(((points > lo) & (points < hi)).all(1))[0]:
+        d = np.linalg.norm(at - points[i], axis=1)
+        closer = d < best
+        next_ = np.where(closer, best, np.minimum(next_, d))
+        which[closer] = i
+        best = np.minimum(best, d)
+    gap, plate = np.full(s.used.shape, 9.0), np.zeros(s.used.shape)
+    gap[s.used], plate[s.used] = next_ - best, rng.random(len(points))[which]
+    return gap, plate
+
+
+def light_up(s, amount, color):
+    """Makes spots glow, 0 to 1, in the look's own light (`glow_of` in creatures.rs)."""
+    amount = np.clip(amount, 0, 1) * s.used
+    s.color = blend(s.color, rgb(color), amount)
+    s.kind = np.where(amount > 0.02, np.minimum(s.kind, 1 - amount), s.kind)
+    return s
+
+
+def dread_guardian():
+    """Black and gold, with golden eyes."""
+    s = recolor("Panda", [("707070", "17141f 2e2a3c"), ("545453", "14111c 292536"), ("201f20", "e89c14 ffd050"), ("3e1a39", "ff9c30", FACE), ("85825f", "fff0c0", FACE)], eyes="ffc020")
+    wave = 0.035 * np.abs(((s.x * 9) % 2) - 1)
+    for low in (0.33, 0.60):
+        band = ramp(s.y + wave, low, low + 0.012) * (1 - ramp(s.y + wave, low + 0.035, low + 0.047)) * (1 - ramp(s.front, 0.1, 0.4))
+        s.color = blend(s.color, rgb("ffc438"), band * (s.kind == HIDE))
+        light_up(s, band * (s.kind == HIDE) * 0.8, "ffb020")
+    ball = eye_parts(s)
+    return light_up(s, ball * 0.75 * ~s.white, "ffc020")
+
+
+def hellion():
+    """Charred, with lava showing through the cracks."""
+    s = recolor("Demon", [("561a1b", "2a171b 432428"), ("32100f", "26141a"), ("756d53", "ff9c2c ffe080"), ("443f2e", "6c2c20"), ("161413", "1c1014"), MOUTH], eyes="ffb020")
+    gap, plate = seams(s, 5.0, 4)
+    hide = s.old["561a1b"] | s.old["32100f"]
+    s.color = np.where(hide[..., None], s.color * (0.75 + 0.5 * plate)[..., None], s.color)
+    light_up(s, hide * (0.45 * (1 - ramp(gap, 0.05, 0.30)) * ramp(0.95 - s.y, 0, 0.5)), "c02c08")
+    light_up(s, hide * (1 - ramp(gap, 0.03, 0.11)), "ff7a18")
+    return light_up(s, eye_parts(s) * 0.8 * ~s.white, "ffb020")
+
+
+def archmender():
+    """Silver bark, with green light in its hollows."""
+    s = recolor("Tree", [("3d2d1b", "7c90a8 d8e8f4"), ("23160c", "44586c"), ("0d0c0c", "20303c"), ("574b21", "f4fff0", FACE), ("4a1a22", "3cff8c", FACE)], eyes="0c4c34")
+    # The grain of the bark is its hollows: light runs along the darkest strokes.
+    grain = np.clip((0.150 - s.light) / 0.045, 0, 1) * s.old["3d2d1b"]
+    light_up(s, ramp(grain, 0.2, 0.9) * 0.9, "58ff9c")
+    gap, plate = seams(s, 4.2, 5, 3.0)
+    split = s.old["3d2d1b"] * ramp(plate, 0.25, 0.5) * (1 - ramp(np.abs(s.y - 0.38), 0.18, 0.30))
+    light_up(s, split * (1 - ramp(gap, 0.04, 0.13)), "58ff9c")
+    light_up(s, s.old["23160c"] * 0.55, "2cd47c")
+    bud = s.used & ((s.y > 0.78) | (s.x > 0.36))
+    return light_up(s, bud * ramp(np.maximum(s.y - 0.42, s.x), 0.36, 0.48), "8cffb8")
+
+
+def ironclad():
+    """Steel plates with ice-blue light in the seams."""
+    s = recolor("Crab", [("541e1e", "5c6c84 a8b8cc"), ("351111", "4c5a70 8c9cb4"), TEETH, ("381130", "4cc4ff", FACE), ("0d0707", "28344c")], eyes="0c3c64")
+    gap, plate = seams(s, 3.2, 11)
+    hide = s.old["541e1e"] | s.old["351111"]
+    s.color = np.where(hide[..., None], s.color * (0.70 + 0.55 * plate)[..., None], s.color)
+    # A bright edge on every plate, then the seam.
+    s.color = blend(s.color, rgb("f4faff"), hide * 0.75 * (1 - ramp(np.abs(gap - 0.085), 0.01, 0.035)))
+    return light_up(s, hide * (1 - ramp(gap, 0.02, 0.06)), "58d0ff")
+
+
+def elder_shade():
+    """A skull of violet glass with burning eyes."""
+    s = shade("260c78 7c34e8", "ff48f0")
+    gap, plate = seams(s, 4.0, 7)
+    s.color = np.where((s.kind > 0.9)[..., None], s.color * (0.72 + 0.62 * plate)[..., None], s.color)
+    s.color = blend(s.color, rgb("b884ff"), (s.kind > 0.9) * 0.6 * (1 - ramp(gap, 0.02, 0.09)))
+    return s
+
+
 def flat(cells):
     """A sheet for one of the "Ultimate" models: these point at plain squares of a shared sheet.
     `cells` gives the squares (column, row) their new colours."""
@@ -268,6 +355,8 @@ def flat(cells):
 EYE = ("ffffff", FACE)
 
 LOOKS = {
+    "guardian_elite": dread_guardian, "imp_elite": hellion, "mender_elite": archmender,
+    "armored_elite": ironclad, "shade_elite": elder_shade,
     "beetle": beetle, "runner": runner, "brute": brute, "armored": armored, "swarm": swarm, "bat": bat,
     "golem": golem, "wraith": wraith, "hydra": hydra, "hydraling": hydraling, "leviathan": leviathan,
     "shade": shade, "mender": mender, "guardian": guardian, "imp": imp, "brood": brood, "warded": warded,

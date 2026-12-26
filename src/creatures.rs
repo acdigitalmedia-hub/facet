@@ -18,12 +18,14 @@ use serde::Deserialize;
 pub type HideMaterial = ExtendedMaterial<StandardMaterial, Hide>;
 
 /// What `creature.wesl` needs to know: the light along the edge and its strength; the color of
-/// glowing marks and what to draw (`Guise`).
+/// glowing marks and what to draw (`Guise`); how polished it is, and whether it glows orange
+/// itself (cracks in its armour are then white-hot instead) and is an elite (its own color shows
+/// through frost).
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
 #[bind_group_data(HideKey)]
 pub struct Hide {
     #[uniform(100)]
-    looks: [Vec4; 2],
+    looks: [Vec4; 3],
 }
 
 /// Shapes you can see through still hide their own far side.
@@ -173,11 +175,39 @@ fn hide_name(look: &str, elite: bool) -> String {
 }
 
 /// The color of the glowing spots on a look's sheet.
-fn glow_of(look: &str) -> Vec3 {
+fn glow_of(look: &str, elite: bool) -> Vec3 {
     match look {
+        "guardian" => Vec3::new(1.15, 0.62, 0.08),
+        "imp" if elite => Vec3::new(1.75, 0.42, 0.04),
+        "mender" if elite => Vec3::new(0.10, 1.20, 0.42),
+        "armored" => Vec3::new(0.12, 0.75, 1.60),
+        "shade" if elite => Vec3::new(1.60, 0.25, 2.10),
         "shade" | "phantom" => Vec3::new(0.85, 0.22, 1.9),
         "mender" => Vec3::new(0.30, 0.95, 0.10),
         _ => Vec3::new(1.0, 0.8, 0.4),
+    }
+}
+
+/// How polished a look is, 0 to 1.
+fn polish_of(look: &str, elite: bool) -> f32 {
+    match look {
+        "armored" | "shade" if elite => 0.8,
+        "guardian" if elite => 0.5,
+        _ => 0.0,
+    }
+}
+
+/// The light along its edge.
+fn edge_of(look: &str, elite: bool) -> Vec3 {
+    if !elite {
+        return LIT_EDGE;
+    }
+    match look {
+        "guardian" => Vec3::new(1.25, 0.80, 0.22),
+        "imp" => Vec3::new(1.40, 0.42, 0.10),
+        "mender" => Vec3::new(0.40, 1.20, 0.70),
+        "armored" => Vec3::new(0.50, 0.95, 1.30),
+        _ => Vec3::new(0.62, 0.34, 1.50),
     }
 }
 
@@ -230,15 +260,15 @@ impl Models {
             let own = [format!("models/skins/{name}.png"), format!("models/skins/{look}.png"), first];
             let sheet = own.iter().find(|p| std::path::Path::new(asset_dir).join(p).exists()).unwrap_or(&own[2]);
             let sheet: Handle<Image> = server.load(sheet.clone());
-            let rim = if boss { 0.75 } else { 0.55 };
+            let rim = if boss || elite { 0.75 } else { 0.55 };
             let mut hide = |kind: Guise, rim: Vec4, alpha: AlphaMode| {
                 mats.add(HideMaterial {
                     // (Both sides: wings are single sheets, and most enemies are seen from behind.)
                     base: StandardMaterial { base_color_texture: Some(sheet.clone()), perceptual_roughness: 0.78, reflectance: 0.3, alpha_mode: alpha, double_sided: true, cull_mode: None, ..default() },
-                    extension: Hide { looks: [rim, glow_of(look).extend(kind as u8 as f32)] },
+                    extension: Hide { looks: [rim, glow_of(look, elite).extend(kind as u8 as f32), Vec4::new(polish_of(look, elite), (look == "imp" && elite) as u8 as f32, elite as u8 as f32, 0.0)] },
                 })
             };
-            let rim = LIT_EDGE.extend(rim);
+            let rim = edge_of(look, elite).extend(rim);
             hides.insert(
                 name,
                 [
@@ -254,7 +284,7 @@ impl Models {
         ball.insert_attribute(Mesh::ATTRIBUTE_COLOR, place);
         let glass = HideMaterial {
             base: StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..default() },
-            extension: Hide { looks: [Vec4::new(0.14, 0.50, 1.35, 1.0), Vec4::new(0.0, 0.0, 0.0, 3.0)] },
+            extension: Hide { looks: [Vec4::new(0.14, 0.50, 1.35, 1.0), Vec4::new(0.0, 0.0, 0.0, 3.0), Vec4::ZERO] },
         };
         Models { models: out, hides, marked: Default::default(), shield: (meshes.add(ball), mats.add(glass)), wards: meshes.add(crate::ailments::wards()) }
     }
@@ -369,11 +399,13 @@ pub fn edges(sim: Res<crate::Sim>, models: Res<Models>, mut mats: ResMut<Assets<
     if std::mem::replace(&mut *snowy, snow) == snow {
         return;
     }
-    for [plain, ..] in models.hides.values() {
+    for (name, [plain, ..]) in &models.hides {
+        let look = name.trim_end_matches("_elite");
+        let lit = edge_of(look, look.len() < name.len());
         if let Some(mut m) = mats.get_mut(plain) {
             let was = m.extension.looks[0].w;
             let strength = if was < 0.0 { -was - 0.25 } else { was };
-            m.extension.looks[0] = if snow { DEEP_EDGE.extend(-(strength + 0.25)) } else { LIT_EDGE.extend(strength) };
+            m.extension.looks[0] = if snow { DEEP_EDGE.extend(-(strength + 0.25)) } else { lit.extend(strength) };
         }
     }
 }
@@ -464,8 +496,12 @@ mod tests {
         for k in &bal.waves.kinds {
             let path = format!("{}/assets/models/{}.gltf", env!("CARGO_MANIFEST_DIR"), model_for(&k.look));
             let g: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect(&path)).unwrap();
-            let name = hide_name(&k.look, false);
+            let name = hide_name(&k.look, k.elite);
             assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/models/skins/{name}.png")).exists(), "{} has no sheet", k.name);
+            if k.elite {
+                let sheet = |elite| std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/models/skins/{}.png", hide_name(&k.look, elite)))).unwrap();
+                assert!(sheet(true) != sheet(false), "{} looks like its ordinary kind", k.name);
+            }
             for p in g["meshes"].as_array().unwrap().iter().flat_map(|m| m["primitives"].as_array().unwrap()) {
                 assert!(p["attributes"]["COLOR_0"].is_u64(), "{}: run scripts/paint_creatures.py", k.name);
             }

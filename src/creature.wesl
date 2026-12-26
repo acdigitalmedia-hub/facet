@@ -19,6 +19,9 @@ struct Hide {
     /// The color of its glowing marks, and what to draw: 0 the creature, 1 its outline
     /// while it is hidden, 2 a hidden one that is revealed, 3 a shield.
     glow: vec4<f32>,
+    /// How polished it is; 1 if it glows orange itself; 1 for an elite,
+    /// whose own color shows through frost.
+    coat: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> hide: Hide;
@@ -112,7 +115,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let glows = max(1.0 - smoothstep(0.05, 0.45, mark), 1.0 - in.color.a);
     // Lighter on top, deeper at the foot.
     var col = pbr.material.base_color.rgb * mix(vec3(0.62, 0.60, 0.72), vec3(1.10), smoothstep(0.0, 0.75, at.y));
-    var rough = 0.78;
+    var rough = mix(0.78, 0.30, hide.coat.x);
     var light = hide.glow.rgb * glows * (0.85 + 0.15 * sin(globals.time * 2.3 + own));
 
     let frost = bits(tag, 0u, 5u);
@@ -127,7 +130,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let line = (1.0 - smoothstep(wide * 0.4, wide, c)) * band;
         let heat = (1.0 - smoothstep(0.0, wide * 3.5, c)) * band;
         col = mix(col, vec3(0.10, 0.03, 0.02), clamp(heat * 0.9, 0.0, 1.0));
-        light += vec3(1.9, 0.52, 0.06) * line * (0.8 + 0.4 * torn) + vec3(0.42, 0.07, 0.0) * heat * 0.6;
+        light += mix(vec3(1.9, 0.52, 0.06), vec3(2.2, 1.9, 1.1), hide.coat.y) * line * (0.8 + 0.4 * torn) + vec3(0.42, 0.07, 0.0) * heat * 0.6;
     }
     if poison > 0.0 {
         let top = 0.05 + 0.33 * poison + 0.13 * (cloud(vec3(p.x, p.y * 0.35, p.z) * 9.0) - 0.5);
@@ -146,7 +149,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let ice = smoothstep(low - 0.02, low + 0.03, at.y + 0.05 * n.y) * mix(0.08, 1.0, skin);
         let rime = smoothstep(0.35, 0.75, cloud(p * 22.0));
         // Thin in places: its own color shows through, or it would be all white from above.
-        let thick = mix(0.12, 0.92, smoothstep(0.42, 0.60, cloud(p * 7.0 + 9.0)));
+        let thick = mix(0.12, mix(0.92, 0.55, hide.coat.z), smoothstep(0.42, 0.60, cloud(p * 7.0 + 9.0)));
         col = mix(col, mix(vec3(0.30, 0.62, 0.98), vec3(0.74, 0.92, 1.0), 0.25 + 0.75 * rime), ice * thick);
         light += vec3(0.02, 0.09, 0.22) * ice * thick;
         light += vec3(0.8, 0.95, 1.1) * ice * smoothstep(0.985, 1.0, chance(floor(p * 60.0)));
