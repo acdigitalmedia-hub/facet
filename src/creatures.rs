@@ -172,6 +172,15 @@ fn hide_name(look: &str, elite: bool) -> String {
     if elite { format!("{look}_elite") } else { look.to_string() }
 }
 
+/// The color of the glowing spots on a look's sheet.
+fn glow_of(look: &str) -> Vec3 {
+    match look {
+        "shade" | "phantom" => Vec3::new(0.85, 0.22, 1.9),
+        "mender" => Vec3::new(0.30, 0.95, 0.10),
+        _ => Vec3::new(1.0, 0.8, 0.4),
+    }
+}
+
 impl Models {
     pub fn load<'a>(asset_dir: &str, looks: impl Iterator<Item = (&'a str, bool, bool)>, server: &AssetServer, graphs: &mut Assets<AnimationGraph>, meshes: &mut Assets<Mesh>, mats: &mut Assets<HideMaterial>) -> Models {
         let path = std::path::Path::new(asset_dir).join("models/manifest.json");
@@ -226,10 +235,10 @@ impl Models {
                 mats.add(HideMaterial {
                     // (Both sides: wings are single sheets, and most enemies are seen from behind.)
                     base: StandardMaterial { base_color_texture: Some(sheet.clone()), perceptual_roughness: 0.78, reflectance: 0.3, alpha_mode: alpha, double_sided: true, cull_mode: None, ..default() },
-                    extension: Hide { looks: [rim, Vec3::new(1.0, 0.8, 0.4).extend(kind as u8 as f32)] },
+                    extension: Hide { looks: [rim, glow_of(look).extend(kind as u8 as f32)] },
                 })
             };
-            let rim = Vec4::new(1.0, 0.94, 0.80, rim);
+            let rim = LIT_EDGE.extend(rim);
             hides.insert(
                 name,
                 [
@@ -328,12 +337,14 @@ fn start_animation(
     ready: On<WorldInstanceReady>,
     mut commands: Commands,
     children: Query<&Children>,
-    mut rigs: Query<&mut Rig>,
+    mut rigs: Query<(&mut Rig, &State)>,
     mut players: Query<&mut AnimationPlayer>,
     meshes: Query<(), With<Mesh3d>>,
 ) {
-    let Ok(mut rig) = rigs.get_mut(ready.entity) else { return };
+    let Ok((mut rig, state)) = rigs.get_mut(ready.entity) else { return };
     rig.parts = children.iter_descendants(ready.entity).filter(|e| meshes.contains(*e)).collect();
+    // Dressed at once: the plain material would show the resting places as colors.
+    wear(&mut commands, &rig, state);
     for child in children.iter_descendants(ready.entity) {
         if let Ok(mut player) = players.get_mut(child) {
             if let Some(node) = rig.moving {
@@ -348,17 +359,40 @@ fn start_animation(
     }
 }
 
+/// The light along a creature's edge, and what it is on snow.
+const LIT_EDGE: Vec3 = Vec3::new(1.0, 0.94, 0.80);
+const DEEP_EDGE: Vec3 = Vec3::new(0.10, 0.16, 0.50);
+
+/// Creatures stand out by a bright edge, but on snow by a dark one.
+pub fn edges(sim: Res<crate::Sim>, models: Res<Models>, mut mats: ResMut<Assets<HideMaterial>>, mut snowy: Local<bool>) {
+    let snow = sim.game.map.theme == "snow";
+    if std::mem::replace(&mut *snowy, snow) == snow {
+        return;
+    }
+    for [plain, ..] in models.hides.values() {
+        if let Some(mut m) = mats.get_mut(plain) {
+            let was = m.extension.looks[0].w;
+            let strength = if was < 0.0 { -was - 0.25 } else { was };
+            m.extension.looks[0] = if snow { DEEP_EDGE.extend(-(strength + 0.25)) } else { LIT_EDGE.extend(strength) };
+        }
+    }
+}
+
 /// Dresses creatures: their hide, and what is happening to them.
-pub fn dress(mut commands: Commands, changed: Query<(&Rig, &State), Or<(Changed<State>, Changed<Rig>)>>) {
+pub fn dress(mut commands: Commands, changed: Query<(&Rig, &State), Changed<State>>) {
     for (rig, state) in &changed {
-        for part in &rig.parts {
-            let Ok(mut e) = commands.get_entity(*part) else { continue };
-            e.remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(rig.hides[state.guise as usize].clone()), MeshTag::new(state.tag())));
-            if state.guise == Guise::Hidden {
-                e.insert(NotShadowCaster);
-            } else {
-                e.remove::<NotShadowCaster>();
-            }
+        wear(&mut commands, rig, state);
+    }
+}
+
+fn wear(commands: &mut Commands, rig: &Rig, state: &State) {
+    for part in &rig.parts {
+        let Ok(mut e) = commands.get_entity(*part) else { continue };
+        e.remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(rig.hides[state.guise as usize].clone()), MeshTag::new(state.tag())));
+        if state.guise == Guise::Hidden {
+            e.insert(NotShadowCaster);
+        } else {
+            e.remove::<NotShadowCaster>();
         }
     }
 }
@@ -430,6 +464,8 @@ mod tests {
         for k in &bal.waves.kinds {
             let path = format!("{}/assets/models/{}.gltf", env!("CARGO_MANIFEST_DIR"), model_for(&k.look));
             let g: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect(&path)).unwrap();
+            let name = hide_name(&k.look, false);
+            assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/models/skins/{name}.png")).exists(), "{} has no sheet", k.name);
             for p in g["meshes"].as_array().unwrap().iter().flat_map(|m| m["primitives"].as_array().unwrap()) {
                 assert!(p["attributes"]["COLOR_0"].is_u64(), "{}: run scripts/paint_creatures.py", k.name);
             }

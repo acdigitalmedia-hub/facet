@@ -637,7 +637,8 @@ fn gallery(mut commands: Commands, sim: Res<Sim>, models: Res<creatures::Models>
         let x = cx + (col - (per_row as f32 - 1.0) / 2.0) * 2.2;
         let z = cz + row * 3.0;
         let y = sim.scene.ground(x, z) + if k.air { 1.5 } else { 0.0 };
-        let root = commands.spawn((Transform::from_xyz(x, y, z), Visibility::default(), view::Board)).id();
+        let turn = Quat::from_rotation_y(if std::env::var("FACET3D_FACING").is_ok() { std::f32::consts::PI } else { 0.0 });
+        let root = commands.spawn((Transform::from_xyz(x, y, z).with_rotation(turn), Visibility::default(), view::Board)).id();
         creatures::spawn(&mut commands, &models, root, (&k.look, k.elite), k.size * 3.3, k.air, 1.0, creatures::State { own: n as u32, ..default() });
         eprintln!("gallery {n}: {} at ({x:.1}, {z:.1})", k.name);
     }
@@ -1075,7 +1076,7 @@ fn main() {
         .add_systems(Startup, (setup, effects::setup))
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, (creatures::corpses, creatures::dress).chain(), atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, (creatures::corpses, creatures::edges, creatures::dress).chain(), atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
         .add_systems(Update, (gallery, lineup, states).after(rebuild).before(sync_scene))

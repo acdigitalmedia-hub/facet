@@ -109,7 +109,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr = pbr_input_from_standard_material(body, is_front);
     let mark = pbr.material.base_color.a;
     let skin = smoothstep(0.55, 0.95, mark);
-    let glows = 1.0 - smoothstep(0.05, 0.45, mark);
+    let glows = max(1.0 - smoothstep(0.05, 0.45, mark), 1.0 - in.color.a);
     // Lighter on top, deeper at the foot.
     var col = pbr.material.base_color.rgb * mix(vec3(0.62, 0.60, 0.72), vec3(1.10), smoothstep(0.0, 0.75, at.y));
     var rough = 0.78;
@@ -134,16 +134,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let wet = (1.0 - smoothstep(top - 0.015, top + 0.015, at.y)) * mix(0.12, 1.0, skin);
         let lip = wet * smoothstep(top - 0.07, top - 0.01, at.y);
         let boil = smoothstep(0.60, 0.72, cloud(p * 11.0 - vec3(0.0, globals.time * 0.7, 0.0)));
-        col = mix(col, mix(vec3(0.06, 0.34, 0.03), vec3(0.42, 0.86, 0.10), max(lip, boil * 0.7)), wet * 0.92);
-        light += vec3(0.05, 0.20, 0.01) * wet + vec3(0.12, 0.30, 0.02) * lip;
+        // On a green creature the wet part goes dark, or it wouldn't show.
+        let green = clamp((col.g - max(col.r * 0.75, col.b * 1.4)) * 6.0, 0.0, 1.0);
+        let deep = mix(vec3(0.06, 0.34, 0.03), vec3(0.01, 0.10, 0.05), green);
+        col = mix(col, mix(deep, vec3(0.42, 0.86, 0.10), max(lip, boil * 0.7)), wet * 0.92);
+        light += vec3(0.05, 0.20, 0.01) * wet * (1.0 - 0.9 * green) + vec3(0.12, 0.30, 0.02) * lip;
         rough = mix(rough, 0.18, wet);
     }
     if frost > 0.0 {
-        let low = 1.0 - 0.34 * frost + 0.22 * (cloud(vec3(p.x, p.y * 0.4, p.z) * 8.0) - 0.5);
+        let low = 1.0 - 0.27 * frost + 0.20 * (cloud(vec3(p.x, p.y * 0.4, p.z) * 8.0) - 0.5);
         let ice = smoothstep(low - 0.02, low + 0.03, at.y + 0.05 * n.y) * mix(0.08, 1.0, skin);
         let rime = smoothstep(0.35, 0.75, cloud(p * 22.0));
         // Thin in places: its own color shows through, or it would be all white from above.
-        let thick = mix(0.38, 0.95, smoothstep(0.38, 0.62, cloud(p * 7.0 + 9.0)));
+        let thick = mix(0.12, 0.92, smoothstep(0.42, 0.60, cloud(p * 7.0 + 9.0)));
         col = mix(col, mix(vec3(0.30, 0.62, 0.98), vec3(0.74, 0.92, 1.0), 0.25 + 0.75 * rime), ice * thick);
         light += vec3(0.02, 0.09, 0.22) * ice * thick;
         light += vec3(0.8, 0.95, 1.1) * ice * smoothstep(0.985, 1.0, chance(floor(p * 60.0)));
@@ -154,9 +157,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var lit = apply_pbr_lighting(pbr).rgb + light;
     // The edge catches the sky: more on top than below.
-    lit += hide.rim.rgb * hide.rim.a * pow(edge, 2.8) * (0.45 + 0.55 * smoothstep(-0.6, 0.8, n.y)) * mix(0.4, 1.0, skin);
+    // On snow it goes deep instead, since nothing gets brighter than the ground there.
+    if hide.rim.a >= 0.0 {
+        lit += hide.rim.rgb * hide.rim.a * pow(edge, 2.8) * (0.45 + 0.55 * smoothstep(-0.6, 0.8, n.y)) * mix(0.4, 1.0, skin);
+    } else {
+        lit = mix(lit, hide.rim.rgb * (0.4 + 0.6 * lit), -hide.rim.a * smoothstep(0.18, 0.72, edge));
+    }
     // Struck: brighter for an instant, still its own color.
-    lit = lit * (1.0 + 0.55 * struck) + vec3(0.16, 0.15, 0.13) * struck;
+    lit = lit * (1.0 + 0.32 * struck) + vec3(0.07, 0.065, 0.06) * struck;
     var a = 1.0;
     if kind == 2 {
         a = clamp(0.62 + 0.38 * edge, 0.0, 1.0);

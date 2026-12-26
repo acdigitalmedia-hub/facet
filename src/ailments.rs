@@ -64,7 +64,7 @@ impl Effects {
         };
         if slow {
             if !c.air {
-                self.now(Shape { pose: Pose::Flat(own * 9.0), cover: 0.5, strength: 0.55, ..held(Look::Frost, low - Vec3::Y * 0.03, b.size * 4.2, Hue::of(ICE).light * 0.8) });
+                self.now(Shape { pose: Pose::Flat(own * 9.0), cover: 0.4, strength: 0.38, ..held(Look::Frost, low - Vec3::Y * 0.03, b.size * 4.2, Hue::of(ICE).light * 0.8) });
             }
             if self.often(5.0) {
                 let (at, turn) = (near(self, b.size * 1.15, 0.6, 1.1), self.roll() * TAU);
