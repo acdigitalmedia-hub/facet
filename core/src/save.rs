@@ -80,6 +80,8 @@ pub struct Settings {
     pub classic_music: bool,
     /// 0..1
     pub sfx_volume: f32,
+    /// Birds, wind and water around the board. 0..1
+    pub surroundings_volume: f32,
     pub fullscreen: bool,
     pub quality: Quality,
     pub health_bars: bool,
@@ -121,6 +123,7 @@ impl Default for Settings {
             music_volume: 0.8,
             classic_music: false,
             sfx_volume: 0.8,
+            surroundings_volume: 0.8,
             fullscreen: false,
             quality: Quality::High,
             health_bars: true,
@@ -224,6 +227,7 @@ impl Save {
         let st = &mut save.settings;
         st.music_volume = if st.music_volume.is_finite() { st.music_volume.clamp(0.0, 1.0) } else { 0.8 };
         st.sfx_volume = if st.sfx_volume.is_finite() { st.sfx_volume.clamp(0.0, 1.0) } else { 0.8 };
+        st.surroundings_volume = if st.surroundings_volume.is_finite() { st.surroundings_volume.clamp(0.0, 1.0) } else { 0.8 };
         save
     }
 

@@ -1,6 +1,6 @@
 # Sound (part 5 of 5): gems you can hear, threats you can't miss
 
-Status: approved on 2026-12-26. The Ruby and Sapphire first, with a recording to listen to.
+Status: approved on 2026-12-26. All five steps are built; the surroundings and the final balance wait for Austin to listen.
 
 ## Why
 

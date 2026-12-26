@@ -106,7 +106,7 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
             let label = |ui: &mut egui::Ui, t: &str| {
                 ui.add_sized(V2::new(150.0, 22.0), egui::Label::new(RichText::new(t).size(16.0)));
             };
-            egui::Grid::new("settings_grid").num_columns(2).spacing(V2::new(12.0, 5.0)).show(ui, |ui| {
+            egui::Grid::new("settings_grid").num_columns(2).spacing(V2::new(12.0, 2.5)).show(ui, |ui| {
                 label(ui, "Music");
                 ui.horizontal(|ui| {
                     let r = ui.checkbox(music, "");
@@ -133,6 +133,15 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                     nav::toggle(&r, sfx);
                     let r = ui.add_enabled(*sfx, egui::Slider::new(&mut s.sfx_volume, 0.0..=1.0).show_value(false));
                     nav::slider(&r, &mut s.sfx_volume);
+                });
+                ui.end_row();
+                label(ui, "Surroundings");
+                ui.horizontal(|ui| {
+                    // In line with the sliders above, which have a box before them.
+                    ui.add_space(ui.spacing().icon_width + ui.spacing().item_spacing.x + 4.0);
+                    let r = ui.add_enabled(*sfx, egui::Slider::new(&mut s.surroundings_volume, 0.0..=1.0).show_value(false));
+                    nav::slider(&r, &mut s.surroundings_volume);
+                    r.on_hover_text("Birds, wind, water and embers around the board. Silent when sound effects are off.");
                 });
                 ui.end_row();
                 label(ui, if pad::active() { "Fullscreen" } else { "Fullscreen  [F11]" });

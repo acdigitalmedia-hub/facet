@@ -5,7 +5,8 @@
 
 RECORDINGS is a folder outside the project; whatever is missing there is downloaded from the
 pages in SOURCES. Every sound has several takes, every take one or more layers. A layer is a piece
-of a recording: nothing here is generated. Needs numpy and ffmpeg. Writes assets/sfx/cut/.
+of a recording: nothing here is generated. Needs numpy and ffmpeg. Writes assets/sfx/cut/ and, for
+the loops of the surroundings (world:meadow and so on), assets/sfx/world/.
 """
 import subprocess
 import sys
@@ -41,17 +42,31 @@ SOURCES = {
     "beast": ("80-cc0-creature-sfx", "80-CC0-creature-SFX_0.zip", "80 CC0 creature SFX", "rubberduck"),
     "beast2": ("80-cc0-creture-sfx-2", "80-CC0-creature-sfx-2.zip", "80 CC0 creture SFX #2", "rubberduck"),
     "things": ("fantasy-accessory-sfx-library", "accessory.zip", "Fantasy Accessory SFX Library", "Vehicle"),
+    "park": ("park-ambiences", "", "Park ambiences", "Thimras"),
+    "storm": ("storm-arwen-2022", "", "Storm Arwen 2022", "Tsorthan Grove"),
+    "nature": ("cc0-nature-rain-water-ambiences-11-long-field-recordings", "australwaves_cc0_ambience_pack.zip", "CC0 Nature, Rain & Water Ambiences", "yorgen"),
+    "birds": ("ambient-bird-sounds", "", "Ambient Bird Sounds", "isaiah658"),
+    "chirp": ("bird-chirping-sounds", "", "Bird chirping sounds", "syncopika"),
+    "leaves": ("20-rustles-dry-leaves", "qubodup-rustle.7z", "20 Rustles of dry leaves", "qubodup"),
+    "creak": ("tree-creaking", "", "Tree Creaking", "AntumDeluge"),
+    "embers": ("fireplace-sound-loop", "", "Fireplace Sound Loop", "PagDev"),
+    "crackle": ("fire-crackling", "", "Fire Crackling", "AntumDeluge"),
     # Instruments, by their path in https://github.com/sgossner/VCSL (CC0).
     "vcsl": ("vcsl", "", "Versilian Community Sample Library", "Versilian Studios"),
 }
 VCSL = "https://raw.githubusercontent.com/sgossner/VCSL/master/"
 
 
-def layer(source, file, start, secs, db=0.0, pitch=1.0, low=None, high=None, fade=0.5, at=0.0, trim=False):
+# The folder inside the pack "nature".
+WILD = "AustralWaves_CC0_Ambience_Pack"
+
+
+def layer(source, file, start, secs, db=0.0, pitch=1.0, low=None, high=None, fade=0.5, at=0.0, trim=False, swell=0.0, gate=False):
     """`secs` of a recording from `start`. `low` and `high` cut away what is below and above, in Hz;
     `fade` is how much of it dies away at the end; `at` starts it later; `trim` skips
-    silence before the sound."""
-    return dict(source=source, file=file, start=start, secs=secs, db=db, pitch=pitch, low=low, high=high, fade=fade, at=at, trim=trim)
+    silence before the sound; `swell` is how much of it comes in gently; `gate` (loops only) turns
+    down the hiss between crackles."""
+    return dict(source=source, file=file, start=start, secs=secs, db=db, pitch=pitch, low=low, high=high, fade=fade, at=at, trim=trim, swell=swell, gate=gate)
 
 
 def ice(file, start, secs, **more):
@@ -430,6 +445,30 @@ SOUNDS = {
     "achievement_easy": (-17, [[block("mp", db=-6), ring(81, at=0.02, secs=0.8), ring(86, at=0.13, secs=1.1)], [block("mp", db=-6), ring(78, at=0.02, secs=0.8), ring(86, at=0.13, secs=1.1)]]),
     "achievement_medium": (-16, [[block("mp", db=-6), pluck(74, at=0.02), pluck(78, at=0.10), pluck(81, at=0.18), ring(86, at=0.27, secs=1.5), ring(93, at=0.35, db=-9, secs=1.2), shimmer("random", 7.2, 0.9, at=0.25, db=-14)], [block("mp", db=-6), pluck(69, at=0.02), pluck(74, at=0.10), pluck(78, at=0.18), ring(86, at=0.27, secs=1.5), ring(90, at=0.35, db=-8, secs=1.2), shimmer("random", 8.4, 0.9, at=0.25, db=-14)]]),
     "achievement_hard": (-13, [[struck("Suspended Cymbal 1/susCymb1_cresc_1.5s", 0.75, 1.6, db=-9, low=300, high=9000, fade=0.6), *[pluck(n, at=0.05 + k * 0.07, db=-2) for k, n in enumerate((62, 66, 69, 74, 78, 81, 86))], *[ring(n, at=0.60, db=d, secs=2.4) for n, d in ((74, -2), (78, -4), (81, -3), (86, -2), (93, -9))], shimmer("fastAsc1", 0.14, 2.4, at=0.45, db=-7), drum("Bass Drum 2/bassdrum_hit_f", 0.03, 1.2, pitch=1.4, at=0.60, db=-3)]]),
+
+    # Single sounds around the board, one every now and then.
+    "world_meadow": (-20, [[layer("birds", "birds-isaiah658_0.ogg", a, t, low=1500, swell=0.05, fade=0.3)] for a, t in [(5.05, 1.0), (6.65, 1.0), (10.25, 0.95), (2.45, 1.0), (15.35, 0.75), (17.6, 1.05)]] + [[layer("chirp", "birdchirping071414.wav", a, t, low=1500, fade=0.4)] for a, t in [(0.70, 0.6), (1.97, 0.75)]]),
+    "world_autumn": (-22, [[layer("leaves", f"rustle/rustle{n}.flac", 0.0, t, low=250, high=9000, fade=0.6, trim=True)] for n, t in [("01", 1.3), ("04", 1.8), ("06", 1.4), ("08", 1.5), ("13", 1.7)]] + [[layer("creak", "tree_creak.flac", a, t, low=150, high=4000, db=-3, pitch=0.8, fade=0.5)] for a, t in [(0.25, 1.2), (3.05, 0.5)]] + [[layer("birds", "birds-isaiah658_0.ogg", a, t, low=700, high=5000, pitch=0.62, fade=0.4)] for a, t in [(24.75, 1.5), (26.4, 1.2)]]),
+    "world_ash": (-21, [[layer("crackle", "fire-1.wav", a, t, low=300, fade=0.5)] for a, t in [(0.24, 0.35), (0.42, 0.5), (1.10, 0.3), (2.28, 0.3)]] + [[layer("fall", f"bfh1_rock_falling_0{n}.ogg", 0.0, 1.0, pitch=0.8, high=3000, fade=0.7, trim=True)] for n in (2, 5, 7)] + [[layer("rpg", f"stones_0{n}.ogg", 0.0, 0.7, pitch=0.75, high=3500, fade=0.7, trim=True)] for n in (2, 3)]),
+    "world_marsh": (-21, [[layer("nature", f"{WILD}/09_Night_River_Crickets_Frogs.mp3", a, 0.6, low=1000, high=2000, swell=0.1, fade=0.4)] for a in (20.05, 35.15, 41.65, 47.35, 51.3, 60.55)] + [[layer("wet", f"bubble_0{n}.ogg", 0.0, 0.8, high=3000, pitch=0.8, fade=0.5, trim=True)] for n in (1, 2, 3)] + [[layer("wet", f"splash_{n}.ogg", 0.0, 0.7, high=4000, pitch=0.9, fade=0.7, trim=True)] for n in ("02", "09")]),
+    "world_snow": (-22, [[layer("storm", "storm_arwen_2022.flac", a, t, low=300, high=1600, pitch=p, swell=0.4, fade=0.6)] for a, t, p in [(50.2, 3.0, 0.8), (59.0, 2.2, 0.8), (72.0, 3.2, 0.75), (81.2, 3.0, 0.85)]] + [[layer("shatter", f"IceShatters/LedasLuzta{n}.ogg", a, 0.7, low=200, high=3500, pitch=0.5, fade=0.7)] for n, a in [(33, 0.05), (4, 0.05), (5, 0.28)]]),
+}
+
+
+# The loops around the board, each `LOOP` seconds. A layer repeats to fill it, every pass fading into
+# the next. These keep both channels.
+LOOP = 42
+WORLDS = {
+    # A morning in a park: birds near and far, hardly any wind.
+    "meadow": [layer("park", "park_ambience_birds.wav", 14.0, 46.0, low=1700), layer("storm", "storm_arwen_2022.flac", 28.0, 21.0, low=150, high=900, db=-9)],
+    # A forest in autumn, and wind in dry trees.
+    "autumn": [layer("nature", f"{WILD}/08_Autumn_Forest_Morasko.mp3", 139.0, 44.0, low=300, high=7000), layer("storm", "storm_arwen_2022.flac", 14.6, 35.0, low=260, high=5000, db=-5)],
+    # Embers over a low, warm draught.
+    "ash": [layer("embers", "fire.wav", 0.5, 28.0, low=600, high=8000, gate=True), layer("storm", "storm_arwen_2022.flac", 62.0, 23.0, low=90, high=420, pitch=0.7, db=2)],
+    # A river at night: crickets, now and then a frog.
+    "marsh": [layer("nature", f"{WILD}/09_Night_River_Crickets_Frogs.mp3", 41.0, 46.0, low=1100, high=3900), layer("park", "park_ambience_river.wav", 5.0, 46.0, low=180, high=900, db=-3)],
+    # A cold, hollow wind, never quite the same.
+    "snow": [layer("storm", "storm_arwen_2022.flac", 62.0, 23.0, low=250, high=1100), layer("storm", "storm_arwen_2022.flac", 28.0, 21.5, low=500, high=2600, pitch=0.8, db=-7)],
 }
 
 
@@ -448,8 +487,11 @@ def fetch(folder, source, wanted):
         get((VCSL if source == "vcsl" else OGA) + urllib.parse.quote(wanted), home / wanted)
         return home / wanted
     get(OGA + pack, home / pack)
-    if not pack.endswith(".zip"):
+    if not pack.endswith((".zip", ".7z")):
         return home / wanted
+    if pack.endswith(".7z") and not (home / "x").exists():
+        (home / "x").mkdir()
+        subprocess.run(["bsdtar", "-xf", str(home / pack), "-C", str(home / "x")], check=True)
     if not (home / "x").exists():
         with zipfile.ZipFile(home / pack) as z:
             z.extractall(home / "x")
@@ -487,7 +529,7 @@ def cut(folder, p):
         x = np.fft.irfft(np.fft.rfft(x, len(x) * 2) * keep)[: len(x)]
     out = int(len(x) * p["fade"])
     x[len(x) - out :] *= np.cos(np.linspace(0, np.pi / 2, out)) ** 2
-    into = min(len(x), int(0.002 * RATE))
+    into = min(len(x), max(int(0.002 * RATE), int(len(x) * p["swell"])))
     x[:into] *= np.linspace(0, 1, into)
     return x / loudest(x) * 10 ** (p["db"] / 20)
 
@@ -520,14 +562,63 @@ def make(folder, name):
         print(f"{path.name:24} {len(x) / RATE:5.2f} s  peak {20 * np.log10(np.abs(x).max()):6.1f}  loudest {20 * np.log10(loudest(x)):6.1f} dB  starts after {start:3.0f} ms")
 
 
+def filtered(x, low, high):
+    f = np.fft.rfftfreq(len(x), 1 / RATE)
+    keep = 1 / np.sqrt(1 + ((low or 0) / np.maximum(f, 1e-3)) ** 4) / np.sqrt(1 + (f / (high or 1e9)) ** 4)
+    return np.fft.irfft(np.fft.rfft(x, axis=0) * keep[:, None], len(x), axis=0)
+
+
+def world(folder, name):
+    over = 3 * RATE
+    rise = np.sin(np.linspace(0, np.pi / 2, over))[:, None]
+    full = np.zeros((LOOP * RATE + over, 2))
+    for p in WORLDS[name]:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(p["start"]), "-t", str(p["secs"]), "-i", str(fetch(folder, p["source"], p["file"])), "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+        x = np.frombuffer(raw, np.float32).reshape(-1, 2).astype(float)
+        at = np.arange(0, len(x) - 1, p["pitch"])
+        x = filtered(np.stack([np.interp(at, np.arange(len(x)), c) for c in x.T], 1), p["low"], p["high"])
+        if p["gate"]:
+            n = RATE // 100
+            e = np.sqrt(np.convolve((x**2).mean(1), np.ones(n) / n, "same"))
+            x *= np.minimum(1, e / (3 * np.median(e)))[:, None] ** 1.5
+        x *= 10 ** (p["db"] / 20) / np.sqrt((x**2).mean())
+        x[:over] *= rise
+        x[-over:] *= rise[::-1]
+        for start in range(-over, len(full), len(x) - over):
+            a, b = max(start, 0), min(start + len(x), len(full))
+            full[a:b] += x[a - start : b - start]
+    # The end fades into the beginning, so that it goes round without a seam.
+    x = full[: LOOP * RATE].copy()
+    x[:over] = x[:over] * rise + full[LOOP * RATE :] * rise[::-1]
+    # Evened a little, so that nothing jumps out: slow changes of level are halved.
+    n = RATE // 2
+    e = np.sqrt((x**2).mean(1).reshape(-1, n).mean(1))
+    e = np.convolve(np.pad(e, 2, mode="wrap"), np.ones(5) / 5, "valid")
+    curve = np.interp(np.arange(len(x)), np.arange(len(e) + 2) * n - n / 2, np.pad(e, 1, mode="wrap"))
+    x *= (np.sqrt((x**2).mean()) / curve[:, None]) ** 0.5
+    # All five as loud as one another to the ear (-23 LUFS).
+    ff = ["ffmpeg", "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", "-", "-af", "ebur128", "-f", "null", "-"]
+    heard = subprocess.run(ff, input=(x * 0.05 / np.sqrt((x**2).mean())).astype(np.float32).tobytes(), capture_output=True, check=True).stderr.decode()
+    x *= 0.05 / np.sqrt((x**2).mean()) * 10 ** ((-23 - float(heard.rsplit("I:", 1)[1].split()[0])) / 20)
+    x = np.where(np.abs(x) > 0.2, np.sign(x) * (0.2 + 0.15 * np.tanh((np.abs(x) - 0.2) / 0.15)), x)
+    path = OUT.parent / "world" / f"{name}.ogg"
+    path.parent.mkdir(exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", "-", "-map_metadata", "-1", "-c:a", "libvorbis", "-q:a", "3", "-bitexact", str(path)], input=x.astype(np.float32).tobytes(), check=True)
+    print(f"world/{name}.ogg  {path.stat().st_size // 1024} KB  peak {20 * np.log10(np.abs(x).max()):.1f} dB", flush=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
-    folder, names = Path(sys.argv[1]), sys.argv[2:] or list(SOUNDS)
+    folder, names = Path(sys.argv[1]), sys.argv[2:] or [*SOUNDS, *(f"world:{w}" for w in WORLDS)]
+    names, worlds = [n for n in names if ":" not in n], [n[6:] for n in names if ":" in n]
     # Downloads one after the other, then cuts side by side.
     for name in names:
         for p in sum(SOUNDS[name][1], []):
             fetch(folder, p["source"], p["file"])
+    for p in sum((WORLDS[w] for w in worlds), []):
+        fetch(folder, p["source"], p["file"])
     with ProcessPoolExecutor(6) as pool:
         list(pool.map(make, [folder] * len(names), names))
+        list(pool.map(world, [folder] * len(worlds), worlds))

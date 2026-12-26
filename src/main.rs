@@ -23,6 +23,7 @@ mod moments;
 mod paint;
 mod shots;
 mod solid;
+mod surroundings;
 mod towers;
 mod water;
 mod nav;
@@ -1095,7 +1096,7 @@ fn main() {
         .add_systems(Startup, (setup, effects::setup))
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, (creatures::corpses, creatures::edges, creatures::dress).chain(), atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, (creatures::corpses, creatures::edges, creatures::dress).chain(), atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, surroundings::listen, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
         .add_systems(Update, (gallery, lineup, states).after(rebuild).before(sync_scene))
@@ -1334,6 +1335,7 @@ fn apply_settings(
     audio.music_gain = s.music_volume;
     audio.classic = s.classic_music;
     audio.sfx_gain = s.sfx_volume;
+    audio.world_gain = s.surroundings_volume;
     if let Ok(mut w) = windows.single_mut() {
         // Under gamescope the window always fills the screen, so take its real size.
         let want = if (s.fullscreen || gamescope()) && !deck_sim() { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };

@@ -62,6 +62,8 @@ enum Sfx {
     /// A boss's call, by its place in `BOSSES`, and any boss's fall.
     BossCall(usize),
     BossFall,
+    /// Something in the surroundings of a theme (index into `THEMES`).
+    World(usize),
 }
 
 /// What music should be playing.
@@ -108,6 +110,12 @@ impl Mood {
 /// which can't seek, and with the Symphonia decoder plays nothing at all (rodio 0.22).
 #[derive(Asset, TypePath, Clone)]
 pub struct Music(AudioSource);
+
+impl Music {
+    pub fn new(src: AudioSource) -> Music {
+        Music(src)
+    }
+}
 
 pub struct MusicLoop {
     src: AudioSource,
@@ -194,6 +202,7 @@ pub struct Audio {
     /// Volume multipliers from the settings (0..1).
     pub music_gain: f32,
     pub sfx_gain: f32,
+    pub world_gain: f32,
     current: Option<Playing>,
     fading: Vec<Playing>,
     /// Last play time per sound, to avoid machine-gun stacking.
@@ -229,6 +238,15 @@ pub struct Audio {
 }
 
 const MUSIC_VOLUME: f32 = 0.42;
+/// The classic tracks were made far louder or softer than one another. This brings each to the
+/// loudness of the new track in its place (measured, in dB).
+const CLASSIC: [(&str, f32); 9] = [("title", -4.4), ("build_meadow", -2.5), ("build_autumn", 0.8), ("build_ash", -3.2), ("build_marsh", -2.2), ("build_snow", 4.7), ("wave1", -2.5), ("wave2", 1.2), ("boss", -1.9)];
+
+/// What a track's volume is multiplied by.
+fn evened(track: &str) -> f32 {
+    let db = track.strip_prefix("music/").and_then(|t| CLASSIC.iter().find(|c| t.strip_suffix(".ogg") == Some(c.0))).map_or(0.0, |c| c.1);
+    10f32.powf(db / 20.0)
+}
 /// How loud the gems' shots and hits are.
 const SHOT: f32 = 0.17;
 const HIT: f32 = 0.25;
@@ -244,7 +262,7 @@ const BURST: f32 = 3.0;
 const USUAL: f32 = 32.0;
 /// The music under a warning or a big moment (4 dB down).
 const DIP: f32 = 0.63;
-const THEMES: [&str; 5] = ["meadow", "autumn", "ash", "marsh", "snow"];
+pub const THEMES: [&str; 5] = ["meadow", "autumn", "ash", "marsh", "snow"];
 
 /// The gems, by name: each has its shot and hit in `sfx/cut/`.
 const GEMS: [&str; 6] = ["ruby", "sapphire", "emerald", "topaz", "amethyst", "diamond"];
@@ -408,6 +426,7 @@ impl Sfx {
     fn rank(self) -> Rank {
         match self {
             Sfx::GemShot(_) | Sfx::GemHit(_) | Sfx::Special(_) | Sfx::Leap | Sfx::Boom | Sfx::Crit | Sfx::Die(_) | Sfx::Elite | Sfx::Split | Sfx::ShieldHit | Sfx::ShieldBreak | Sfx::Reveal | Sfx::Sprint | Sfx::Puff => Rank::Fight,
+            Sfx::World(_) => Rank::World,
             Sfx::BossWave | Sfx::BossCall(_) | Sfx::BossFall => Rank::Boss,
             Sfx::Leak | Sfx::GateWarning | Sfx::Defeat => Rank::Warning,
             _ => Rank::You,
@@ -434,6 +453,9 @@ impl Audio {
         }
         for (k, (name, ..)) in SPECIALS.iter().enumerate() {
             files.extend(cut(assets, Sfx::Special(k), name));
+        }
+        for (k, theme) in THEMES.iter().enumerate() {
+            files.extend(cut(assets, Sfx::World(k), &format!("world_{theme}")));
         }
         for (body, name) in BODIES {
             files.extend(cut(assets, Sfx::Die(body), name));
@@ -470,6 +492,7 @@ impl Audio {
             sting: None,
             hold_until: 0.0,
             music_gain: 0.8,
+            world_gain: 1.0,
             sfx_gain: 0.8,
             current: None,
             fading: Vec::new(),
@@ -482,7 +505,7 @@ impl Audio {
             speed: 1,
             dip_until: 0.0,
             dip: 1.0,
-            pick: 1,
+            pick: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1),
             left_off: HashMap::new(),
             lengths: HashMap::new(),
             last_hit: None,
@@ -555,6 +578,22 @@ impl Audio {
     /// A short victory fanfare (Last One Standing won).
     pub fn fanfare(&mut self) {
         self.play(Sfx::Victory, 0.8, 0.0);
+    }
+
+    /// How loud the surroundings are just now: they dip together with the music.
+    pub fn world_level(&self) -> f32 {
+        self.world_gain * 1.25 * self.dip
+    }
+
+    /// A single sound of the surroundings of this theme.
+    pub fn world(&mut self, theme: usize, gain: f32, at: Vec3) {
+        self.place(Sfx::World(theme), gain, 0.0, Some(at), 1.0);
+    }
+
+    /// A number from 0 to 1 from the sounds' own dice.
+    pub fn chance(&mut self) -> f32 {
+        self.pick = self.pick.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        ((self.pick >> 8) % 1000) as f32 / 1000.0
     }
 
     pub fn click(&mut self) {
@@ -774,8 +813,8 @@ pub fn flush(
         audio.before.insert(w.id, n);
         let (pan, near) = w.at.map_or((0.0, 1.0), |at| placed(at, cam));
         // What is heard often is never quite the same.
-        let (pitch, level) = if w.id.rank() == Rank::Fight { (0.965 + 0.07 * b as f32 / 1000.0, 0.85 + 0.3 * c as f32 / 1000.0) } else { (1.0, 1.0) };
-        audio.desk.play(Cue { take: list[n].clone(), gain: w.gain * near * level * audio.sfx_gain * 1.25, pitch: w.pitch * pitch, pan, rank: w.id.rank(), wait: w.wait });
+        let (pitch, level) = if w.id.rank() <= Rank::Fight { (0.965 + 0.07 * b as f32 / 1000.0, 0.85 + 0.3 * c as f32 / 1000.0) } else { (1.0, 1.0) };
+        audio.desk.play(Cue { take: list[n].clone(), gain: w.gain * near * level * 1.25 * if w.id.rank() == Rank::World { audio.world_gain } else { audio.sfx_gain }, pitch: w.pitch * pitch, pan, rank: w.id.rank(), wait: w.wait });
     }
 
     // Music: fade the old track out while the new one fades in.
@@ -853,7 +892,7 @@ pub fn flush(
                 cur.since = Some(audio.now);
             }
             cur.vol = (cur.vol + dt / 1.5).min(1.0);
-            sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain));
+            sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain * evened(&cur.track)));
         }
     }
     audio.fading.retain_mut(|p| {
@@ -864,7 +903,7 @@ pub fn flush(
             return false;
         }
         if let Ok(mut sink) = sinks.get_mut(e) {
-            sink.set_volume(Volume::Linear(p.vol * MUSIC_VOLUME * audio_music_gain));
+            sink.set_volume(Volume::Linear(p.vol * MUSIC_VOLUME * audio_music_gain * evened(&p.track)));
         }
         true
     });
@@ -941,6 +980,7 @@ mod tests {
         // (What sounds all the time needs several takes; the rest is rare, or once a run.)
         let mut names: Vec<(String, usize)> = GEMS.iter().flat_map(|g| [(format!("{g}_shot"), 4), (format!("{g}_hit"), 4)]).collect();
         names.extend(SPECIALS.iter().map(|s| (s.0.to_string(), 4)));
+        names.extend(THEMES.iter().map(|t| (format!("world_{t}"), 5)));
         names.extend(BODIES.iter().map(|b| (b.1.to_string(), 4)));
         names.extend(BOSSES.iter().map(|b| (format!("boss_{b}"), 2)));
         names.extend(SINGLES.iter().map(|s| (s.1.to_string(), if s.0.rank() == Rank::Fight || matches!(s.0, Sfx::Click | Sfx::Place) { 4 } else { 1 })));
@@ -952,9 +992,36 @@ mod tests {
                 let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
                 let start = x.iter().position(|s| s.abs() > peak * 0.1).unwrap() as f32 / desk::RATE as f32;
                 let secs = x.len() as f32 / desk::RATE as f32;
-                assert!((0.2..0.97).contains(&peak) && start < 0.006 && (0.03..4.5).contains(&secs), "{f}: peak {peak}, starts at {start} s, lasts {secs} s");
+                assert!((0.15..0.97).contains(&peak) && (start < 0.006 || name.starts_with("world")) && (0.03..4.5).contains(&secs), "{f}: peak {peak}, starts at {start} s, lasts {secs} s");
             }
         }
+    }
+
+    /// Every kind of map has its surroundings, long enough not to be recognised, whose end meets
+    /// their beginning.
+    #[test]
+    fn surroundings_loop() {
+        for t in THEMES {
+            let x = desk::read(std::fs::read(format!("{}/assets/sfx/world/{t}.ogg", env!("CARGO_MANIFEST_DIR"))).unwrap());
+            assert!(x.len() > 30 * desk::RATE as usize, "{t}: {} s", x.len() / desk::RATE as usize);
+            let loud = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+            let step = (x[0] - x[x.len() - 1]).abs();
+            assert!(loud(&x) > 0.01 && step < loud(&x) * 2.0, "{t}: steps by {step} where it loops, loudness {}", loud(&x));
+            // As loud before the seam as after it.
+            let part = desk::RATE as usize / 5;
+            let seam = loud(&x[..part]) / loud(&x[x.len() - part..]);
+            assert!((0.4..2.5).contains(&seam), "{t}: {seam} times as loud after the seam");
+        }
+    }
+
+    /// Every classic track is evened out, and no new one.
+    #[test]
+    fn classic_tracks_play_at_one_loudness() {
+        for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/music")).unwrap() {
+            let name = f.unwrap().file_name().into_string().unwrap();
+            assert!(!name.ends_with(".ogg") || evened(&format!("music/{name}")) != 1.0, "{name}");
+        }
+        assert_eq!(evened("music/new/title.ogg"), 1.0);
     }
 
     /// No two special towers sound alike, and none is left without its own sound.

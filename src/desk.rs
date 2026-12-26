@@ -13,8 +13,8 @@ pub const RATE: u32 = 48_000;
 const VOICES: usize = 24;
 /// The desk works through this many moments at a time (under 3 ms).
 const BLOCK: usize = 128;
-/// No louder than this: the music, up to about a third of full, is added to it.
-const CEILING: f32 = 0.62;
+/// No louder than this: the music, up to about a third of full, and the surroundings are added to it.
+const CEILING: f32 = 0.58;
 
 /// A recording in memory: one channel at `RATE`.
 pub type Take = Arc<[f32]>;
@@ -22,6 +22,7 @@ pub type Take = Arc<[f32]>;
 /// What wins when too much plays at once, least first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Rank {
+    World,
     Fight,
     Boss,
     You,
@@ -145,7 +146,7 @@ impl Mix {
             let ease = (k as f32 / 24.0).min(1.0);
             let level = if self.held > from { self.held + (from - self.held) * ease } else { from + (to - from) * k as f32 / BLOCK as f32 };
             for x in out {
-                *x = (*x * level).clamp(-0.67, 0.67);
+                *x = (*x * level).clamp(-0.63, 0.63);
             }
         }
         self.held = to;
