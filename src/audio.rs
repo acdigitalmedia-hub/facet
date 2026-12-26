@@ -8,7 +8,8 @@ use std::collections::HashMap;
 
 use bevy::audio::{AudioSinkPlayback, ChannelCount, Decodable, PlaybackMode, Sample, SampleRate, Source, Volume};
 use bevy::prelude::*;
-use facet_core::game::{Event, Game, Kind, Phase};
+use facet_core::data::TowerDef;
+use facet_core::game::{Event, Game, Phase};
 use crate::desk::{self, Cue, Desk, Rank, Take};
 use crate::shots::{Attack, attack};
 
@@ -118,10 +119,13 @@ enum Sfx {
     Combine,
     Forge,
     ForgeBell,
-    Shot(Attack),
-    /// A gem's own shot and hit.
+    /// A gem's shot and hit, by its place in `GEMS`.
     GemShot(usize),
     GemHit(usize),
+    /// A special tower's own sound, by its place in `SPECIALS`, over its gem's shot.
+    Special(usize),
+    /// Lightning running on to the next enemy.
+    Leap,
     GateWarning,
     Boom,
     Zap,
@@ -286,6 +290,10 @@ pub struct Audio {
     last: HashMap<Sfx, f32>,
     /// Sounds requested this frame (played by `flush`).
     queue: Vec<Wanted>,
+    /// How many sounds of the fight may still start now; grows with time, up to `BURST`.
+    budget: f32,
+    /// When each sound of the fight was last heard.
+    heard: HashMap<Sfx, f32>,
     /// The take each sound played last.
     before: HashMap<Sfx, usize>,
     now: f32,
@@ -301,7 +309,7 @@ pub struct Audio {
     left_off: HashMap<String, f32>,
     /// Track lengths, read from the files once loaded.
     lengths: HashMap<String, f32>,
-    /// Where a gem with its own hit struck last.
+    /// Where a tower hit last.
     last_hit: Option<(f32, f32)>,
     /// Picks where a track first starts; seeded from the clock so runs differ.
     music_rng: u32,
@@ -311,14 +319,73 @@ const MUSIC_VOLUME: f32 = 0.42;
 /// How loud the gems' shots and hits are.
 const SHOT: f32 = 0.17;
 const HIT: f32 = 0.25;
+/// And the special towers' own sounds.
+const OWN: f32 = 0.26;
+/// How many sounds of the fight start in a second at most, and how many at once. More than this
+/// is one long hiss, in which no tower can be told from another.
+const BUSY: f32 = 13.0;
+const BURST: f32 = 3.0;
 /// The distance from which sounds are as loud as they are meant.
 const USUAL: f32 = 32.0;
 /// The music under a warning or a big moment (4 dB down).
 const DIP: f32 = 0.63;
 const THEMES: [&str; 5] = ["meadow", "autumn", "ash", "marsh", "snow"];
 
-/// The gems with a sound of their own, by name; the others still share the seven old shots.
-const VOICED: [&str; 2] = ["ruby", "sapphire"];
+/// The gems, by name: each has its shot and hit in `sfx/cut/`.
+const GEMS: [&str; 6] = ["ruby", "sapphire", "emerald", "topaz", "amethyst", "diamond"];
+const RUBY: usize = 0;
+const SAPPHIRE: usize = 1;
+const EMERALD: usize = 2;
+const TOPAZ: usize = 3;
+const AMETHYST: usize = 4;
+const DIAMOND: usize = 5;
+
+/// The special towers: name, the gem heard under its own sound, and the gem it hits like.
+const SPECIALS: [(&str, usize, usize); 17] = [
+    ("frostfire", RUBY, SAPPHIRE),
+    ("venom_spire", EMERALD, EMERALD),
+    ("sky_lance", AMETHYST, TOPAZ),
+    ("stormheart", TOPAZ, TOPAZ),
+    ("prism", DIAMOND, DIAMOND),
+    ("obsidian_eye", AMETHYST, AMETHYST),
+    ("sunshard", RUBY, RUBY),
+    ("ember_crown", RUBY, RUBY),
+    ("glacier_arc", SAPPHIRE, TOPAZ),
+    ("gilded_idol", DIAMOND, DIAMOND),
+    ("inferno", RUBY, RUBY),
+    ("tempest", TOPAZ, SAPPHIRE),
+    ("philosophers_stone", DIAMOND, DIAMOND),
+    ("all_seeing_eye", AMETHYST, AMETHYST),
+    ("wayfinder", EMERALD, DIAMOND),
+    ("bloodstone", RUBY, AMETHYST),
+    ("skyreaver", AMETHYST, SAPPHIRE),
+];
+
+/// A tower's name as its sound files have it.
+fn slug(name: &str) -> String {
+    name.to_lowercase().replace('\'', "").replace([' ', '-'], "_")
+}
+
+/// What a tower sounds like: its own sound if it is a special one, its gem's shot and its gem's
+/// hit. One this file does not know (a changed `balance.json`) sounds like the gem it shoots like.
+fn voice(def: &TowerDef) -> (Option<usize>, usize, usize) {
+    let name = slug(&def.name);
+    if let Some(g) = GEMS.iter().position(|n| *n == name) {
+        return (None, g, g);
+    }
+    if let Some(s) = SPECIALS.iter().position(|s| s.0 == name) {
+        return (Some(s), SPECIALS[s].1, SPECIALS[s].2);
+    }
+    let g = match attack(def) {
+        Attack::Fire => RUBY,
+        Attack::Frost => SAPPHIRE,
+        Attack::Poison | Attack::Orb => EMERALD,
+        Attack::Spark => TOPAZ,
+        Attack::Lance => AMETHYST,
+        Attack::Shard => DIAMOND,
+    };
+    (None, g, g)
+}
 
 /// A sound asked for this frame.
 struct Wanted {
@@ -332,7 +399,7 @@ struct Wanted {
 impl Sfx {
     fn rank(self) -> Rank {
         match self {
-            Sfx::Shot(_) | Sfx::GemShot(_) | Sfx::GemHit(_) | Sfx::Boom | Sfx::Zap | Sfx::Crit | Sfx::Death => Rank::Fight,
+            Sfx::GemShot(_) | Sfx::GemHit(_) | Sfx::Special(_) | Sfx::Leap | Sfx::Boom | Sfx::Zap | Sfx::Crit | Sfx::Death => Rank::Fight,
             Sfx::BossWave | Sfx::BossDeath | Sfx::BossThud => Rank::Boss,
             Sfx::Leak | Sfx::GateWarning | Sfx::Defeat => Rank::Warning,
             _ => Rank::You,
@@ -350,8 +417,7 @@ impl Sfx {
 }
 
 impl Audio {
-    pub fn load(assets: &str, gems: &[String], music_on: bool, sfx_on: bool) -> Audio {
-        let gem_count = gems.len();
+    pub fn load(assets: &str, gem_count: usize, music_on: bool, sfx_on: bool) -> Audio {
         let mut sounds: HashMap<Sfx, Vec<Take>> = HashMap::new();
         let mut synth = |id: Sfx, samples: Vec<f32>| {
             let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
@@ -366,13 +432,6 @@ impl Audio {
                 noise(1.0, 3.0, 0.9).into_iter().map(|s| s * 0.08).collect(),
             ),
         );
-        synth(Sfx::Shot(Attack::Orb), sweep(1400.0, 700.0, 0.06, 30.0, tri));
-        synth(Sfx::Shot(Attack::Fire), sweep(460.0, 110.0, 0.09, 26.0, tri));
-        synth(Sfx::Shot(Attack::Frost), bell(1580.0, 0.1, 28.0));
-        synth(Sfx::Shot(Attack::Poison), sweep(350.0, 720.0, 0.07, 35.0, sine));
-        synth(Sfx::Shot(Attack::Spark), sweep(2050.0, 500.0, 0.045, 42.0, tri));
-        synth(Sfx::Shot(Attack::Lance), sweep(1090.0, 1760.0, 0.06, 32.0, sine));
-        synth(Sfx::Shot(Attack::Shard), bell(950.0, 0.09, 34.0));
         synth(Sfx::GateWarning, notes(&[(69.0, 0.0), (76.0, 0.16)], 0.35, 10.0));
         synth(Sfx::Zap, sweep(2200.0, 400.0, 0.12, 12.0, square));
         synth(Sfx::BossDeath, add(noise(1.2, 3.5, 0.08), sweep(120.0, 30.0, 1.2, 2.5, sine)));
@@ -440,7 +499,6 @@ impl Audio {
         rec(Sfx::Combine, &["impactGlass_heavy_000", "impactGlass_heavy_001"]);
         rec(Sfx::ForgeBell, &["impactBell_heavy_000"]);
         rec(Sfx::Boom, &["impactMining_000", "impactMining_002"]);
-        rec(Sfx::Crit, &["impactMetal_light_000", "impactMetal_light_001"]);
         rec(Sfx::Death, &["impactSoft_medium_000", "impactSoft_medium_001", "impactSoft_medium_002", "impactSoft_medium_003"]);
         rec(Sfx::BossThud, &["impactPlate_heavy_000"]);
         rec(Sfx::Leak, &["error_006"]);
@@ -451,10 +509,15 @@ impl Audio {
         rec(Sfx::Rock, &["impactMining_001"]);
         rec(Sfx::Click, &["click_002"]);
 
-        for (g, name) in gems.iter().enumerate().filter(|(_, n)| VOICED.contains(&n.as_str())) {
+        for (g, name) in GEMS.iter().enumerate() {
             files.extend(cut(assets, Sfx::GemShot(g), &format!("{name}_shot")));
             files.extend(cut(assets, Sfx::GemHit(g), &format!("{name}_hit")));
         }
+        for (k, (name, ..)) in SPECIALS.iter().enumerate() {
+            files.extend(cut(assets, Sfx::Special(k), name));
+        }
+        files.extend(cut(assets, Sfx::Leap, "leap"));
+        files.extend(cut(assets, Sfx::Crit, "crit"));
         // Read beside the game's start: nothing waits for it.
         let dir = std::path::Path::new(assets).join("sfx");
         let reading = std::thread::spawn(move || {
@@ -486,6 +549,8 @@ impl Audio {
             fading: Vec::new(),
             last: HashMap::new(),
             queue: Vec::new(),
+            budget: BURST,
+            heard: HashMap::new(),
             before: HashMap::new(),
             now: 0.0,
             speed: 1,
@@ -503,6 +568,24 @@ impl Audio {
         self.place(id, volume, min_gap, None, 1.0);
     }
 
+    /// What to play of all that was asked for: everything but the fight, and of that no more than
+    /// there is room for, first what has not been heard for longest.
+    fn choose(&mut self, dt: f32) -> Vec<Wanted> {
+        self.budget = (self.budget + dt * BUSY).min(BURST);
+        let (mut fight, mut all): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|w| w.id.rank() == Rank::Fight);
+        let since = |w: &Wanted| self.heard.get(&w.id).copied().unwrap_or(f32::MIN);
+        fight.sort_by(|a, b| since(a).total_cmp(&since(b)));
+        for w in fight {
+            if self.budget < 1.0 {
+                break;
+            }
+            self.budget -= 1.0;
+            self.heard.insert(w.id, self.now);
+            all.push(w);
+        }
+        all
+    }
+
     /// Plays a sound that has a place on the board.
     fn place(&mut self, id: Sfx, gain: f32, min_gap: f32, at: Option<Vec3>, pitch: f32) {
         if !self.sfx_on {
@@ -514,13 +597,12 @@ impl Audio {
             return;
         }
         let min_gap = if fight && self.speed >= 4 { min_gap * 2.0 } else { min_gap };
-        let group = if matches!(id, Sfx::Shot(_)) { Sfx::Shot(Attack::Orb) } else { id };
-        if let Some(&t) = self.last.get(&group)
+        if let Some(&t) = self.last.get(&id)
             && self.now - t < min_gap
         {
             return;
         }
-        self.last.insert(group, self.now);
+        self.last.insert(id, self.now);
         if id.dips() > 0.0 {
             self.dip_until = self.dip_until.max(self.now + id.dips());
         }
@@ -553,10 +635,10 @@ impl Audio {
 
     pub fn event(&mut self, e: &Event, game: &Game) {
         let spot = |p: &facet_core::game::GVec2| Some(Vec3::new(p.x, 0.4, p.y));
-        // A gem with its own voice, and its quality: the better, the fuller and lower.
-        let voiced = |src: usize| match game.tower(src).map(|t| (t.kind, t.rank)) {
-            Some((Kind::Gem(g), q)) if VOICED.contains(&game.bal.gems[g].name.to_lowercase().as_str()) => Some((g, 1.07 - 0.045 * q as f32, 0.85 + 0.09 * q as f32)),
-            _ => None,
+        // A tower's voice, and its pitch and level: the better the gem, the fuller and lower.
+        let voiced = |src: usize| {
+            let t = game.tower(src)?;
+            Some((voice(game.def(t.kind)), 1.07 - 0.045 * t.rank as f32, 0.85 + 0.09 * t.rank as f32))
         };
         match e {
             Event::Place { gem, .. } => self.play(Sfx::Place(*gem), 0.7, 0.0),
@@ -570,18 +652,20 @@ impl Audio {
             Event::Upgrade { .. } => self.play(Sfx::Upgrade, 0.7, 0.0),
             Event::GateWarning => self.play(Sfx::GateWarning, 0.55, 1.0),
             Event::Shot { src } => {
-                // Share the original rate limit across all attack sounds.
-                if let Some((g, pitch, full)) = voiced(*src) {
-                    self.place(Sfx::GemShot(g), SHOT * full, 0.07, spot(&game.center(*src)), pitch);
-                } else if let Some(tower) = game.tower(*src) {
-                    self.play(Sfx::Shot(attack(game.def(tower.kind))), 0.08, 0.07);
+                if let Some(((own, gem, _), pitch, full)) = voiced(*src) {
+                    let at = spot(&game.center(*src));
+                    let under = if own.is_some() { 0.6 } else { 1.0 };
+                    self.place(Sfx::GemShot(gem), SHOT * full * under, 0.07, at, pitch);
+                    if let Some(own) = own {
+                        self.place(Sfx::Special(own), OWN * full, 0.2, at, 1.0 + (pitch - 1.0) * 0.4);
+                    }
                 }
             }
-            // (The hit comes first, and a voiced one is all there is to hear.)
+            // (The hit comes first, and is all there is to hear.)
             Event::Splash { pos, .. } if self.last_hit == Some((pos.x, pos.y)) => {}
             Event::Splash { pos, .. } => self.place(Sfx::Boom, 0.3, 0.12, spot(pos), 1.0),
-            Event::Chain => self.play(Sfx::Zap, 0.12, 0.1),
-            Event::Crit { pos, .. } => self.place(Sfx::Crit, 0.35, 0.1, spot(pos), 1.0),
+            Event::Chain => self.place(Sfx::Leap, HIT, 0.1, self.last_hit.map(|(x, y)| Vec3::new(x, 0.4, y)), 1.0),
+            Event::Crit { pos, .. } => self.place(Sfx::Crit, HIT, 0.12, spot(pos), 1.0),
             Event::Death { boss: false, pos, .. } => self.place(Sfx::Death, 0.4, 0.06, spot(pos), 1.0),
             Event::Death { boss: true, .. } => {
                 self.play(Sfx::BossDeath, 0.8, 0.0);
@@ -605,8 +689,8 @@ impl Audio {
             Event::Impact { pos, src } => {
                 let v = voiced(*src);
                 self.last_hit = v.map(|_| (pos.x, pos.y));
-                if let Some((g, pitch, full)) = v {
-                    self.place(Sfx::GemHit(g), HIT * full, 0.06, spot(pos), pitch);
+                if let Some(((_, _, gem), pitch, full)) = v {
+                    self.place(Sfx::GemHit(gem), HIT * full, 0.06, spot(pos), pitch);
                 }
             }
             Event::Power { power, .. } => self.play(Sfx::Power(*power), 0.9, 0.0),
@@ -695,7 +779,7 @@ pub fn flush(
         audio.stream = Some(h);
     }
     let cam = cams.iter().next();
-    for w in std::mem::take(&mut audio.queue) {
+    for w in audio.choose(dt) {
         let mut roll = || {
             audio.pick = audio.pick.wrapping_mul(1_103_515_245).wrapping_add(12345);
             (audio.pick >> 8) as usize
@@ -870,34 +954,68 @@ mod tests {
         assert!(d.try_seek(std::time::Duration::from_secs(2)).is_ok());
     }
 
-    /// Every gem with a sound of its own has takes enough, that start at once and don't clip.
+    /// Every tower has sounds, with takes enough, that start at once and don't clip.
     #[test]
     fn cut_sounds_are_ready_to_play() {
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
-        for gem in VOICED {
-            for part in ["shot", "hit"] {
-                let takes = cut(assets, Sfx::Click, &format!("{gem}_{part}"));
-                assert!(takes.len() >= 4, "{gem} {part}: {} takes", takes.len());
-                for (_, f) in takes {
-                    let x = desk::read(std::fs::read(format!("{assets}/sfx/{f}.ogg")).unwrap());
-                    let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                    let start = x.iter().position(|s| s.abs() > peak * 0.1).unwrap() as f32 / desk::RATE as f32;
-                    let secs = x.len() as f32 / desk::RATE as f32;
-                    assert!((0.3..0.97).contains(&peak) && start < 0.006 && (0.1..0.8).contains(&secs), "{f}: peak {peak}, starts at {start} s, lasts {secs} s");
-                }
+        let mut names: Vec<String> = GEMS.iter().flat_map(|g| [format!("{g}_shot"), format!("{g}_hit")]).collect();
+        names.extend(SPECIALS.iter().map(|s| s.0.to_string()));
+        names.extend(["leap".into(), "crit".into()]);
+        for name in names {
+            let takes = cut(assets, Sfx::Click, &name);
+            assert!(takes.len() >= 4, "{name}: {} takes", takes.len());
+            for (_, f) in takes {
+                let x = desk::read(std::fs::read(format!("{assets}/sfx/{f}.ogg")).unwrap());
+                let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                let start = x.iter().position(|s| s.abs() > peak * 0.1).unwrap() as f32 / desk::RATE as f32;
+                let secs = x.len() as f32 / desk::RATE as f32;
+                assert!((0.2..0.97).contains(&peak) && start < 0.006 && (0.03..2.1).contains(&secs), "{f}: peak {peak}, starts at {start} s, lasts {secs} s");
             }
         }
+    }
+
+    /// No two special towers sound alike, and none is left without its own sound.
+    #[test]
+    fn every_tower_has_a_voice() {
+        let (bal, _) = facet_core::data::Balance::load();
+        let own: Vec<_> = bal.specials.iter().map(|d| voice(d).0.unwrap_or_else(|| panic!("{} has no sound", d.name))).collect();
+        assert_eq!(own.iter().collect::<std::collections::HashSet<_>>().len(), bal.specials.len());
+        assert_eq!(bal.gems.iter().map(|d| voice(d).1).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
     }
 
     /// Fast forward leaves out the fight but not the warnings.
     #[test]
     fn fast_forward_keeps_what_matters() {
-        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), &["ruby".into()], true, true);
+        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), 6, true, true);
         audio.now = 10.0;
         audio.speed = 32;
         audio.place(Sfx::GemShot(0), 1.0, 0.0, None, 1.0);
         audio.play(Sfx::Leak, 1.0, 0.0);
         assert_eq!(audio.queue.iter().map(|w| w.id).collect::<Vec<_>>(), [Sfx::Leak]);
         assert!(audio.dip_until > audio.now);
+    }
+
+    /// However many towers fire, the fight stays countable, every kind gets its turn, and what
+    /// matters is never left out.
+    #[test]
+    fn a_big_fight_stays_countable() {
+        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), 6, true, true);
+        let mut heard: HashMap<Sfx, usize> = HashMap::new();
+        for k in 0..600 {
+            audio.now = 1.0 + k as f32 / 60.0;
+            for s in 0..SPECIALS.len() {
+                audio.place(Sfx::Special(s), 1.0, 0.0, None, 1.0);
+            }
+            if k % 60 == 0 {
+                audio.play(Sfx::Leak, 1.0, 0.0);
+            }
+            for w in audio.choose(1.0 / 60.0) {
+                *heard.entry(w.id).or_default() += 1;
+            }
+        }
+        assert_eq!(heard.remove(&Sfx::Leak), Some(10));
+        let all: usize = heard.values().sum();
+        assert!((100..=140).contains(&all), "{all} in ten seconds");
+        assert!(heard.len() == SPECIALS.len() && heard.values().all(|n| *n >= 5), "{heard:?}");
     }
 }

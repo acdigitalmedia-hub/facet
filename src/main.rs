@@ -1122,7 +1122,7 @@ fn setup(
     commands.insert_resource(Gfx::new(&sim.bal, &mut meshes, &mut mats, &mut images, &mut stones));
     let looks = sim.bal.waves.kinds.iter().map(|k| (k.look.as_str(), k.elite, k.boss));
     commands.insert_resource(creatures::Models::load(&asset_dir(), looks, &server, &mut graphs, &mut meshes, &mut hides));
-    commands.insert_resource(Audio::load(&asset_dir(), &sim.bal.gems.iter().map(|g| g.name.to_lowercase()).collect::<Vec<_>>(), sim.save.music, sim.save.sfx));
+    commands.insert_resource(Audio::load(&asset_dir(), sim.bal.gems.len(), sim.save.music, sim.save.sfx));
     let (def, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();
     def.line.width = 2.5;
 
