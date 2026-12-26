@@ -139,6 +139,43 @@ def thud(file, start, secs, **more):
     return layer("fall", f"bfh1_{file}.ogg", start, secs, **more)
 
 
+def tone(names, path, note, secs, **more):
+    """A note (in half tones, 69 is the A at 440 Hz) from the nearest one recorded."""
+    # (The library counts octaves one lower than usual.)
+    pitch = lambda n: ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"].index(n[:-1]) + 12 * (int(n[-1]) + 2)
+    near = min(names.split(), key=lambda n: abs(pitch(n) - note))
+    return layer("vcsl", path.format(near), 0.0, secs, **{"pitch": 2 ** ((note - pitch(near)) / 12), "fade": 0.9, **more})
+
+
+def pluck(note, at=0.0, db=0.0, secs=1.0):
+    """A harp string."""
+    names = " ".join(f"{n}{o}" for o in range(2, 6) for n in ("C", "D", "E", "F#", "G#", "A#")[: 5 if o == 5 else 6])
+    return tone(names, "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_{}_v3_RR1.wav", note, secs, at=at, db=db)
+
+
+def ring(note, at=0.0, db=0.0, secs=1.0):
+    """A hand chime: a pure, glassy note."""
+    return tone("A#3 C4 D4 E4 F#4 G#4 A4 C5 D5 E5 F#5 G#5 A#5 C6", "Idiophones/Struck Idiophones/Hand Chimes/sus_{}_r01_main.wav", note, secs, at=at, db=db)
+
+
+def shimmer(file, start, secs, **more):
+    """A row of little bars brushed by hand."""
+    return struck(f"Mark Trees/Legacy/windchimes_{file}", start, secs, **{"high": 9000, "fade": 0.7, **more})
+
+
+def log(which, hard, **more):
+    """A wooden slit drum, Hi or Lo."""
+    return struck(f"Slit Drum/LogDrum{which}_MedM_v{hard}_rr1_Sum", 0.0, 0.35, **{"fade": 0.8, "trim": True, **more})
+
+
+def block(name, **more):
+    return struck(f"Woodblock/wood_click_{name}", 0.0, 0.12, **{"fade": 0.7, "trim": True, **more})
+
+
+def anvil(which, hard, **more):
+    return struck(f"Anvil/Anvil_Hit{which}_v{hard}_rr1_Mid", 0.0, 0.8, **{"fade": 0.85, "high": 3200, "trim": True, **more})
+
+
 # Every sound: how loud its takes are cut (dB, the loudest 50 ms), then the takes.
 SOUNDS = {
     # A match flaring up.
@@ -344,6 +381,55 @@ SOUNDS = {
     "boss_dragon": (-13, [[beast("roar_02", 0.6, 0.08, pitch=p), layer("rpg", "creature_roar_02.ogg", 0.1, 0.6, db=-2, pitch=0.9), fire(5, 0.2, 0.7, db=-7, pitch=0.75, at=0.12, fade=0.8), *flap(0.22, 0.45, db=-6)] for p in (0.9, 0.8)]),
     # Warlord: a war cry over drums.
     "boss_warlord": (-13, [[beast(g, 0.55, at, pitch=0.8), beast("troll_03", 0.35, 0.03, db=-4, pitch=0.7, at=0.1), *[drum("Bass Drum 1/BDrumNew_hit_v7_rr1_Sum", 0.0, 0.3, pitch=1.4, db=-4, at=t) for t in (0.0, 0.18, 0.36, 0.72)]] for g, at in [("grunt_01", 0.08), ("monster_06", 0.08)]]),
+
+    # What you do. Everything with a note is in D major, so that it goes together.
+    # A gem set down on stone (the game plays it a little higher or lower for each gem).
+    "place": (-15, [[layer("rpg", f"stones_0{n}.ogg", at, 0.12, db=-1, pitch=1.1, trim=True), layer("rpg", f"item_gem_0{g}.ogg", 0.0, 0.16, db=-3, trim=True), drum("Bass Drum 1/BDrumNew_hit_v2_rr1_Sum", 0.0, 0.12, pitch=2.0, db=-6)] for n, at, g in [(4, 0.02, 1), (1, 0.02, 2), (4, 0.02, 3), (3, 0.04, 1)]]),
+    # Kept: one clear note.
+    "keep": (-17, [[ring(81, secs=0.9), layer("misc", f"glass_0{n}.ogg", at, 0.2, db=-10, trim=True)] for n, at in [(1, 0.0), (5, 0.13), (4, 0.09)]]),
+    # Two notes becoming one.
+    "combine": (-16, [[ring(74, db=-3, secs=0.4), ring(81, at=0.02, db=-3, secs=0.4), ring(86, at=0.20, secs=1.1), pluck(74, at=0.20, db=-5), layer("misc", f"glass_0{n}.ogg", at, 0.25, db=-9, trim=True)] for n, at in [(5, 0.13), (4, 0.09), (1, 0.0)]]),
+    # A special tower forged: the hammer, then a harp running up into chimes.
+    "forge": (-13, [[anvil(h, 3, db=-3, pitch=0.85), anvil(h, 2, at=0.26, db=-6, pitch=0.9), log("Lo", 3, db=-4), log("Lo", 2, at=0.26, db=-8), *[pluck(n, at=0.42 + k * 0.075, db=-4) for k, n in enumerate(run)], ring(86, at=0.92, db=-3, secs=1.5), ring(81, at=0.92, db=-5, secs=1.5), shimmer("fastAsc1", 0.14, 1.6, at=0.75, db=-9)] for h, run in [(1, (62, 66, 69, 74, 78, 81)), (2, (62, 69, 71, 74, 78, 81))]]),
+    # A tower made better: a light tap and two notes up.
+    "upgrade": (-16, [[anvil(h, 1, db=-3, pitch=1.2), pluck(a, at=0.08), pluck(b, at=0.18, secs=1.1)] for h, a, b in [(1, 74, 81), (3, 74, 78), (2, 78, 81)]]),
+    # Paid.
+    "coins": (-16, [[layer("things", f"sfx/coins-shake-0{n}.wav", 0.0, 0.45, trim=True), coins(c, db=-3)] for n, c in [(1, 1), (2, 3), (3, 2)]]),
+    # A rock broken away.
+    "rock": (-13, [[thud(f"rock_breaking_0{n}", 0.0, 0.5, trim=True), layer("rpg", f"stones_0{m}.ogg", at, 0.6, db=-5, at=0.08)] for n, m, at in [(1, 3, 0.04), (2, 2, 0.16), (3, 1, 0.02)]]),
+    # It can't be done: a dull knock.
+    "error": (-18, [[log("Lo", 1, pitch=0.85, high=2500)], [log("Lo", 2, pitch=0.82, high=2200)]]),
+    "click": (-20, [[block("pp_rr1", high=5000)], [block("pp_rr2", high=5000)], [block("pp_rr3", high=5000)], [block("mp", high=4500)]]),
+    # A blast with no tower behind it.
+    "boom": (-14, [[bang(f, at, 0.5, pitch=0.95)] for f, at in [("bang_02", 0.03), ("bang_07", 0.02), ("bang_09", 0.0), ("bang_05", 0.05)]]),
+
+    # Waves and warnings.
+    "wave_start": (-15, [[drum("Bass Drum 2/bassdrum_hit_mf1", 0.05, 0.8, pitch=1.4, db=-2), drum("Bass Drum 2/bassdrum_hit_f", 0.03, 1.0, pitch=1.4, at=0.28), ring(62, at=0.28, db=-4, secs=1.3), ring(57, at=0.28, db=-6, secs=1.3)], [drum("Bass Drum 2/bassdrum_hit_mf2", 0.05, 0.8, pitch=1.4, db=-2), drum("Bass Drum 2/bassdrum_hit_f", 0.03, 1.0, pitch=1.35, at=0.28), ring(62, at=0.28, db=-4, secs=1.3), ring(69, at=0.28, db=-8, secs=1.3)]]),
+    "wave_clear": (-17, [[pluck(69), pluck(74, at=0.09), pluck(78, at=0.18), ring(81, at=0.27, db=-2, secs=1.1)], [pluck(66), pluck(69, at=0.09), pluck(74, at=0.18), ring(78, at=0.27, db=-2, secs=1.1)]]),
+    # A life lost: a low bell with a crack in it.
+    "leak": (-12, [[struck("Tubular Bells 1/chimes_G#3_p_rr2", 0.0, 1.2, pitch=p, fade=0.9), struck("Tubular Bells 1/chimes_F#3_p_rr1", 0.0, 1.2, pitch=q, db=-3, fade=0.9), thud(f"glass_breaking_0{n}", 0.0, 0.3, db=-3, high=7000, trim=True), log("Lo", 3, db=-2)] for n, p, q in [(3, 0.75, 0.9), (6, 0.75, 0.9), (1, 0.71, 0.85)]]),
+    # The way is blocked: two wooden knocks.
+    "gate": (-13, [[log("Hi", 3), block("ff", db=-4), log("Lo", 3, at=0.17), block("f_rr1", db=-4, pitch=0.8, at=0.17)], [log("Hi", 3, pitch=1.03), block("f_rr2", db=-3), log("Lo", 3, at=0.17, pitch=1.03), block("ff", db=-5, pitch=0.8, at=0.17)]]),
+
+    # The powers. Starfall: it falls, then it hits (a third of a second in, as you see it).
+    "power_starfall": (-11, [[shimmer("desc1", 1.0, 0.4, db=-8, fade=0.4), air(0.0, 0.38, db=-7, low=400, high=4000, pitch=0.9, fade=0.1), bang("cannon_02", 0.0, 1.3, at=0.32, high=2500), drum("Bass Drum 2/bassdrum_hit_ff", 0.0, 1.4, pitch=1.3, at=0.32, db=-2), layer("rpg", "stones_03.ogg", 0.04, 0.6, at=0.42, db=-9)], [shimmer("desc1", 1.6, 0.4, db=-8, fade=0.4), air(0.2, 0.38, db=-7, low=400, high=4000, pitch=0.85, fade=0.1), bang("bang_06", 0.0, 1.3, at=0.32, high=2500), drum("Bass Drum 2/bassdrum_hit_ff", 0.0, 1.4, pitch=1.2, at=0.32, db=-2), layer("rpg", "stones_02.ogg", 0.16, 0.6, at=0.42, db=-9)]]),
+    # Frost: the whole field freezing over.
+    "power_frost": (-13, [[air(0.1, 0.9, low=900, high=6000, db=-5, pitch=0.6, fade=0.9), layer("ice", "coldsnap.wav", 0.0, 1.6, low=300, fade=0.6), ice(a, 0.05, 0.6, at=0.10, db=-4, pitch=0.8), ice(b, 0.28, 0.6, at=0.34, db=-5, pitch=0.7), ring(86, at=0.05, db=-9, secs=1.4), ring(93, at=0.16, db=-12, secs=1.3)] for a, b in [(33, 4), (4, 5)]]),
+    # Revealing Light: a harp swept upwards, and chimes.
+    "power_light": (-14, [[*[pluck(n, at=k * 0.045, db=-3) for k, n in enumerate(run)], ring(86, at=0.34, db=-2, secs=1.6), ring(90, at=0.38, db=-5, secs=1.6), shimmer("asc1", 0.6, 1.6, at=0.15, db=-8)] for run in [(62, 66, 69, 71, 74, 78, 81, 83), (57, 62, 66, 69, 74, 78, 81, 86)]]),
+    # Skyhook: a chain thrown, a gust, and what flies comes down.
+    "power_skyhook": (-12, [[layer("rpg", f"chain_0{a}.ogg", 0.0, 0.5, trim=True), air(at, 0.6, low=250, high=3000, pitch=0.8, at=0.12, db=-4, fade=0.7), layer("rpg", f"chain_0{b}.ogg", 0.0, 0.5, trim=True, at=0.32, db=-4, pitch=0.85), drum("Bass Drum 2/bassdrum_hit_f", 0.03, 0.9, pitch=1.4, at=0.52), layer("misc", "slam_06.ogg", 0.01, 0.35, at=0.52, db=-3)] for a, b, at in [(1, 2, 0.05), (3, 1, 0.3)]]),
+
+    # Runs and races.
+    "victory": (-13, [[*[pluck(n, at=k * 0.13, db=-2, secs=1.4) for k, n in enumerate((62, 66, 69, 74, 78, 81))], *[ring(n, at=0.82, db=d, secs=2.2) for n, d in ((74, -2), (78, -4), (81, -4), (86, -3))], shimmer("fastAsc1", 0.14, 2.2, at=0.7, db=-8), drum("Bass Drum 2/bassdrum_hit_f", 0.03, 1.4, pitch=1.4, at=0.82, db=-4)]]),
+    "defeat": (-14, [[pluck(74, secs=1.2), pluck(70, at=0.3, secs=1.2), pluck(67, at=0.6, secs=1.3), pluck(62, at=0.95, secs=2.0), struck("Gong 1/gong_2_mp", 0.0, 2.4, at=0.95, db=-3, fade=0.85)]]),
+    "rank_up": (-18, [[pluck(76), ring(83, at=0.09, db=-2, secs=0.7)], [pluck(78), ring(85, at=0.09, db=-2, secs=0.7)]]),
+    "rank_down": (-18, [[pluck(71), pluck(64, at=0.11)], [pluck(69), pluck(62, at=0.11)]]),
+    "rival_out": (-14, [[drum("Bass Drum 2/bassdrum_hit_f", 0.03, 1.0, pitch=1.3), pluck(62, at=0.06, db=-3), pluck(57, at=0.26, db=-3, secs=1.3), layer("fall", "bfh1_glass_falling_01.ogg", 0.0, 0.5, db=-10, trim=True)]]),
+    # Achievements: a tap, a phrase, a fanfare.
+    "achievement_easy": (-17, [[block("mp", db=-6), ring(81, at=0.02, secs=0.8), ring(86, at=0.13, secs=1.1)], [block("mp", db=-6), ring(78, at=0.02, secs=0.8), ring(86, at=0.13, secs=1.1)]]),
+    "achievement_medium": (-16, [[block("mp", db=-6), pluck(74, at=0.02), pluck(78, at=0.10), pluck(81, at=0.18), ring(86, at=0.27, secs=1.5), ring(93, at=0.35, db=-9, secs=1.2), shimmer("random", 7.2, 0.9, at=0.25, db=-14)], [block("mp", db=-6), pluck(69, at=0.02), pluck(74, at=0.10), pluck(78, at=0.18), ring(86, at=0.27, secs=1.5), ring(90, at=0.35, db=-8, secs=1.2), shimmer("random", 8.4, 0.9, at=0.25, db=-14)]]),
+    "achievement_hard": (-13, [[struck("Suspended Cymbal 1/susCymb1_cresc_1.5s", 0.75, 1.6, db=-9, low=300, high=9000, fade=0.6), *[pluck(n, at=0.05 + k * 0.07, db=-2) for k, n in enumerate((62, 66, 69, 74, 78, 81, 86))], *[ring(n, at=0.60, db=d, secs=2.4) for n, d in ((74, -2), (78, -4), (81, -3), (86, -2), (93, -9))], shimmer("fastAsc1", 0.14, 2.4, at=0.45, db=-7), drum("Bass Drum 2/bassdrum_hit_f", 0.03, 1.2, pitch=1.4, at=0.60, db=-3)]]),
 }
 
 
@@ -422,7 +508,14 @@ def make(folder, name):
             x = np.where(np.abs(x) > 0.6, np.sign(x) * (0.6 + 0.24 * np.tanh((np.abs(x) - 0.6) / 0.24)), x)
         path = OUT / f"{name}_{n}.ogg"
         ff = ["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-", "-map_metadata", "-1", "-c:a", "libvorbis", "-q:a", "5", "-bitexact", str(path)]
-        subprocess.run(ff, input=x.astype(np.float32).tobytes(), check=True)
+        for _ in range(4):
+            subprocess.run(ff, input=x.astype(np.float32).tobytes(), check=True)
+            # Compressing it can raise the sharpest peaks: what counts is the finished file.
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+            top = np.abs(np.frombuffer(raw, np.float32)).max()
+            if top < 0.93:
+                break
+            x = x * 0.9 / top
         start = np.argmax(np.abs(x) > np.abs(x).max() * 0.1) / RATE * 1000
         print(f"{path.name:24} {len(x) / RATE:5.2f} s  peak {20 * np.log10(np.abs(x).max()):6.1f}  loudest {20 * np.log10(loudest(x)):6.1f} dB  starts after {start:3.0f} ms")
 

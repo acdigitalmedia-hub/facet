@@ -9,9 +9,9 @@ Everything here is CC0 (public domain). No attribution is required, but credit i
 - **Long-game creature models** (the `UM_` files) – "Ultimate Monsters" by Quaternius (CC0),
   https://quaternius.com/packs/ultimatemonsters.html. Imported with `scripts/import_ultimate.py`
   (shared texture atlas split out of each glTF).
-- **Sound effects** – Kenney "Impact Sounds", "Interface Sounds" and "RPG Audio" (CC0),
+- **Earlier sound effects** (in `sfx/`, no longer played) – Kenney "Impact Sounds", "Interface Sounds" and "RPG Audio" (CC0),
   https://kenney.nl. License files are in `sfx/`.
-- **Tower and enemy sounds (`sfx/cut/`)** – cut and layered with `scripts/cut_sounds.py`, which lists the exact
+- **Sound effects (`sfx/cut/`)** – cut and layered with `scripts/cut_sounds.py`, which lists the exact
   piece of each recording, from these CC0 sources:
   - on https://opengameart.org/content/, by rubberduck: "80 CC0 RPG SFX" (`80-cc0-rpg-sfx`), "75 CC0
     breaking / falling / hit sfx" (`75-cc0-breaking-falling-hit-sfx`), "100 CC0 SFX" (`100-cc0-sfx`),
@@ -25,7 +25,7 @@ Everything here is CC0 (public domain). No attribution is required, but credit i
     Stephan at pdsounds; "Electricity Sound Effects" (`electricity-sound-effects-0`) by BMacZero;
     "bubbles 'pop'" (`bubbles-pop`) by farfadet46; "Swishes Sound Pack" (`swishes-sound-pack`) by
     artisticdude; "Fantasy Accessory SFX Library" (`fantasy-accessory-sfx-library`) by Vehicle
-  - the instruments (gong, drums, harp, chimes, bells, triangles, shaker, wine glasses): Versilian
+  - the instruments (gong, drums, harp, chimes, bells, triangles, shaker, wood, anvil, cymbal, wine glasses): Versilian
     Community Sample Library, https://github.com/sgossner/VCSL
 - **Music (new soundtrack, `music/new/`)** – made for Facet with an AI music generator from prompts
   written for the game, then cut into seamless loops and short stings with `scripts/music/`.

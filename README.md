@@ -339,6 +339,7 @@ Actions tab to get test builds without a release.
 
 ## Credits
 
-Creature models by Quaternius, sound effects by Kenney, classic soundtrack by Juhani Junkala (all CC0); the new
+Creature models by Quaternius, sound effects cut from recordings by rubberduck, the
+Versilian Community Sample Library and others (see `assets/CREDITS.md`), classic soundtrack by Juhani Junkala (all CC0); the new
 soundtrack was made for the game.
 Fonts: Cinzel and Liberation Sans (SIL Open Font License). Details in `assets/CREDITS.md`.

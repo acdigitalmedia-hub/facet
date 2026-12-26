@@ -1,124 +1,26 @@
 //! Sound: which effect goes with what happens, how loud and from where, and the music. The
-//! effects play through `desk.rs`. They are CC0 recordings: `sfx/cut/` is made by
-//! `scripts/cut_sounds.py`, the rest is Kenney's; some older ones are still generated at startup.
+//! effects play through `desk.rs`. They are CC0 recordings in `sfx/cut/`, made by
+//! `scripts/cut_sounds.py`.
 
-use std::f32::consts::TAU;
 
 use std::collections::HashMap;
 
 use bevy::audio::{AudioSinkPlayback, ChannelCount, Decodable, PlaybackMode, Sample, SampleRate, Source, Volume};
 use bevy::prelude::*;
 use facet_core::data::TowerDef;
-use facet_core::game::{Event, Game, Phase};
+use facet_core::game::{Event, Game, Phase, Power};
+use facet_core::trophy::Tier;
 use crate::desk::{self, Cue, Desk, Rank, Take};
 use crate::shots::{Attack, attack};
-
-const RATE: u32 = 22050;
-
-// ---------- Synthesis helpers ----------
-
-fn len(secs: f32) -> usize {
-    (secs * RATE as f32) as usize
-}
-
-fn t_of(i: usize) -> f32 {
-    i as f32 / RATE as f32
-}
-
-fn midi(n: f32) -> f32 {
-    440.0 * 2f32.powf((n - 69.0) / 12.0)
-}
-
-/// Mixes `src` into `dst` starting at `at` seconds, scaled by `gain`, wrapping around
-/// if `wrap` (used for seamless music loops).
-fn mix(dst: &mut [f32], src: &[f32], at: f32, gain: f32, wrap: bool) {
-    let start = len(at);
-    let n = dst.len();
-    for (k, s) in src.iter().enumerate() {
-        let i = start + k;
-        if i < n {
-            dst[i] += s * gain;
-        } else if wrap {
-            dst[i % n] += s * gain;
-        }
-    }
-}
-
-/// A decaying sine "bell" with a couple of inharmonic partials: the basic crystal sound.
-fn bell(freq: f32, secs: f32, decay: f32) -> Vec<f32> {
-    (0..len(secs))
-        .map(|i| {
-            let t = t_of(i);
-            let env = (-t * decay).exp() * (t * 400.0).min(1.0);
-            env * ((TAU * freq * t).sin() * 0.6 + (TAU * freq * 2.76 * t).sin() * 0.25 + (TAU * freq * 5.4 * t).sin() * 0.1)
-        })
-        .collect()
-}
-
-/// A pitch sweep with a given waveform shape.
-fn sweep(f0: f32, f1: f32, secs: f32, decay: f32, shape: fn(f32) -> f32) -> Vec<f32> {
-    let n = len(secs);
-    let mut phase = 0.0f32;
-    (0..n)
-        .map(|i| {
-            let t = t_of(i);
-            let k = i as f32 / n as f32;
-            let f = f0 * (f1 / f0).powf(k);
-            phase += f / RATE as f32;
-            let env = (-t * decay).exp() * (t * 600.0).min(1.0) * (1.0 - k).min(1.0);
-            env * shape(phase)
-        })
-        .collect()
-}
-
-fn sine(p: f32) -> f32 {
-    (TAU * p).sin()
-}
-fn tri(p: f32) -> f32 {
-    4.0 * (p - (p + 0.5).floor()).abs() - 1.0
-}
-fn square(p: f32) -> f32 {
-    if p.fract() < 0.5 { 0.6 } else { -0.6 }
-}
-
-/// Low-passed noise burst.
-fn noise(secs: f32, decay: f32, smooth: f32) -> Vec<f32> {
-    let mut y = 0.0f32;
-    (0..len(secs))
-        .map(|i| {
-            let t = t_of(i);
-            let x = facet_core::rng::gen_range(-1.0f32, 1.0);
-            y += (x - y) * smooth;
-            y * (-t * decay).exp() * 2.0
-        })
-        .collect()
-}
-
-fn add(a: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
-    let n = a.len().max(b.len());
-    (0..n).map(|i| a.get(i).unwrap_or(&0.0) + b.get(i).unwrap_or(&0.0)).collect()
-}
-
-fn notes(seq: &[(f32, f32)], note_len: f32, decay: f32) -> Vec<f32> {
-    let total = seq.iter().map(|s| s.1).fold(0.0, f32::max) + note_len;
-    let mut out = vec![0.0; len(total)];
-    for &(n, at) in seq {
-        mix(&mut out, &bell(midi(n), note_len, decay), at, 0.5, false);
-    }
-    out
-}
-
-// ---------- Music ----------
 
 // ---------- Player ----------
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Sfx {
-    Place(usize),
+    Place,
     Keep,
     Combine,
     Forge,
-    ForgeBell,
     /// A gem's shot and hit, by its place in `GEMS`.
     GemShot(usize),
     GemHit(usize),
@@ -141,13 +43,13 @@ enum Sfx {
     Rock,
     Click,
     /// An emergency power.
-    Power(facet_core::game::Power),
+    Power(Power),
     /// Race: your place went up / down; a rival ran out of lives.
     RankUp,
     RankDown,
     RivalOut,
     /// Achievement unlocked, by tier: a pop, a chime, a fanfare.
-    Achievement(facet_core::trophy::Tier),
+    Achievement(Tier),
     /// An enemy going down, by its body, and what an elite adds to it.
     Die(Body),
     Elite,
@@ -401,7 +303,7 @@ fn voice(def: &TowerDef) -> (Option<usize>, usize, usize) {
 }
 
 /// The other cut sounds.
-const SINGLES: [(Sfx, &str); 11] = [
+const SINGLES: [(Sfx, &str); 37] = [
     (Sfx::Leap, "leap"),
     (Sfx::Crit, "crit"),
     (Sfx::Elite, "elite"),
@@ -413,6 +315,32 @@ const SINGLES: [(Sfx, &str); 11] = [
     (Sfx::Puff, "puff"),
     (Sfx::BossWave, "boss_wave"),
     (Sfx::BossFall, "boss_fall"),
+    (Sfx::Place, "place"),
+    (Sfx::Keep, "keep"),
+    (Sfx::Combine, "combine"),
+    (Sfx::Forge, "forge"),
+    (Sfx::Upgrade, "upgrade"),
+    (Sfx::Coins, "coins"),
+    (Sfx::Rock, "rock"),
+    (Sfx::Error, "error"),
+    (Sfx::Click, "click"),
+    (Sfx::Boom, "boom"),
+    (Sfx::WaveStart, "wave_start"),
+    (Sfx::WaveClear, "wave_clear"),
+    (Sfx::Leak, "leak"),
+    (Sfx::GateWarning, "gate"),
+    (Sfx::Power(Power::Starfall), "power_starfall"),
+    (Sfx::Power(Power::Frost), "power_frost"),
+    (Sfx::Power(Power::Light), "power_light"),
+    (Sfx::Power(Power::Skyhook), "power_skyhook"),
+    (Sfx::Victory, "victory"),
+    (Sfx::Defeat, "defeat"),
+    (Sfx::RankUp, "rank_up"),
+    (Sfx::RankDown, "rank_down"),
+    (Sfx::RivalOut, "rival_out"),
+    (Sfx::Achievement(Tier::Easy), "achievement_easy"),
+    (Sfx::Achievement(Tier::Medium), "achievement_medium"),
+    (Sfx::Achievement(Tier::Hard), "achievement_hard"),
 ];
 
 /// What an enemy is made of, which is how it sounds going down.
@@ -498,86 +426,8 @@ impl Sfx {
 }
 
 impl Audio {
-    pub fn load(assets: &str, gem_count: usize, music_on: bool, sfx_on: bool) -> Audio {
-        let mut sounds: HashMap<Sfx, Vec<Take>> = HashMap::new();
-        let mut synth = |id: Sfx, samples: Vec<f32>| {
-            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-            let level = if peak > 0.95 { 0.95 / peak } else { 1.0 };
-            let samples: Vec<f32> = samples.iter().map(|s| s * level).collect();
-            sounds.entry(id).or_default().push(desk::take(&samples, RATE));
-        };
-        synth(
-            Sfx::Forge,
-            add(
-                notes(&[(69.0, 0.0), (76.0, 0.08), (81.0, 0.16), (85.0, 0.24), (88.0, 0.32), (93.0, 0.40)], 1.2, 3.5),
-                noise(1.0, 3.0, 0.9).into_iter().map(|s| s * 0.08).collect(),
-            ),
-        );
-        synth(Sfx::GateWarning, notes(&[(69.0, 0.0), (76.0, 0.16)], 0.35, 10.0));
-        synth(Sfx::WaveStart, add(bell(midi(45.0), 1.6, 2.2), bell(midi(57.0), 1.6, 2.6)));
-        synth(
-            Sfx::Victory,
-            notes(&[(69.0, 0.0), (73.0, 0.15), (76.0, 0.3), (81.0, 0.45), (85.0, 0.6), (88.0, 0.75), (93.0, 0.9)], 1.8, 2.5),
-        );
-        synth(Sfx::Defeat, notes(&[(69.0, 0.0), (65.0, 0.3), (62.0, 0.6), (57.0, 0.9)], 1.6, 2.5));
-        {
-            use facet_core::game::Power;
-            // Starfall: a falling whistle, then the impact.
-            let mut star = vec![0.0; len(1.6)];
-            mix(&mut star, &sweep(2400.0, 500.0, 0.55, 1.5, tri).into_iter().map(|s| s * 0.35).collect::<Vec<_>>(), 0.0, 1.0, false);
-            mix(&mut star, &add(noise(1.0, 3.5, 0.1), sweep(110.0, 35.0, 1.0, 2.8, sine)), 0.5, 1.0, false);
-            synth(Sfx::Power(Power::Starfall), star);
-            // Frost: a crackle of high glassy notes.
-            synth(Sfx::Power(Power::Frost), add(notes(&[(96.0, 0.0), (100.0, 0.04), (103.0, 0.08), (108.0, 0.12), (103.0, 0.2)], 1.0, 4.5), noise(0.6, 6.0, 0.9).into_iter().map(|s| s * 0.12).collect()));
-            // Revealing Light: a bright chord swelling.
-            synth(Sfx::Power(Power::Light), notes(&[(76.0, 0.0), (80.0, 0.05), (83.0, 0.1), (88.0, 0.15), (92.0, 0.25)], 1.8, 1.8));
-            // Skyhook: a whoosh pulling down, and a thud.
-            synth(Sfx::Power(Power::Skyhook), add(sweep(900.0, 120.0, 0.6, 2.0, square).into_iter().map(|s| s * 0.4).collect(), sweep(90.0, 40.0, 0.5, 6.0, sine)));
-        }
-        synth(Sfx::RankUp, notes(&[(76.0, 0.0), (83.0, 0.08)], 0.7, 5.0));
-        synth(Sfx::RankDown, notes(&[(71.0, 0.0), (64.0, 0.1)], 0.7, 5.0));
-        synth(Sfx::RivalOut, add(sweep(160.0, 50.0, 0.7, 4.0, sine), notes(&[(57.0, 0.05), (52.0, 0.25)], 1.0, 3.0)));
-        {
-            use facet_core::trophy::Tier;
-            // A soft "pop" under every unlock.
-            let pop = || add(sweep(220.0, 90.0, 0.18, 14.0, sine), noise(0.05, 60.0, 0.5).into_iter().map(|s| s * 0.3).collect());
-            synth(Sfx::Achievement(Tier::Easy), add(pop(), notes(&[(79.0, 0.03), (84.0, 0.12)], 1.1, 4.0)));
-            let mut medium = add(pop(), notes(&[(76.0, 0.03), (79.0, 0.10), (84.0, 0.17), (88.0, 0.26)], 1.4, 3.2));
-            mix(&mut medium, &bell(midi(96.0), 1.2, 3.0), 0.3, 0.18, false);
-            synth(Sfx::Achievement(Tier::Medium), medium);
-            // Rare: a swell, a quick run up, and a ringing chord with sparkles on top.
-            let mut rare = vec![0.0; len(3.2)];
-            mix(&mut rare, &sweep(70.0, 140.0, 0.5, 2.0, sine), 0.0, 0.6, false);
-            mix(&mut rare, &pop(), 0.0, 1.0, false);
-            mix(&mut rare, &notes(&[(72.0, 0.0), (76.0, 0.06), (79.0, 0.12), (84.0, 0.18), (88.0, 0.24), (91.0, 0.30)], 1.0, 4.0), 0.05, 0.9, false);
-            for (n, at) in [(84.0, 0.42), (88.0, 0.42), (91.0, 0.42), (96.0, 0.42)] {
-                mix(&mut rare, &bell(midi(n), 2.6, 1.6), at, 0.32, false);
-            }
-            for (k, n) in [100.0, 103.0, 98.0, 105.0, 101.0].iter().enumerate() {
-                mix(&mut rare, &bell(midi(*n), 0.6, 7.0), 0.55 + k as f32 * 0.11, 0.12, false);
-            }
-            mix(&mut rare, &noise(1.6, 2.2, 0.95).into_iter().map(|s| s * 0.05).collect::<Vec<_>>(), 0.4, 1.0, false);
-            synth(Sfx::Achievement(Tier::Hard), rare);
-        }
-
+    pub fn load(assets: &str, music_on: bool, sfx_on: bool) -> Audio {
         let mut files: Vec<(Sfx, String)> = vec![];
-        let mut rec = |id: Sfx, names: &[&str]| files.extend(names.iter().map(|f| (id, f.to_string())));
-        let glass = ["impactGlass_light_000", "impactGlass_light_001", "impactGlass_light_002", "impactGlass_light_003", "impactGlass_light_004"];
-        for g in 0..gem_count {
-            rec(Sfx::Place(g), &[glass[g % glass.len()]]);
-        }
-        rec(Sfx::Keep, &["confirmation_001", "glass_001"]);
-        rec(Sfx::Combine, &["impactGlass_heavy_000", "impactGlass_heavy_001"]);
-        rec(Sfx::ForgeBell, &["impactBell_heavy_000"]);
-        rec(Sfx::Boom, &["impactMining_000", "impactMining_002"]);
-        rec(Sfx::Leak, &["error_006"]);
-        rec(Sfx::WaveClear, &["confirmation_002"]);
-        rec(Sfx::Coins, &["handleCoins", "handleCoins2"]);
-        rec(Sfx::Upgrade, &["impactBell_heavy_001", "impactBell_heavy_002"]);
-        rec(Sfx::Error, &["error_001"]);
-        rec(Sfx::Rock, &["impactMining_001"]);
-        rec(Sfx::Click, &["click_002"]);
-
         for (g, name) in GEMS.iter().enumerate() {
             files.extend(cut(assets, Sfx::GemShot(g), &format!("{name}_shot")));
             files.extend(cut(assets, Sfx::GemHit(g), &format!("{name}_hit")));
@@ -610,7 +460,7 @@ impl Audio {
         Audio {
             desk: Desk::default(),
             stream: None,
-            sounds,
+            sounds: HashMap::new(),
             reading: Some(reading),
             tracks: HashMap::new(),
             music: HashMap::new(),
@@ -688,8 +538,8 @@ impl Audio {
     }
 
     /// The unlock sound for an achievement of this tier.
-    pub fn achievement(&mut self, tier: facet_core::trophy::Tier) {
-        self.play(Sfx::Achievement(tier), if tier == facet_core::trophy::Tier::Hard { 0.85 } else { 0.7 }, 0.4);
+    pub fn achievement(&mut self, tier: Tier) {
+        self.play(Sfx::Achievement(tier), if tier == Tier::Hard { 0.85 } else { 0.7 }, 0.4);
     }
 
     /// Race: your place changed.
@@ -708,7 +558,7 @@ impl Audio {
     }
 
     pub fn click(&mut self) {
-        self.play(Sfx::Click, 0.35, 0.03);
+        self.play(Sfx::Click, 0.5, 0.03);
     }
 
     /// Listens to what happens to enemies without an event: shields struck and broken, hidden
@@ -750,16 +600,14 @@ impl Audio {
             Some((voice(game.def(t.kind)), 1.07 - 0.045 * t.rank as f32, 0.85 + 0.09 * t.rank as f32))
         };
         match e {
-            Event::Place { gem, .. } => self.play(Sfx::Place(*gem), 0.7, 0.0),
-            Event::Keep { .. } => self.play(Sfx::Keep, 0.6, 0.0),
-            Event::Combine { .. } => self.play(Sfx::Combine, 0.8, 0.0),
-            Event::Forge { .. } => {
-                self.play(Sfx::Forge, 0.7, 0.0);
-                self.play(Sfx::ForgeBell, 0.7, 0.0);
-            }
-            Event::Upgrade { pos: None, .. } => self.play(Sfx::Coins, 0.7, 0.0),
-            Event::Upgrade { .. } => self.play(Sfx::Upgrade, 0.7, 0.0),
-            Event::GateWarning => self.play(Sfx::GateWarning, 0.55, 1.0),
+            // (Each gem a little higher than the one before.)
+            Event::Place { gem, pos } => self.place(Sfx::Place, 0.6, 0.0, spot(pos), 0.9 + 0.05 * *gem as f32),
+            Event::Keep { pos, .. } => self.place(Sfx::Keep, 0.6, 0.0, spot(pos), 1.0),
+            Event::Combine { pos, .. } => self.place(Sfx::Combine, 0.7, 0.0, spot(pos), 1.0),
+            Event::Forge { .. } => self.play(Sfx::Forge, 0.7, 0.0),
+            Event::Upgrade { pos: None, .. } => self.play(Sfx::Coins, 0.55, 0.0),
+            Event::Upgrade { pos: Some(pos), .. } => self.place(Sfx::Upgrade, 0.6, 0.0, spot(pos), 1.0),
+            Event::GateWarning => self.play(Sfx::GateWarning, 0.95, 1.0),
             Event::Shot { src } => {
                 if let Some(((own, gem, _), pitch, full)) = voiced(*src) {
                     let at = spot(&game.center(*src));
@@ -772,7 +620,7 @@ impl Audio {
             }
             // (The hit comes first, and is all there is to hear.)
             Event::Splash { pos, .. } if self.last_hit == Some((pos.x, pos.y)) => {}
-            Event::Splash { pos, .. } => self.place(Sfx::Boom, 0.3, 0.12, spot(pos), 1.0),
+            Event::Splash { pos, .. } => self.place(Sfx::Boom, FALL, 0.12, spot(pos), 1.0),
             Event::Chain => self.place(Sfx::Leap, HIT, 0.1, self.last_hit.map(|(x, y)| Vec3::new(x, 0.4, y)), 1.0),
             Event::Crit { pos, .. } => self.place(Sfx::Crit, HIT, 0.12, spot(pos), 1.0),
             Event::Death { boss: false, pos, kind, .. } => {
@@ -794,7 +642,7 @@ impl Audio {
                     self.place(Sfx::BossCall(b), 0.5, 0.0, spot(pos), 0.75);
                 }
             }
-            Event::Leak { .. } => self.play(Sfx::Leak, 0.6, 0.15),
+            Event::Leak { .. } => self.play(Sfx::Leak, 0.8, 0.15),
             Event::WaveStart { boss: false, .. } => self.play(Sfx::WaveStart, 0.45, 0.0),
             Event::WaveStart { boss: true, name, .. } => {
                 self.play(Sfx::BossWave, 0.75, 0.0);
@@ -816,7 +664,7 @@ impl Audio {
                 }
             }
             Event::Error => self.play(Sfx::Error, 0.5, 0.15),
-            Event::RockRemoved { .. } => self.play(Sfx::Rock, 0.7, 0.0),
+            Event::RockRemoved { pos } => self.place(Sfx::Rock, 0.6, 0.0, spot(pos), 1.0),
             Event::Puff { pos, .. } => self.place(Sfx::Puff, FALL, 0.15, spot(pos), 1.0),
             Event::Impact { pos, src } => {
                 let v = voiced(*src);
@@ -825,7 +673,7 @@ impl Audio {
                     self.place(Sfx::GemHit(gem), HIT * full, 0.06, spot(pos), pitch);
                 }
             }
-            Event::Power { power, .. } => self.play(Sfx::Power(*power), 0.9, 0.0),
+            Event::Power { power, pos } => self.place(Sfx::Power(*power), 0.85, 0.0, pos.as_ref().and_then(spot), 1.0),
         }
     }
 }
@@ -1090,15 +938,15 @@ mod tests {
     #[test]
     fn cut_sounds_are_ready_to_play() {
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
-        let mut names: Vec<String> = GEMS.iter().flat_map(|g| [format!("{g}_shot"), format!("{g}_hit")]).collect();
-        names.extend(SPECIALS.iter().map(|s| s.0.to_string()));
-        names.extend(BODIES.iter().map(|b| b.1.to_string()));
-        names.extend(SINGLES.iter().map(|s| s.1.to_string()));
-        names.extend(BOSSES.iter().map(|b| format!("boss_{b}")));
-        for name in names {
+        // (What sounds all the time needs several takes; the rest is rare, or once a run.)
+        let mut names: Vec<(String, usize)> = GEMS.iter().flat_map(|g| [(format!("{g}_shot"), 4), (format!("{g}_hit"), 4)]).collect();
+        names.extend(SPECIALS.iter().map(|s| (s.0.to_string(), 4)));
+        names.extend(BODIES.iter().map(|b| (b.1.to_string(), 4)));
+        names.extend(BOSSES.iter().map(|b| (format!("boss_{b}"), 2)));
+        names.extend(SINGLES.iter().map(|s| (s.1.to_string(), if s.0.rank() == Rank::Fight || matches!(s.0, Sfx::Click | Sfx::Place) { 4 } else { 1 })));
+        for (name, need) in names {
             let takes = cut(assets, Sfx::Click, &name);
-            // (A boss comes every ten waves; the rest is heard all the time.)
-            assert!(takes.len() >= if name.starts_with("boss_") { 2 } else { 4 }, "{name}: {} takes", takes.len());
+            assert!(takes.len() >= need, "{name}: {} takes", takes.len());
             for (_, f) in takes {
                 let x = desk::read(std::fs::read(format!("{assets}/sfx/{f}.ogg")).unwrap());
                 let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
@@ -1121,7 +969,7 @@ mod tests {
     /// Fast forward leaves out the fight but not the warnings.
     #[test]
     fn fast_forward_keeps_what_matters() {
-        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), 6, true, true);
+        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), true, true);
         audio.now = 10.0;
         audio.speed = 32;
         audio.place(Sfx::GemShot(0), 1.0, 0.0, None, 1.0);
@@ -1134,7 +982,7 @@ mod tests {
     /// matters is never left out.
     #[test]
     fn a_big_fight_stays_countable() {
-        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), 6, true, true);
+        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), true, true);
         let mut heard: HashMap<Sfx, usize> = HashMap::new();
         for k in 0..600 {
             audio.now = 1.0 + k as f32 / 60.0;
@@ -1169,7 +1017,7 @@ mod tests {
             }
         }
         g.creeps.truncate(1);
-        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), 6, true, true);
+        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), true, true);
         audio.now = 10.0;
         let mut hear = |g: &Game| {
             audio.now += 1.0;
