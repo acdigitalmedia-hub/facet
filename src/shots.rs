@@ -46,16 +46,16 @@ pub fn attack(d: &TowerDef) -> Attack {
 
 /// A color as light: nearly white, full, and dark.
 #[derive(Clone, Copy)]
-struct Hue {
-    light: Vec3,
-    body: Vec3,
-    deep: Vec3,
+pub(crate) struct Hue {
+    pub light: Vec3,
+    pub body: Vec3,
+    pub deep: Vec3,
     /// Bright, but clearly its own color.
-    vivid: Vec3,
+    pub vivid: Vec3,
 }
 
 impl Hue {
-    fn of(c: CColor) -> Hue {
+    pub fn of(c: CColor) -> Hue {
         let l = Color::srgb(c.r, c.g, c.b).to_linear();
         let c = Vec3::new(l.red, l.green, l.blue);
         // Its strongest part at full, the rest kept low so it stays rich.
@@ -64,7 +64,7 @@ impl Hue {
     }
 }
 
-const ICE: CColor = CColor { r: 0.62, g: 0.86, b: 1.0, a: 1.0 };
+pub(crate) const ICE: CColor = CColor { r: 0.62, g: 0.86, b: 1.0, a: 1.0 };
 const RAINBOW: [Vec3; 6] = [Vec3::new(1.5, 0.08, 0.06), Vec3::new(1.5, 0.50, 0.03), Vec3::new(1.3, 1.1, 0.06), Vec3::new(0.10, 1.2, 0.18), Vec3::new(0.06, 0.42, 1.6), Vec3::new(0.70, 0.10, 1.5)];
 
 /// How one tower's shots and hits look.
@@ -222,7 +222,7 @@ impl Effects {
         if s.splash {
             // The blast says it all; only what is special about this one is added.
             if s.coins && !lighter {
-                self.coins(at, 3);
+                self.coins(at, 3, 1.0);
             }
             return;
         }
@@ -274,7 +274,7 @@ impl Effects {
             }
         }
         if s.coins {
-            self.coins(at, 3);
+            self.coins(at, 3, 1.0);
         }
     }
 
@@ -300,13 +300,13 @@ impl Effects {
     }
 
     /// Frost that spreads over the ground, `reach` from its middle.
-    fn frost(&mut self, ground: Vec3, reach: f32, h: Hue) {
+    pub(crate) fn frost(&mut self, ground: Vec3, reach: f32, h: Hue) {
         let turn = self.roll() * TAU;
         self.add(Shape { pose: Pose::Flat(turn), size: (reach * 0.7, reach * 2.0), cover: 0.7, strength: 0.85, ..Shape::new(Look::Frost, ground + Vec3::Y * 0.08, reach, 0.40, h.light * 0.8) });
     }
 
     /// Bits of ice that fly out, no further than `reach`.
-    fn splinters(&mut self, at: Vec3, reach: f32, n: usize, h: Hue) {
+    pub(crate) fn splinters(&mut self, at: Vec3, reach: f32, n: usize, h: Hue) {
         for k in 0..n {
             let (a, b, c) = (self.roll(), self.roll(), self.roll());
             let ang = (k as f32 + a) / n as f32 * TAU;
@@ -324,16 +324,17 @@ impl Effects {
         }
     }
 
-    /// Gold that jumps up and falls back.
-    fn coins(&mut self, at: Vec3, n: usize) {
+    /// Gold that jumps up and falls back; `toss` is how hard it is thrown (1 for a hit).
+    pub(crate) fn coins(&mut self, at: Vec3, n: usize, toss: f32) {
         for _ in 0..n {
             let (a, b, c) = (self.roll() * TAU, self.roll(), self.roll());
+            let out = 0.45 * toss * toss;
             self.add(Shape {
                 pose: Pose::Along(Vec3::Y, 0.55 + 0.45 * c),
-                vel: Vec3::new(a.cos() * 0.45, 2.0 + 0.7 * b, a.sin() * 0.45),
+                vel: Vec3::new(a.cos() * out, (2.0 + 0.7 * b) * toss, a.sin() * out),
                 fall: 11.0,
                 cover: 1.0,
-                ..Shape::new(Look::Coin, at, 0.15, 0.40, Vec3::new(1.25, 0.80, 0.16))
+                ..Shape::new(Look::Coin, at, 0.15 + 0.11 * (toss - 1.0), 0.40 * toss, Vec3::new(1.25, 0.80, 0.16))
             });
         }
     }

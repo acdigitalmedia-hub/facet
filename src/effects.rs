@@ -44,11 +44,16 @@ pub enum Look {
     /// Glowing cracks in the ground.
     Cracks,
     Coin,
+    /// A thin circle of light, brightest at its edge.
+    Ring,
+    /// A column of light, fading towards the top.
+    Beam,
 }
 
-const LOOKS: [Look; 14] = [
+const LOOKS: [Look; 16] = [
     Look::Glow, Look::Flame, Look::Puff, Look::Star, Look::Scorch, Look::Splinter, Look::Drop,
     Look::Bolt, Look::Fork, Look::Frost, Look::Splat, Look::Bubble, Look::Cracks, Look::Coin,
+    Look::Ring, Look::Beam,
 ];
 
 /// How a shape is turned.
@@ -73,6 +78,7 @@ pub struct Shape {
     /// Width at birth and at the end.
     pub size: (f32, f32),
     pub life: f32,
+    /// Below zero it waits, unseen.
     pub age: f32,
     /// Color at birth and at the end.
     pub color: (Vec3, Vec3),
@@ -82,11 +88,14 @@ pub struct Shape {
     /// Drawn this much nearer to the camera (at the same spot on the screen), so the body it
     /// struck doesn't swallow it.
     pub lift: f32,
+    /// Circles round the upright line through a spot, this fast (radians a second), and
+    /// closes in on it over its life.
+    pub orbit: Option<(Vec3, f32)>,
 }
 
 impl Shape {
     pub fn new(look: Look, at: Vec3, size: f32, life: f32, color: Vec3) -> Shape {
-        Shape { look, pose: Pose::Face(0.0), at, vel: Vec3::ZERO, fall: 0.0, size: (size, size), life, age: 0.0, color: (color, color), cover: 0.0, strength: 1.0, lift: 0.0 }
+        Shape { look, pose: Pose::Face(0.0), at, vel: Vec3::ZERO, fall: 0.0, size: (size, size), life, age: 0.0, color: (color, color), cover: 0.0, strength: 1.0, lift: 0.0, orbit: None }
     }
 }
 
@@ -157,10 +166,21 @@ impl Effects {
         rnd(self.seed, 17, 4021)
     }
 
-    fn step(&mut self, dt: f32) {
+    pub(crate) fn step(&mut self, dt: f32) {
         self.dt = dt;
         for s in &mut self.shapes {
             s.age += dt;
+            if s.age <= 0.0 {
+                continue;
+            }
+            // One that has only just begun has moved for only that long.
+            let dt = dt.min(s.age);
+            if let Some((mid, rate)) = s.orbit {
+                // What is left of its life, against a moment ago.
+                let closer = ((s.life - s.age) / (s.life - s.age + dt)).max(0.0);
+                let out = Quat::from_rotation_y(rate * dt) * ((s.at - mid) * Vec3::new(1.0, 0.0, 1.0)) * closer;
+                s.at = Vec3::new(mid.x + out.x, s.at.y, mid.z + out.z);
+            }
             s.vel.y -= s.fall * dt;
             s.at += s.vel * dt;
         }
@@ -246,21 +266,6 @@ impl Effects {
         }
     }
 
-    /// Soft smoke that drifts up and thins out, never thick enough to hide what is behind.
-    pub fn smoke(&mut self, at: Vec3, n: usize, size: f32) {
-        for _ in 0..n {
-            let (a, b, c) = (self.roll() * TAU, self.roll(), self.roll());
-            self.add(Shape {
-                pose: Pose::Face(a),
-                vel: Vec3::new(a.cos() * 0.4, 0.7 + 0.5 * b, a.sin() * 0.4),
-                size: (size * 1.4, size * 3.4),
-                cover: 1.0,
-                strength: 0.30,
-                ..Shape::new(Look::Puff, at, size, 0.45 + 0.25 * c, Vec3::new(0.42, 0.40, 0.37))
-            });
-        }
-    }
-
     /// A gem's sparkle: a small star that opens and closes.
     pub fn sparkle(&mut self, at: Vec3, size: f32, color: Vec3) {
         let turn = (self.roll() - 0.5) * 0.7;
@@ -321,7 +326,7 @@ pub fn draw(mut fx: ResMut<Effects>, time: Res<Time>, mut meshes: ResMut<Assets<
     fx.drawn = n;
     // Far ones first, marks on the ground before everything.
     let eye = cam.translation();
-    let mut all: Vec<(f32, Shape)> = fx.shapes.iter().chain(&now).map(|s| (if matches!(s.pose, Pose::Flat(_)) { f32::MAX } else { s.at.distance_squared(eye) }, *s)).collect();
+    let mut all: Vec<(f32, Shape)> = fx.shapes.iter().chain(&now).filter(|s| s.age >= 0.0).map(|s| (if matches!(s.pose, Pose::Flat(_)) { f32::MAX } else { s.at.distance_squared(eye) }, *s)).collect();
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     let all: Vec<Shape> = all.into_iter().map(|s| s.1).collect();
     if let Some(mut m) = meshes.get_mut(&mesh.0) {
@@ -343,7 +348,8 @@ fn quads(shapes: &[Shape], eye: Vec3, right: Vec3, up: Vec3) -> Mesh {
             Pose::Along(d, long) => (d.cross(eye - s.at).normalize_or(right), d * long),
             Pose::Flat(a) => (Vec3::new(a.cos(), 0.0, a.sin()), Vec3::new(a.sin(), 0.0, -a.cos())),
         };
-        let mut f = swell(s.look, k);
+        // What spirals in stays bright until it gets there.
+        let mut f = if s.orbit.is_some() { 1.0 - smoothstep(0.90, 1.0, k) } else { swell(s.look, k) };
         // Stars close up; everything else fades.
         let half = if s.look == Look::Star { half * std::mem::replace(&mut f, 1.0) } else { half };
         let f = f * s.strength;
@@ -527,6 +533,22 @@ fn paint(look: Look, p: Vec2) -> (Vec3, f32) {
             let rim = smoothstep(0.58, 0.64, r);
             let shine = 0.35 * (p.y - p.x * 0.6).clamp(-1.0, 1.0);
             (Vec3::splat(0.80 + 0.30 * rim + shine), a)
+        }
+        Look::Ring => {
+            // A bright front that thins out in places, with a brushed wash trailing inwards.
+            let a = p.y.atan2(p.x);
+            let brush = fbm(a.cos() * 4.0 + 7.0, a.sin() * 4.0 + 7.0, 111) - 0.5;
+            let line = smoothstep(0.765, 0.83, r) * (1.0 - smoothstep(0.85, 0.89, r));
+            let trail = smoothstep(0.38 - 0.5 * brush, 0.88, r).powf(1.8) * (1.0 - smoothstep(0.84, 0.88, r));
+            (Vec3::new(0.62, 0.55, 0.55).lerp(Vec3::splat(1.35), line), (line * (0.85 + brush)).max(trail * 0.42).clamp(0.0, 1.0))
+        }
+        Look::Beam => {
+            let h = (p.y + 0.94) / 1.88;
+            // Wider towards the top, softest at the sides, and gone before it meets the ground.
+            let side = (1.0 - smoothstep(0.0, 0.62 + 0.30 * h, p.x.abs())).powf(1.3);
+            // Streaks of light, some longer than others.
+            let streak = 0.65 + 0.7 * (fbm(p.x * 5.0 + 3.0, 0.5, 109) - 0.3);
+            (Vec3::splat(0.8 + 0.5 * side * side), side * streak.clamp(0.0, 1.0) * smoothstep(0.0, 0.22, h) * (1.0 - smoothstep(0.30, 1.0, h)))
         }
         Look::Scorch => {
             let a = p.y.atan2(p.x);

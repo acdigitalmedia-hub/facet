@@ -17,6 +17,7 @@ mod dressing;
 mod effects;
 mod gems;
 mod mesh;
+mod moments;
 mod paint;
 mod shots;
 mod solid;
@@ -685,6 +686,54 @@ fn shot_gallery(sim: Res<Sim>, time: Res<Time>, mut fx: ResMut<effects::Effects>
     *last = t;
 }
 
+/// Debug: `FACET3D_MOMENTS=1` (with `FACET3D_PLAY`) plays the big moments every two seconds: on
+/// each tower in turn being kept, combined or forged, and in the middle of the board a kill, a
+/// boss kill, Starfall, a puff of magic and dust. Enemies get the Frost, Light and Skyhook
+/// looks; `2` plays only those.
+fn moment_gallery(mut sim: ResMut<Sim>, time: Res<Time>, mut last: Local<f32>) {
+    let t = time.elapsed_secs();
+    let due = (t / 2.0).floor() != (*last / 2.0).floor();
+    *last = t;
+    if !due || sim.screen != Screen::Playing || !std::env::var("FACET3D_MOMENTS").is_ok_and(|v| v != "0") {
+        return;
+    }
+    use facet_core::game::{Kind, Power};
+    let g = &mut sim.game;
+    let mut events = vec![];
+    // A third of the towers each time: this many at once is more than any game has.
+    let round = (t / 2.0) as usize;
+    let powers = std::env::var("FACET3D_MOMENTS").is_ok_and(|v| v == "2");
+    for (n, i) in (0..g.grid.len()).filter(|&i| g.tower(i).is_some()).enumerate() {
+        let Some(t) = g.tower(i).filter(|_| !powers && n % 3 == round % 3) else { continue };
+        let (pos, color) = (g.center(i), g.color(t.kind));
+        events.push(match t.kind {
+            Kind::Special(_) => Event::Forge { pos, color },
+            Kind::Gem(_) if n % 2 == 0 => Event::Keep { pos, color },
+            Kind::Gem(_) => Event::Combine { pos, color },
+        });
+    }
+    let color = facet_core::color::Color::new(0.35, 0.75, 0.4, 1.0);
+    let spot = |x: f32| facet_core::game::GVec2::new(g.map.w as f32 / 2.0 + x, g.map.h as f32 / 2.0 + 1.5);
+    if std::env::var("FACET3D_LINEUP").is_err() {
+        events.extend([
+            Event::Death { pos: spot(-7.5), color, boss: false },
+            Event::Death { pos: spot(-4.0), color, boss: true },
+            Event::Power { power: Power::Starfall, pos: Some(spot(1.5)) },
+            Event::Puff { pos: spot(6.0), color: Power::Light.color() },
+            Event::RockRemoved { pos: spot(8.5) },
+        ]);
+    }
+    for c in &mut g.creeps {
+        match c.id % 3 {
+            0 => c.power_slow_t = 1.0,
+            1 => c.hooked = 1.0,
+            _ => c.invisible = true,
+        }
+    }
+    events.extend([Power::Frost, Power::Light, Power::Skyhook].map(|power| Event::Power { power, pos: None }));
+    g.events.extend(events);
+}
+
 /// Orbit camera state.
 #[derive(Resource, Default)]
 pub struct CamRig {
@@ -980,7 +1029,7 @@ fn main() {
         .add_systems(Startup, (setup, effects::setup))
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (gems::reskin, sync_scene).chain(), (view::animate, towers::animate).chain(), view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
         .add_systems(Update, (gallery, lineup).after(rebuild).before(sync_scene))

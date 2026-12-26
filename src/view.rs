@@ -53,13 +53,7 @@ pub struct Particle {
 pub enum Fade {
     /// Shrinks away (sparks, debris).
     Shrink,
-    /// Swells as it fades (smoke).
-    Grow,
-    /// Expands outward fast (shockwaves).
-    Ring,
-    /// Gets thinner but keeps its height (light pillars).
-    Thin,
-    /// Swells and vanishes quickly (muzzle flashes, glints).
+    /// Swells and vanishes quickly (bubbles).
     Pop,
 }
 
@@ -88,7 +82,6 @@ pub struct Gfx {
     pub(crate) sphere: Handle<Mesh>,
     pub(crate) cube: Handle<Mesh>,
     shock: Handle<Mesh>,
-    pillar: Handle<Mesh>,
     parts: [Handle<Mesh>; 6],
     /// Vertex-colored, matte (stone, props).
     pub matte: Handle<StandardMaterial>,
@@ -172,7 +165,6 @@ impl Gfx {
             sphere: meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap()),
             cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
             shock: meshes.add(mesh::annulus(0.82, 1.0, 40, false)),
-            pillar: meshes.add(Cylinder::new(0.3, 1.0).mesh().resolution(12)),
             parts: [
                 meshes.add(cp.body),
                 meshes.add(cp.head),
@@ -772,12 +764,16 @@ pub fn sync(
     let alive: std::collections::HashSet<u64> = g.creeps.iter().map(|c| c.id).collect();
     let exit = g.map.waypoints.last().map_or(Vec2::ZERO, |w| Vec2::new(w.0 as f32 + 0.5, w.1 as f32 + 0.5));
     scene.parts.retain(|id, _| alive.contains(id));
+    // Where the ones that just died were, so their end shows up there, flyers' too.
+    let mut fell: Vec<Vec3> = vec![];
     scene.creeps.retain(|id, e| {
         if alive.contains(id) {
             return true;
         }
         // Killed creatures with a model play their death animation; ones that escaped vanish.
-        let leaked = transforms.get(*e).is_ok_and(|t| Vec2::new(t.translation.x, t.translation.z).distance(exit) < 1.2);
+        let was = transforms.get(*e).ok().map(|t| t.translation);
+        fell.extend(was);
+        let leaked = was.is_some_and(|t| t.xz().distance(exit) < 1.2);
         if leaked || !models.has_entity(*e) {
             commands.entity(*e).despawn();
         } else {
@@ -987,7 +983,15 @@ pub fn sync(
         }
     }
 
-    // Events: bursts of particles, shockwaves, smoke and light.
+    let cell = |g: &Game, p: facet_core::game::GVec2| g.idx((p.x as i32, p.y as i32));
+    // The tower on a cell has just changed: it grows into place.
+    let grow = |commands: &mut Commands, i: usize, wait: f32| {
+        if let Some(t) = scene.towers.get(&i) {
+            commands.entity(t.1).insert(crate::moments::Rise { wait, age: 0.0 });
+        }
+    };
+
+    // Events: hits, kills and the big moments.
     let events: Vec<Event> = std::mem::take(&mut g.events);
     let (mut impacts, mut flashes, mut deaths) = (0, 0, 0);
     // The hit a splash belongs to is always reported just before it.
@@ -1015,252 +1019,57 @@ pub fn sync(
             }
             Event::Death { pos, color, boss } => {
                 deaths += 1;
-                let base = ground_at(pos) + Vec3::Y * 0.3;
-                let m = gfx.mat(mats, color, 2, 3.0);
+                let ground = ground_at(pos);
+                let up = fell.iter().find(|f| f.xz().distance(ground.xz()) < 0.6).map_or(0.0, |f| (f.y - ground.y).max(0.0));
                 if boss {
-                    // A boss goes out big: a flash, a column of light, two rings and a shower of gold.
-                    let ground = ground_at(pos);
-                    pop(commands, gfx, mats, base + Vec3::Y * 0.5, color, 1.3, 0.35, 1.2);
-                    pillar(commands, gfx, mats, ground, color, 1.0);
-                    burst(commands, gfx, m, base, 50, 4.5, 0.1, time);
-                    let ember = gfx.mat(mats, color, 2, 10.0);
-                    burst(commands, gfx, ember, base + Vec3::Y * 0.4, 30, 6.0, 0.05, time + 0.37);
-                    smoke(commands, gfx, mats, base, 10, 0.6, time);
-                    shockwave(commands, gfx, mats, ground, color, 4.0, 0.7);
-                    shockwave(commands, gfx, mats, ground, CColor::new(1.0, 0.85, 0.4, 1.0), 2.2, 1.0);
-                    coins(commands, gfx, mats, base, 16, time);
+                    fx.boss_kill(ground, up, color, lighter);
                 } else if deaths <= 24 {
-                    burst(commands, gfx, m, base, if lighter { 4 } else { 10 }, 2.5, 0.09, time);
-                    if !lighter {
-                        fx.smoke(base, 3, 0.25);
-                        coins(commands, gfx, mats, base, 3, time);
-                    }
+                    fx.kill(ground + Vec3::Y * (up + 0.45), color, lighter);
                 }
             }
             Event::Splash { pos, color, radius } => {
                 fx.splash(&last.take().unwrap_or_else(|| Style::of(None, color)), ground_at(pos), radius, lighter);
             }
-            Event::Power { power: facet_core::game::Power::Starfall, pos: Some(pos) } => {
-                // Falling stars: pillars of light around the spot, then the blast.
-                let color = facet_core::game::Power::Starfall.color();
-                let r = facet_core::game::STARFALL_RADIUS;
-                for k in 0..7 {
-                    let a = k as f32 * 2.4;
-                    let d = if k == 0 { 0.0 } else { r * 0.55 };
-                    let p = ground_at(pos + facet_core::game::GVec2::new(a.cos() * d, a.sin() * d));
-                    pillar(commands, gfx, mats, p, color, 0.7);
-                }
-                let base = ground_at(pos);
-                let m = gfx.mat(mats, color, 2, 12.0);
-                burst(commands, gfx, m, base + Vec3::Y * 0.4, 50, 5.0, 0.08, time);
-                smoke(commands, gfx, mats, base, 8, 0.5, time);
-                shockwave(commands, gfx, mats, base, color, r, 0.6);
+            Event::Power { power: power @ facet_core::game::Power::Starfall, pos: Some(pos) } => {
+                fx.starfall(facet_core::game::STARFALL_RADIUS, power.color(), |x, z| ground_at(pos + facet_core::game::GVec2::new(x, z)), lighter);
             }
             Event::Power { power, .. } => {
                 use facet_core::game::Power;
-                let color = power.color();
                 for c in g.creeps.iter().filter(|c| match power {
                     Power::Frost => c.power_slow_t > 0.0,
                     Power::Skyhook => c.hooked > 0.0,
                     Power::Light => c.invisible,
                     _ => false,
                 }).take(if lighter { 8 } else { 24 }) {
-                    let at = ground_at(c.pos);
+                    let (at, body) = (ground_at(c.pos), g.bal.waves.kinds[c.kind].size);
                     match power {
-                        Power::Light => pillar(commands, gfx, mats, at, color, 0.7),
-                        Power::Skyhook => {
-                            shockwave(commands, gfx, mats, at + Vec3::Y * 1.5, color, 1.1, 0.5);
-                            shockwave(commands, gfx, mats, at, color, 0.7, 0.8);
-                        }
-                        _ => shards(commands, gfx, mats, at, color, if lighter { 3 } else { 8 }, time),
+                        Power::Light => fx.revealed(at, body, power.color(), lighter),
+                        Power::Skyhook => fx.hooked(at, flying(c).y - at.y, body, power.color(), lighter),
+                        _ => fx.frozen(at, body, lighter),
                     }
                 }
             }
-            Event::Place { pos, .. } | Event::RockRemoved { pos } => {
-                let base = ground_at(pos) + Vec3::Y * 0.1;
-                let dust = gfx.mat(mats, CColor::new(0.6, 0.55, 0.45, 1.0), 1, 0.0);
-                burst(commands, gfx, dust, base, 8, 1.5, 0.08, time);
-                smoke(commands, gfx, mats, base, 2, 0.2, time);
-            }
-            Event::Combine { pos, color } => {
-                let base = ground_at(pos);
-                let m = gfx.mat(mats, color, 2, 10.0);
-                pop(commands, gfx, mats, base + Vec3::Y * 0.8, color, 0.6, 0.25, 1.2);
-                burst(commands, gfx, m, base + Vec3::Y * 0.6, 20, 3.0, 0.06, time);
-                pillar(commands, gfx, mats, base, color, 0.8);
-                shockwave(commands, gfx, mats, base, color, 1.5, 0.5);
+            Event::Place { pos, .. } => fx.dust(ground_at(pos), 5),
+            Event::RockRemoved { pos } => fx.dust(ground_at(pos), 9),
+            Event::Keep { pos, color } => fx.keep(ground_at(pos), 1.3, color, lighter),
+            Event::Combine { pos, color } | Event::Upgrade { pos: Some(pos), color } => {
+                fx.improve(ground_at(pos), 1.4, color, lighter);
+                grow(commands, cell(g, pos), 0.0);
             }
             Event::Forge { pos, color } => {
-                // Forging a special is the big moment: a flare, a swirl of sparks spiralling up,
-                // a tall column and two rings.
-                let base = ground_at(pos);
-                let m = gfx.mat(mats, color, 2, 12.0);
-                pop(commands, gfx, mats, base + Vec3::Y * 1.0, color, 1.1, 0.4, 1.4);
-                pop(commands, gfx, mats, base + Vec3::Y * 1.0, CColor::new(1.0, 1.0, 1.0, 1.0), 0.5, 0.2, 0.8);
-                swirl(commands, gfx, m.clone(), base, 36, time);
-                burst(commands, gfx, m, base + Vec3::Y * 0.6, 40, 4.5, 0.06, time);
-                pillar(commands, gfx, mats, base, color, 1.6);
-                shockwave(commands, gfx, mats, base, color, 3.0, 0.6);
-                shockwave(commands, gfx, mats, base, CColor::new(1.0, 1.0, 1.0, 1.0), 1.6, 0.9);
+                let made = g.tower(cell(g, pos)).map_or(&[][..], |t| &g.def(t.kind).recipe);
+                let named = |n: &str| g.bal.gems.iter().chain(&g.bal.specials).find(|d| d.name == n);
+                let from: Vec<CColor> = made.iter().filter_map(|m| named(&m.0)).map(|d| CColor::from_rgba(d.color[0], d.color[1], d.color[2], 255)).collect();
+                fx.forge(ground_at(pos), 1.5, color, &from, lighter);
+                grow(commands, cell(g, pos), if lighter { 0.0 } else { crate::moments::FORGE });
             }
-            Event::Keep { pos, color } | Event::Upgrade { pos: Some(pos), color } => {
-                let base = ground_at(pos);
-                let m = gfx.mat(mats, color, 2, 10.0);
-                burst(commands, gfx, m, base + Vec3::Y * 0.6, 14, 3.0, 0.05, time);
-                pillar(commands, gfx, mats, base, color, 0.5);
-            }
-            Event::Puff { pos, color } => {
-                let base = ground_at(pos) + Vec3::Y * 0.4;
-                let m = gfx.mat(mats, color, 2, 8.0);
-                burst(commands, gfx, m, base, 14, 2.2, 0.05, time);
-                smoke(commands, gfx, mats, base, 4, 0.3, time);
-            }
+            Event::Puff { pos, color } => fx.magic(ground_at(pos) + Vec3::Y * 0.4, color, lighter),
             Event::Crit { pos, color } => {
                 let (at, body) = struck(g, pos);
                 fx.crit(at, color, body, lighter);
             }
             _ => {}
         }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn burst(commands: &mut Commands, gfx: &Gfx, mat: Handle<StandardMaterial>, at: Vec3, n: usize, speed: f32, size: f32, time: f32) {
-    let s = (time * 1000.0) as i32;
-    for k in 0..n {
-        let a = rnd(k as i32, s, 1) * TAU;
-        let up = 0.4 + rnd(k as i32, s, 2) * 1.2;
-        let v = Vec3::new(a.cos(), up, a.sin()) * speed * (0.5 + rnd(k as i32, s, 3));
-        let life = 0.5 + rnd(k as i32, s, 4) * 0.4;
-        commands.spawn((
-            Mesh3d(gfx.cube.clone()),
-            MeshMaterial3d(mat.clone()),
-            Transform::from_translation(at).with_scale(Vec3::splat(size)).with_rotation(Quat::from_rotation_y(a)),
-            Particle { vel: v, life, max: life, scale: Vec3::splat(size), gravity: 7.0, kind: Fade::Shrink },
-            NotShadowCaster,
-            Board,
-        ));
-    }
-}
-
-/// A quick ball of light that swells and vanishes (muzzle flashes, hits).
-#[allow(clippy::too_many_arguments)]
-fn pop(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, color: CColor, size: f32, life: f32, glow: f32) {
-    let m = gfx.mat(mats, color, 6, glow);
-    commands.spawn((
-        Mesh3d(gfx.sphere.clone()),
-        MeshMaterial3d(m),
-        Transform::from_translation(at).with_scale(Vec3::ZERO),
-        Particle { vel: Vec3::ZERO, life, max: life, scale: Vec3::splat(size), gravity: 0.0, kind: Fade::Pop },
-        NotShadowCaster,
-        Board,
-    ));
-}
-
-/// Gold coins tossed up from a kill: flat, spinning, glinting.
-fn coins(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, n: usize, time: f32) {
-    let m = gfx.mat(mats, CColor::new(1.0, 0.8, 0.25, 1.0), 2, 4.0);
-    let s = (time * 1013.0) as i32;
-    let size = Vec3::new(0.11, 0.11, 0.03);
-    for k in 0..n {
-        let a = rnd(k as i32, s, 21) * TAU;
-        let v = Vec3::new(a.cos() * 0.7, 2.6 + rnd(k as i32, s, 22) * 1.2, a.sin() * 0.7);
-        let life = 0.6 + rnd(k as i32, s, 23) * 0.2;
-        commands.spawn((
-            Mesh3d(gfx.cube.clone()),
-            MeshMaterial3d(m.clone()),
-            Transform::from_translation(at + Vec3::Y * 0.3).with_scale(size).with_rotation(Quat::from_rotation_y(a)),
-            Particle { vel: v, life, max: life, scale: size, gravity: 8.0, kind: Fade::Shrink },
-            NotShadowCaster,
-            Board,
-        ));
-    }
-}
-
-/// Sparks that wind upward around a point (forging).
-fn swirl(commands: &mut Commands, gfx: &Gfx, mat: Handle<StandardMaterial>, at: Vec3, n: usize, time: f32) {
-    let s = (time * 1009.0) as i32;
-    for k in 0..n {
-        let a = k as f32 / n as f32 * TAU * 2.0;
-        let r = 0.5 + 0.2 * rnd(k as i32, s, 25);
-        let start = at + Vec3::new(a.cos() * r, 0.1 + k as f32 / n as f32 * 0.8, a.sin() * r);
-        // Sideways round the column and up, slowing as it climbs.
-        let v = Vec3::new(-a.sin(), 0.0, a.cos()) * 1.6 + Vec3::Y * (2.5 + rnd(k as i32, s, 26) * 1.5);
-        let life = 0.8 + rnd(k as i32, s, 27) * 0.4;
-        commands.spawn((
-            Mesh3d(gfx.cube.clone()),
-            MeshMaterial3d(mat.clone()),
-            Transform::from_translation(start).with_scale(Vec3::splat(0.06)),
-            Particle { vel: v, life, max: life, scale: Vec3::splat(0.07), gravity: 2.0, kind: Fade::Shrink },
-            NotShadowCaster,
-            Board,
-        ));
-    }
-}
-
-/// Ice shards flung out from a frost hit.
-fn shards(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, color: CColor, n: usize, time: f32) {
-    let m = gfx.mat(mats, color, 2, 5.0);
-    let s = (time * 1000.0) as i32;
-    for k in 0..n {
-        let a = rnd(k as i32, s, 11) * TAU;
-        let v = Vec3::new(a.cos(), 0.6 + rnd(k as i32, s, 12), a.sin()) * (1.8 + rnd(k as i32, s, 13) * 1.4);
-        let life = 0.35 + rnd(k as i32, s, 14) * 0.25;
-        let tilt = Quat::from_rotation_arc(Vec3::Y, v.normalize());
-        commands.spawn((
-            Mesh3d(gfx.shard.clone()),
-            MeshMaterial3d(m.clone()),
-            Transform::from_translation(at).with_rotation(tilt).with_scale(Vec3::splat(0.13)),
-            Particle { vel: v, life, max: life, scale: Vec3::splat(0.13), gravity: 6.0, kind: Fade::Shrink },
-            NotShadowCaster,
-            Board,
-        ));
-    }
-}
-
-/// An expanding glowing ring on the ground.
-fn shockwave(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, color: CColor, radius: f32, life: f32) {
-    let m = gfx.mat(mats, color, 3, 4.0);
-    commands.spawn((
-        Mesh3d(gfx.shock.clone()),
-        MeshMaterial3d(m),
-        Transform::from_translation(at + Vec3::Y * 0.12).with_scale(Vec3::new(radius, 1.0, radius) * 0.25),
-        Particle { vel: Vec3::ZERO, life, max: life, scale: Vec3::new(radius, 1.0, radius), gravity: 0.0, kind: Fade::Ring },
-        NotShadowCaster,
-        Board,
-    ));
-}
-
-/// A column of light rising from a tower (combines, forges, keeps).
-fn pillar(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, color: CColor, life: f32) {
-    let m = gfx.mat(mats, color, 3, 6.0);
-    let h = 5.0;
-    commands.spawn((
-        Mesh3d(gfx.pillar.clone()),
-        MeshMaterial3d(m),
-        Transform::from_translation(at + Vec3::Y * h / 2.0).with_scale(Vec3::new(1.0, h, 1.0)),
-        Particle { vel: Vec3::ZERO, life, max: life, scale: Vec3::new(1.0, h, 1.0), gravity: 0.0, kind: Fade::Thin },
-        NotShadowCaster,
-        Board,
-    ));
-}
-
-/// Soft grey puffs that drift up and swell.
-fn smoke(commands: &mut Commands, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>, at: Vec3, n: usize, size: f32, time: f32) {
-    let m = gfx.mat(mats, CColor::new(0.55, 0.52, 0.5, 1.0), 3, 0.15);
-    let s = (time * 997.0) as i32;
-    for k in 0..n {
-        let a = rnd(k as i32, s, 7) * TAU;
-        let v = Vec3::new(a.cos() * 0.3, 0.6 + rnd(k as i32, s, 8) * 0.5, a.sin() * 0.3);
-        let life = 0.7 + rnd(k as i32, s, 9) * 0.5;
-        commands.spawn((
-            Mesh3d(gfx.sphere.clone()),
-            MeshMaterial3d(m.clone()),
-            Transform::from_translation(at).with_scale(Vec3::splat(size)),
-            Particle { vel: v, life, max: life, scale: Vec3::splat(size), gravity: -0.3, kind: Fade::Grow },
-            NotShadowCaster,
-            Board,
-        ));
     }
 }
 
@@ -1560,12 +1369,6 @@ pub fn animate(
             Fade::Shrink => {
                 tf.rotate_y(dt * 6.0);
                 tf.scale = p.scale * k.sqrt();
-            }
-            Fade::Grow => tf.scale = p.scale * (1.0 + 1.8 * (1.0 - k)) * k.powf(0.3),
-            Fade::Ring => tf.scale = p.scale * (0.25 + 0.75 * (1.0 - k * k)),
-            Fade::Thin => {
-                tf.rotate_y(dt * 2.0);
-                tf.scale = Vec3::new(p.scale.x * k, p.scale.y * (1.0 + 0.3 * (1.0 - k)), p.scale.z * k);
             }
             Fade::Pop => tf.scale = p.scale * (std::f32::consts::PI * (1.0 - k)).sin().max(0.0).sqrt(),
         }
