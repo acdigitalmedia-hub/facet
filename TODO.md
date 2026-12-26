@@ -381,3 +381,14 @@ Part 1 of 5 of the new look (then special towers, gems and effects, enemies, sou
 - [x] Side light, painted ground, new rocks, trees and cliffs, natural lakes, soft mist, hills and
       woods all round (design and timings in docs/superpowers/specs)
 - [ ] Playtest on the PC (ultrawide) and the Deck; time the Deck with `FACET3D_FRAMES=1`
+
+## 29. The rest of the new look and sound (2026-12-26)
+Parts 2 to 5 (designs in docs/superpowers/specs).
+- [x] Special towers with models and movement of their own
+- [x] Gems cut as gems, a shot and hit for each tower, bigger moments
+- [x] Repainted enemies, elites that show what they are, states drawn on the body
+- [x] Every sound effect a recording, surroundings for each kind of map, a Surroundings slider,
+      classic tracks at one loudness
+- [ ] Playtest v0.3.0 on the PC and the Deck: enemies in motion, sound over a long run, frame rate in
+      late waves
+- v0.3.0: new look and sound.
