@@ -12,6 +12,7 @@ import sys
 import urllib.parse
 import urllib.request
 import zipfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -37,16 +38,20 @@ SOURCES = {
     "pop": ("bubbles-pop", "", "bubbles 'pop'", "farfadet46"),
     "bang": ("25-cc0-bang-firework-sfx", "25-CC0-bang-sfx.zip", "25 CC0 bang / firework SFX", "rubberduck"),
     "swish": ("swishes-sound-pack", "swishes.zip", "Swishes Sound Pack", "artisticdude"),
+    "beast": ("80-cc0-creature-sfx", "80-CC0-creature-SFX_0.zip", "80 CC0 creature SFX", "rubberduck"),
+    "beast2": ("80-cc0-creture-sfx-2", "80-CC0-creature-sfx-2.zip", "80 CC0 creture SFX #2", "rubberduck"),
+    "things": ("fantasy-accessory-sfx-library", "accessory.zip", "Fantasy Accessory SFX Library", "Vehicle"),
     # Instruments, by their path in https://github.com/sgossner/VCSL (CC0).
     "vcsl": ("vcsl", "", "Versilian Community Sample Library", "Versilian Studios"),
 }
 VCSL = "https://raw.githubusercontent.com/sgossner/VCSL/master/"
 
 
-def layer(source, file, start, secs, db=0.0, pitch=1.0, low=None, high=None, fade=0.5, at=0.0):
+def layer(source, file, start, secs, db=0.0, pitch=1.0, low=None, high=None, fade=0.5, at=0.0, trim=False):
     """`secs` of a recording from `start`. `low` and `high` cut away what is below and above, in Hz;
-    `fade` is how much of it dies away at the end; `at` starts it later."""
-    return dict(source=source, file=file, start=start, secs=secs, db=db, pitch=pitch, low=low, high=high, fade=fade, at=at)
+    `fade` is how much of it dies away at the end; `at` starts it later; `trim` skips
+    silence before the sound."""
+    return dict(source=source, file=file, start=start, secs=secs, db=db, pitch=pitch, low=low, high=high, fade=fade, at=at, trim=trim)
 
 
 def ice(file, start, secs, **more):
@@ -112,6 +117,26 @@ def thunder(start, secs, **more):
 
 def bang(name, start, secs, **more):
     return layer("bang", f"{name}.ogg", start, secs, **{"high": 1800, "fade": 0.8, **more})
+
+
+def beast(name, secs, start=0.0, **more):
+    """An animal or a monster; the second pack goes on counting where the first ends."""
+    kind, n = name.rsplit("_", 1) if "_" in name else (name, "0")
+    second = kind in ("die", "attack") or int(n) > {"bug": 4, "grunt": 5, "misc": 9, "monster": 7, "alien": 6}.get(kind, 99)
+    return layer("beast2" if second else "beast", f"{name}.ogg", start, secs, **{"fade": 0.4, **more})
+
+
+def thing(name, start, secs, **more):
+    return layer("things", f"sfx/{name}.wav", start, secs, **more)
+
+
+def flap(gap, pitch=1.0, db=0.0):
+    """Wings: three quick strokes, dying away."""
+    return [layer("swish", f"swishes/swish-{n}.wav", 0.0, 0.12, pitch=pitch * p, db=db - k * 4, at=k * gap, high=5000) for k, (n, p) in enumerate([(4, 1.0), (9, 1.15), (6, 1.05)])]
+
+
+def thud(file, start, secs, **more):
+    return layer("fall", f"bfh1_{file}.ogg", start, secs, **more)
 
 
 # Every sound: how loud its takes are cut (dB, the loudest 50 ms), then the takes.
@@ -265,6 +290,60 @@ SOUNDS = {
     "bloodstone": (-13, [[drum(f"Bass Drum 1/BDrumNew_hit_{a}_Sum", 0.0, 0.18, pitch=p, fade=0.7), drum(f"Bass Drum 1/BDrumNew_hit_{b}_Sum", 0.0, 0.25, db=-3, pitch=p * 0.9, fade=0.8, at=0.17)] for a, b, p in [("v5_rr1", "v3_rr1", 1.6), ("v5_rr2", "v3_rr2", 1.5), ("v7_rr1", "v5_rr2", 1.55), ("v7_rr2", "v5_rr1", 1.65)]]),
     # A gust of wind.
     "skyreaver": (-16, [[air(at, 0.45, low=250, high=2200, pitch=p, fade=0.85), layer("swish", f"swishes/swish-{n}.wav", 0.0, 0.2, db=-2, pitch=0.8, fade=0.4)] for at, p, n in [(0.0, 0.8, 9), (0.2, 0.9, 4), (0.35, 0.7, 7), (0.1, 1.0, 8)]]),
+
+    # Enemies going down, by what they are made of. A furry one: a squeak and a soft thump.
+    "die_soft": (-15, [[beast(f"cute_{n:02}", secs, at, pitch=p), layer("misc", f"slam_0{t}.ogg", 0.015, 0.2, db=-3, high=1500)] for n, at, secs, p, t in [(1, 0.02, 0.25, 1.1, 4), (7, 0.04, 0.2, 1.15, 2), (6, 0.08, 0.3, 1.0, 4), (8, 0.045, 0.25, 1.2, 3), (3, 0.18, 0.3, 1.05, 2), (10, 0.03, 0.25, 1.2, 4)]]),
+    # A shelled one: a crack and a chirp.
+    "die_shell": (-15, [[thud(f"hit_{h}", at, 0.12, high=7000), beast(b, 0.24, start, db=-3, high=8000)] for h, at, b, start in [("09", 0.036, "bug_08", 0.0), ("10", 0.0, "bug_10", 0.025), ("05", 0.005, "bug_05", 0.005), ("12", 0.005, "bug_04", 0.05), ("10", 0.0, "bug_13", 0.0)]]),
+    "die_slime": (-15, [
+        [layer("wet", "slime_04.ogg", 0.012, 0.26), layer("wet", "bubble_01.ogg", 0.065, 0.2, db=-4)],
+        [layer("wet", "slime_16.ogg", 0.02, 0.26), layer("mud", "mud_11.ogg", 0.026, 0.09, db=-3)],
+        [layer("wet", "slime_13.ogg", 0.01, 0.30), layer("pop", "pop.ogg", 0.13, 0.07, db=-4, pitch=0.7)],
+        [layer("wet", "slime_02.ogg", 0.035, 0.22), layer("wet", "bubble_02.ogg", 0.09, 0.17, db=-3)],
+        [layer("rpg", "creature_slime_01.ogg", 0.05, 0.34), layer("mud", "mud_25.ogg", 0.026, 0.12, db=-3)],
+    ]),
+    # Bones falling in a heap.
+    "die_bone": (-16, [[thing(f"dice-two-roll-0{n}", 0.0, 0.42, pitch=p, low=250, trim=True), layer("rpg", f"item_wood_0{w}.ogg", 0.0, 0.15, db=-5, trim=True)] for n, p, w in [(1, 0.75, 1), (2, 0.8, 2), (3, 0.7, 3), (4, 0.78, 1), (5, 0.72, 2)]]),
+    # Wood snapping.
+    "die_wood": (-15, [[thud(f"wood_breaking_0{n}", 0.0, 0.34, high=8000, trim=True), layer("rpg", f"wood_0{w}.ogg", 0.0, 0.18, db=-6, trim=True)] for n, w in [(1, 1), (2, 2), (3, 3), (4, 4)]]),
+    "die_wings": (-16, [[*flap(g, p), beast(b, 0.2, at, db=d, pitch=q)] for g, p, b, at, d, q in [(0.07, 0.9, "misc_19", 0.01, -4, 1.3), (0.06, 1.0, "cute_05", 0.03, -7, 1.4), (0.08, 0.85, "misc_20", 0.04, -4, 1.5), (0.065, 0.95, "misc_21", 0.04, -4, 1.3)]]),
+    # Armor clattering down.
+    "die_armor": (-15, [[thud(f"metal_hit_0{n}", 0.0, 0.3, high=6500, pitch=p, trim=True), layer("misc", f"slam_0{t}.ogg", 0.012, 0.22, db=-2, high=1500)] for n, p, t in [(1, 0.8, 4), (2, 0.85, 2), (4, 0.8, 7), (5, 0.75, 4), (6, 0.85, 3)]]),
+    # Under an elite's death: a low bell.
+    "elite": (-18, [[struck(f"Tubular Bells 1/chimes_{f}", 0.0, 1.0, pitch=p, fade=0.9)] for f, p in [("G#3_p_rr2", 0.75), ("F#3_p_rr1", 0.84), ("C4_p_rr1", 0.6), ("G#3_p_rr2", 0.8)]]),
+    # Bursting into young ones.
+    "split": (-14, [
+        [layer("wet", "slime_10.ogg", 0.09, 0.32), layer("rpg", "creature_slime_02.ogg", 0.07, 0.35, db=-3, high=6000)],
+        [layer("wet", "slime_09.ogg", 0.10, 0.42), layer("mud", "mud_20.ogg", 0.09, 0.25, db=-3)],
+        [layer("mud", "mud_17.ogg", 0.30, 0.30), layer("wet", "slime_08.ogg", 0.03, 0.3, db=-3)],
+        [layer("mud", "mud_03.ogg", 0.04, 0.40), layer("wet", "slime_05.ogg", 0.03, 0.3, db=-3)],
+    ]),
+    # A magic shield struck: it rings. And broken: it shatters.
+    "shield_hit": (-20, [[chime(n, 0.35, pitch=p), layer("misc", "glass_04.ogg", 0.098, 0.2, db=-8, pitch=0.8)] for n, p in [("C6", 1.0), ("C6", 1.12), ("G#5", 1.12), ("C6", 0.94)]]),
+    "shield_break": (-14, [[thud(f"glass_breaking_0{n}", 0.0, 0.5, high=9000, trim=True), chime("G#5", 0.5, db=-7, pitch=p)] for n, p in [(1, 1.0), (2, 0.9), (4, 1.05), (5, 0.95)]]),
+    # A hidden one seen.
+    "reveal": (-19, [[chime(a, 0.35), chime(b, 0.4, pitch=p, at=0.07)] for a, b, p in [("A4", "D5", 1.0), ("C5", "E5", 1.06), ("D5", "G#5", 0.944), ("E5", "G#5", 1.06)]]),
+    "sprint": (-18, [[air(at, 0.30, low=300, high=3000, pitch=p, fade=0.7), layer("swish", f"swishes/swish-{n}.wav", 0.0, 0.15, pitch=1.1)] for at, p, n in [(0.02, 1.1, 1), (0.25, 1.2, 5), (0.4, 1.0, 6), (0.15, 1.3, 2)]]),
+    # Gone in a puff of smoke, or there in one.
+    "puff": (-18, [[misc2("air_03", 0.02, 0.25, low=200, high=3500, pitch=p, fade=0.8), layer("misc", f"slam_0{t}.ogg", 0.015, 0.15, db=-6, high=900)] for p, t in [(0.55, 4), (0.65, 2), (0.5, 3), (0.6, 4)]]),
+
+    # Bosses: drums and a gong as one comes, then its own call; and its fall.
+    "boss_wave": (-12, [[*[drum(f"Bass Drum 2/bassdrum_hit_{f}", at0, 1.0, at=at, db=d, pitch=1.3, fade=0.8) for f, at0, at, d in hits], struck(f"Gong 1/{g}", 0.03, 3.2, at=1.05, db=-3, fade=0.85)] for hits, g in [([("mf1", 0.05, 0.0, -5), ("mf1", 0.05, 0.35, -4), ("f", 0.03, 0.70, -2), ("ff", 0.0, 1.05, 0)], "gong_fff"), ([("mf2", 0.05, 0.0, -5), ("mf2", 0.05, 0.175, -6), ("f", 0.03, 0.70, -2), ("ff", 0.0, 1.05, 0)], "gong_f")]]),
+    "boss_fall": (-11, [[drum("Bass Drum 2/bassdrum_hit_ff", 0.0, 1.4, pitch=1.2, fade=0.8), layer("misc", f"slam_0{t}.ogg", 0.01, 0.4, db=-3), layer("rpg", f"stones_0{n}.ogg", at, 0.6, db=-9, at=0.12), struck("Gong 1/gong_2_mp", 0.0, 1.8, db=-7, pitch=p, fade=0.8)] for t, n, at, p in [(6, 3, 0.04, 0.8), (7, 2, 0.16, 0.7)]]),
+    # Juggernaut: a yeti's deep roar.
+    "boss_golem": (-13, [[beast("monster_07", 0.75, 0.32, pitch=0.85), beast("grunt_07", 0.7, db=-5, pitch=0.8)], [beast("monster_04", 0.95, 0.2, pitch=1.2), beast("monster_07", 0.7, 0.33, db=-3, pitch=0.75)]]),
+    # Wraith: a far howl that sings like glass.
+    "boss_wraith": (-14, [[beast("howl", 0.5, 0.03, pitch=p, fade=0.6), beast("howl", 0.5, 0.03, pitch=p * 0.75, db=-6, at=0.15, fade=0.7), glasses(g, 12.0, 1.2, db=-7, pitch=0.6, fade=0.8)] for p, g in [(0.55, 1), (0.48, 2)]]),
+    # Hydra: several heads, one after the other, hissing.
+    "boss_hydra": (-14, [[beast(a, 0.45, 0.05, pitch=0.9), beast(b, 0.5, 0.05, pitch=1.05, at=0.22, db=-2), beast(c, 0.5, 0.05, pitch=0.8, at=0.46, db=-1), beast(h, 0.45, 0.02, db=-10, high=6000, pitch=0.8, at=0.1)] for a, b, c, h in [("grunt_06", "monster_09", "grunt_09", "alien_09"), ("monster_09", "grunt_08", "grunt_06", "alien_10")]]),
+    # Leviathan: bubbling up from the deep.
+    "boss_leviathan": (-13, [[beast(b, 0.8, at, pitch=0.5, fade=0.5), layer("rpg", "creature_roar_03.ogg", 0.04, 0.65, db=-1, pitch=0.8), layer("wet", "loop_bubbles_02.ogg", 0.0, 1.1, db=-5, pitch=0.6)] for b, at in [("burble_01", 0.1), ("burble_02", 0.06)]]),
+    # Mushroom King: a grumpy old troll.
+    "boss_mushking": (-14, [[beast("troll_02", 0.4, 0.16, pitch=0.8), beast("burp_01", 0.45, 0.02, db=-4, pitch=0.7, at=0.35)], [beast("troll_01", 0.5, 0.03, pitch=0.85), beast("burp_02", 0.6, 0.06, db=-4, pitch=0.8, at=0.3)]]),
+    # Elder Dragon: a roar with fire in it, and great wings.
+    "boss_dragon": (-13, [[beast("roar_02", 0.6, 0.08, pitch=p), layer("rpg", "creature_roar_02.ogg", 0.1, 0.6, db=-2, pitch=0.9), fire(5, 0.2, 0.7, db=-7, pitch=0.75, at=0.12, fade=0.8), *flap(0.22, 0.45, db=-6)] for p in (0.9, 0.8)]),
+    # Warlord: a war cry over drums.
+    "boss_warlord": (-13, [[beast(g, 0.55, at, pitch=0.8), beast("troll_03", 0.35, 0.03, db=-4, pitch=0.7, at=0.1), *[drum("Bass Drum 1/BDrumNew_hit_v7_rr1_Sum", 0.0, 0.3, pitch=1.4, db=-4, at=t) for t in (0.0, 0.18, 0.36, 0.72)]] for g, at in [("grunt_01", 0.08), ("monster_06", 0.08)]]),
 }
 
 
@@ -307,6 +386,8 @@ def loudest(x, secs=0.05):
 def cut(folder, p):
     x = read(fetch(folder, p["source"], p["file"]))
     a = int(p["start"] * RATE)
+    if p["trim"]:
+        a += max(0, int(np.argmax(np.abs(x[a:]) > np.abs(x[a:]).max() * 0.15)) - int(0.001 * RATE))
     x = x[a : a + int(p["secs"] * p["pitch"] * RATE)]
     # Faster is higher, slower is lower.
     x = np.interp(np.arange(0, len(x) - 1, p["pitch"]), np.arange(len(x)), x)
@@ -350,5 +431,10 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
-    for name in sys.argv[2:] or SOUNDS:
-        make(Path(sys.argv[1]), name)
+    folder, names = Path(sys.argv[1]), sys.argv[2:] or list(SOUNDS)
+    # Downloads one after the other, then cuts side by side.
+    for name in names:
+        for p in sum(SOUNDS[name][1], []):
+            fetch(folder, p["source"], p["file"])
+    with ProcessPoolExecutor(6) as pool:
+        list(pool.map(make, [folder] * len(names), names))

@@ -128,11 +128,7 @@ enum Sfx {
     Leap,
     GateWarning,
     Boom,
-    Zap,
     Crit,
-    Death,
-    BossDeath,
-    BossThud,
     Leak,
     WaveStart,
     BossWave,
@@ -152,6 +148,18 @@ enum Sfx {
     RivalOut,
     /// Achievement unlocked, by tier: a pop, a chime, a fanfare.
     Achievement(facet_core::trophy::Tier),
+    /// An enemy going down, by its body, and what an elite adds to it.
+    Die(Body),
+    Elite,
+    Split,
+    ShieldHit,
+    ShieldBreak,
+    Reveal,
+    Sprint,
+    Puff,
+    /// A boss's call, by its place in `BOSSES`, and any boss's fall.
+    BossCall(usize),
+    BossFall,
 }
 
 /// What music should be playing.
@@ -309,6 +317,9 @@ pub struct Audio {
     left_off: HashMap<String, f32>,
     /// Track lengths, read from the files once loaded.
     lengths: HashMap<String, f32>,
+    /// The enemies on the board last listened to, and which board that was.
+    seen: HashMap<u64, Seen>,
+    board: Option<usize>,
     /// Where a tower hit last.
     last_hit: Option<(f32, f32)>,
     /// Picks where a track first starts; seeded from the clock so runs differ.
@@ -321,6 +332,8 @@ const SHOT: f32 = 0.17;
 const HIT: f32 = 0.25;
 /// And the special towers' own sounds.
 const OWN: f32 = 0.26;
+/// And what happens to the enemies.
+const FALL: f32 = 0.30;
 /// How many sounds of the fight start in a second at most, and how many at once. More than this
 /// is one long hiss, in which no tower can be told from another.
 const BUSY: f32 = 13.0;
@@ -387,6 +400,71 @@ fn voice(def: &TowerDef) -> (Option<usize>, usize, usize) {
     (None, g, g)
 }
 
+/// The other cut sounds.
+const SINGLES: [(Sfx, &str); 11] = [
+    (Sfx::Leap, "leap"),
+    (Sfx::Crit, "crit"),
+    (Sfx::Elite, "elite"),
+    (Sfx::Split, "split"),
+    (Sfx::ShieldHit, "shield_hit"),
+    (Sfx::ShieldBreak, "shield_break"),
+    (Sfx::Reveal, "reveal"),
+    (Sfx::Sprint, "sprint"),
+    (Sfx::Puff, "puff"),
+    (Sfx::BossWave, "boss_wave"),
+    (Sfx::BossFall, "boss_fall"),
+];
+
+/// What an enemy is made of, which is how it sounds going down.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Body {
+    Soft,
+    Shell,
+    Slime,
+    Bone,
+    Wood,
+    Wings,
+    Armor,
+}
+
+const BODIES: [(Body, &str); 7] = [
+    (Body::Soft, "die_soft"),
+    (Body::Shell, "die_shell"),
+    (Body::Slime, "die_slime"),
+    (Body::Bone, "die_bone"),
+    (Body::Wood, "die_wood"),
+    (Body::Wings, "die_wings"),
+    (Body::Armor, "die_armor"),
+];
+
+/// The bosses, by look: each has a call of its own.
+const BOSSES: [&str; 7] = ["golem", "wraith", "hydra", "leviathan", "mushking", "dragon", "warlord"];
+
+/// A boss's place in `BOSSES`.
+fn boss(k: &facet_core::data::WaveKind) -> Option<usize> {
+    BOSSES.iter().position(|b| k.boss && *b == k.look)
+}
+
+/// The body under a look, as its model shows it.
+fn body(look: &str) -> Body {
+    match look {
+        "armored" | "gremlin" => Body::Armor,
+        "swarm" | "bat" | "drake" => Body::Wings,
+        "hydraling" | "brood" => Body::Shell,
+        "shade" | "revenant" | "phantom" => Body::Bone,
+        "mender" | "warded" => Body::Wood,
+        "slime" | "slimelet" => Body::Slime,
+        _ => Body::Soft,
+    }
+}
+
+/// What an enemy was like the last time we looked.
+struct Seen {
+    shield: f32,
+    sprinting: bool,
+    hidden: bool,
+}
+
 /// A sound asked for this frame.
 struct Wanted {
     id: Sfx,
@@ -394,13 +472,15 @@ struct Wanted {
     pitch: f32,
     /// Where on the board, if it has a place.
     at: Option<Vec3>,
+    /// Seconds until it starts.
+    wait: f32,
 }
 
 impl Sfx {
     fn rank(self) -> Rank {
         match self {
-            Sfx::GemShot(_) | Sfx::GemHit(_) | Sfx::Special(_) | Sfx::Leap | Sfx::Boom | Sfx::Zap | Sfx::Crit | Sfx::Death => Rank::Fight,
-            Sfx::BossWave | Sfx::BossDeath | Sfx::BossThud => Rank::Boss,
+            Sfx::GemShot(_) | Sfx::GemHit(_) | Sfx::Special(_) | Sfx::Leap | Sfx::Boom | Sfx::Crit | Sfx::Die(_) | Sfx::Elite | Sfx::Split | Sfx::ShieldHit | Sfx::ShieldBreak | Sfx::Reveal | Sfx::Sprint | Sfx::Puff => Rank::Fight,
+            Sfx::BossWave | Sfx::BossCall(_) | Sfx::BossFall => Rank::Boss,
             Sfx::Leak | Sfx::GateWarning | Sfx::Defeat => Rank::Warning,
             _ => Rank::You,
         }
@@ -410,7 +490,8 @@ impl Sfx {
     fn dips(self) -> f32 {
         match self {
             Sfx::Leak | Sfx::GateWarning => 1.0,
-            Sfx::BossWave | Sfx::BossDeath | Sfx::Forge | Sfx::Power(_) => 1.8,
+            Sfx::BossWave => 3.0,
+            Sfx::BossFall | Sfx::Forge | Sfx::Power(_) => 1.8,
             _ => 0.0,
         }
     }
@@ -433,17 +514,7 @@ impl Audio {
             ),
         );
         synth(Sfx::GateWarning, notes(&[(69.0, 0.0), (76.0, 0.16)], 0.35, 10.0));
-        synth(Sfx::Zap, sweep(2200.0, 400.0, 0.12, 12.0, square));
-        synth(Sfx::BossDeath, add(noise(1.2, 3.5, 0.08), sweep(120.0, 30.0, 1.2, 2.5, sine)));
         synth(Sfx::WaveStart, add(bell(midi(45.0), 1.6, 2.2), bell(midi(57.0), 1.6, 2.6)));
-        {
-            let mut drums = vec![0.0; len(1.6)];
-            for (k, at) in [0.0, 0.32, 0.64].iter().enumerate() {
-                let hit = add(sweep(90.0 - k as f32 * 10.0, 40.0, 0.5, 6.0, sine), noise(0.15, 25.0, 0.2));
-                mix(&mut drums, &hit, *at, 1.0, false);
-            }
-            synth(Sfx::BossWave, drums);
-        }
         synth(
             Sfx::Victory,
             notes(&[(69.0, 0.0), (73.0, 0.15), (76.0, 0.3), (81.0, 0.45), (85.0, 0.6), (88.0, 0.75), (93.0, 0.9)], 1.8, 2.5),
@@ -499,8 +570,6 @@ impl Audio {
         rec(Sfx::Combine, &["impactGlass_heavy_000", "impactGlass_heavy_001"]);
         rec(Sfx::ForgeBell, &["impactBell_heavy_000"]);
         rec(Sfx::Boom, &["impactMining_000", "impactMining_002"]);
-        rec(Sfx::Death, &["impactSoft_medium_000", "impactSoft_medium_001", "impactSoft_medium_002", "impactSoft_medium_003"]);
-        rec(Sfx::BossThud, &["impactPlate_heavy_000"]);
         rec(Sfx::Leak, &["error_006"]);
         rec(Sfx::WaveClear, &["confirmation_002"]);
         rec(Sfx::Coins, &["handleCoins", "handleCoins2"]);
@@ -516,8 +585,15 @@ impl Audio {
         for (k, (name, ..)) in SPECIALS.iter().enumerate() {
             files.extend(cut(assets, Sfx::Special(k), name));
         }
-        files.extend(cut(assets, Sfx::Leap, "leap"));
-        files.extend(cut(assets, Sfx::Crit, "crit"));
+        for (body, name) in BODIES {
+            files.extend(cut(assets, Sfx::Die(body), name));
+        }
+        for (k, look) in BOSSES.iter().enumerate() {
+            files.extend(cut(assets, Sfx::BossCall(k), &format!("boss_{look}")));
+        }
+        for (id, name) in SINGLES {
+            files.extend(cut(assets, id, name));
+        }
         // Read beside the game's start: nothing waits for it.
         let dir = std::path::Path::new(assets).join("sfx");
         let reading = std::thread::spawn(move || {
@@ -560,6 +636,8 @@ impl Audio {
             left_off: HashMap::new(),
             lengths: HashMap::new(),
             last_hit: None,
+            seen: HashMap::new(),
+            board: None,
             music_rng: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1),
         }
     }
@@ -606,7 +684,7 @@ impl Audio {
         if id.dips() > 0.0 {
             self.dip_until = self.dip_until.max(self.now + id.dips());
         }
-        self.queue.push(Wanted { id, gain, pitch, at });
+        self.queue.push(Wanted { id, gain, pitch, at, wait: 0.0 });
     }
 
     /// The unlock sound for an achievement of this tier.
@@ -631,6 +709,37 @@ impl Audio {
 
     pub fn click(&mut self) {
         self.play(Sfx::Click, 0.35, 0.03);
+    }
+
+    /// Listens to what happens to enemies without an event: shields struck and broken, hidden
+    /// ones seen, sprints. `board` is the rival being watched, if any.
+    pub fn watch(&mut self, game: &Game, board: Option<usize>) {
+        if self.board != board || self.speed >= 16 || !self.sfx_on {
+            self.seen.clear();
+            self.board = board;
+            if self.speed >= 16 || !self.sfx_on {
+                return;
+            }
+        }
+        let mut before = std::mem::take(&mut self.seen);
+        for c in &game.creeps {
+            let now = Seen { shield: c.shield, sprinting: c.sprinting(), hidden: c.invisible && c.revealed <= 0.0 };
+            if let Some(was) = before.remove(&c.id) {
+                let at = Some(Vec3::new(c.pos.x, 0.4, c.pos.y));
+                if was.shield > 0.0 && now.shield <= 0.0 {
+                    self.place(Sfx::ShieldBreak, FALL, 0.1, at, 1.0);
+                } else if now.shield < was.shield {
+                    self.place(Sfx::ShieldHit, FALL, 0.12, at, 1.0);
+                }
+                if was.hidden && !now.hidden {
+                    self.place(Sfx::Reveal, FALL, 0.5, at, 1.0);
+                }
+                if now.sprinting && !was.sprinting {
+                    self.place(Sfx::Sprint, FALL, 0.3, at, 1.0);
+                }
+            }
+            self.seen.insert(c.id, now);
+        }
     }
 
     pub fn event(&mut self, e: &Event, game: &Game) {
@@ -666,14 +775,37 @@ impl Audio {
             Event::Splash { pos, .. } => self.place(Sfx::Boom, 0.3, 0.12, spot(pos), 1.0),
             Event::Chain => self.place(Sfx::Leap, HIT, 0.1, self.last_hit.map(|(x, y)| Vec3::new(x, 0.4, y)), 1.0),
             Event::Crit { pos, .. } => self.place(Sfx::Crit, HIT, 0.12, spot(pos), 1.0),
-            Event::Death { boss: false, pos, .. } => self.place(Sfx::Death, 0.4, 0.06, spot(pos), 1.0),
-            Event::Death { boss: true, .. } => {
-                self.play(Sfx::BossDeath, 0.8, 0.0);
-                self.play(Sfx::BossThud, 0.9, 0.0);
+            Event::Death { boss: false, pos, kind, .. } => {
+                let Some(k) = game.bal.waves.kinds.get(*kind) else { return };
+                // The smaller, the higher.
+                let pitch = (1.0 + (0.33 - k.size) * 1.4).clamp(0.85, 1.2);
+                self.place(Sfx::Die(body(&k.look)), FALL, 0.06, spot(pos), pitch);
+                if k.elite {
+                    self.place(Sfx::Elite, FALL, 0.2, spot(pos), 1.0);
+                }
+                if k.split_count > 0 {
+                    self.place(Sfx::Split, FALL, 0.1, spot(pos), pitch);
+                }
+            }
+            Event::Death { boss: true, pos, kind, .. } => {
+                self.place(Sfx::BossFall, 0.8, 0.0, spot(pos), 1.0);
+                // Its call once more, lower, as it goes down.
+                if let Some(b) = game.bal.waves.kinds.get(*kind).and_then(boss) {
+                    self.place(Sfx::BossCall(b), 0.5, 0.0, spot(pos), 0.75);
+                }
             }
             Event::Leak { .. } => self.play(Sfx::Leak, 0.6, 0.15),
             Event::WaveStart { boss: false, .. } => self.play(Sfx::WaveStart, 0.45, 0.0),
-            Event::WaveStart { boss: true, .. } => self.play(Sfx::BossWave, 0.85, 0.0),
+            Event::WaveStart { boss: true, name, .. } => {
+                self.play(Sfx::BossWave, 0.75, 0.0);
+                // A mixed wave is named after all that is in it.
+                if let Some(b) = game.bal.waves.kinds.iter().filter(|k| name.contains(&k.name)).find_map(boss) {
+                    self.play(Sfx::BossCall(b), 0.75, 0.0);
+                    if let Some(w) = self.queue.last_mut().filter(|w| w.id == Sfx::BossCall(b)) {
+                        w.wait = 1.7;
+                    }
+                }
+            }
             Event::WaveClear => self.play(Sfx::WaveClear, 0.6, 0.0),
             Event::Victory | Event::Defeat => {
                 let won = matches!(e, Event::Victory);
@@ -685,7 +817,7 @@ impl Audio {
             }
             Event::Error => self.play(Sfx::Error, 0.5, 0.15),
             Event::RockRemoved { .. } => self.play(Sfx::Rock, 0.7, 0.0),
-            Event::Puff { .. } => self.play(Sfx::Zap, 0.25, 0.2),
+            Event::Puff { pos, .. } => self.place(Sfx::Puff, FALL, 0.15, spot(pos), 1.0),
             Event::Impact { pos, src } => {
                 let v = voiced(*src);
                 self.last_hit = v.map(|_| (pos.x, pos.y));
@@ -795,7 +927,7 @@ pub fn flush(
         let (pan, near) = w.at.map_or((0.0, 1.0), |at| placed(at, cam));
         // What is heard often is never quite the same.
         let (pitch, level) = if w.id.rank() == Rank::Fight { (0.965 + 0.07 * b as f32 / 1000.0, 0.85 + 0.3 * c as f32 / 1000.0) } else { (1.0, 1.0) };
-        audio.desk.play(Cue { take: list[n].clone(), gain: w.gain * near * level * audio.sfx_gain * 1.25, pitch: w.pitch * pitch, pan, rank: w.id.rank() });
+        audio.desk.play(Cue { take: list[n].clone(), gain: w.gain * near * level * audio.sfx_gain * 1.25, pitch: w.pitch * pitch, pan, rank: w.id.rank(), wait: w.wait });
     }
 
     // Music: fade the old track out while the new one fades in.
@@ -960,16 +1092,19 @@ mod tests {
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
         let mut names: Vec<String> = GEMS.iter().flat_map(|g| [format!("{g}_shot"), format!("{g}_hit")]).collect();
         names.extend(SPECIALS.iter().map(|s| s.0.to_string()));
-        names.extend(["leap".into(), "crit".into()]);
+        names.extend(BODIES.iter().map(|b| b.1.to_string()));
+        names.extend(SINGLES.iter().map(|s| s.1.to_string()));
+        names.extend(BOSSES.iter().map(|b| format!("boss_{b}")));
         for name in names {
             let takes = cut(assets, Sfx::Click, &name);
-            assert!(takes.len() >= 4, "{name}: {} takes", takes.len());
+            // (A boss comes every ten waves; the rest is heard all the time.)
+            assert!(takes.len() >= if name.starts_with("boss_") { 2 } else { 4 }, "{name}: {} takes", takes.len());
             for (_, f) in takes {
                 let x = desk::read(std::fs::read(format!("{assets}/sfx/{f}.ogg")).unwrap());
                 let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
                 let start = x.iter().position(|s| s.abs() > peak * 0.1).unwrap() as f32 / desk::RATE as f32;
                 let secs = x.len() as f32 / desk::RATE as f32;
-                assert!((0.2..0.97).contains(&peak) && start < 0.006 && (0.03..2.1).contains(&secs), "{f}: peak {peak}, starts at {start} s, lasts {secs} s");
+                assert!((0.2..0.97).contains(&peak) && start < 0.006 && (0.03..4.5).contains(&secs), "{f}: peak {peak}, starts at {start} s, lasts {secs} s");
             }
         }
     }
@@ -1017,5 +1152,37 @@ mod tests {
         let all: usize = heard.values().sum();
         assert!((100..=140).contains(&all), "{all} in ten seconds");
         assert!(heard.len() == SPECIALS.len() && heard.values().all(|n| *n >= 5), "{heard:?}");
+    }
+
+    /// Every boss has a call of its own, and shields, sprints and hidden enemies are heard once
+    /// each when it happens.
+    #[test]
+    fn enemies_are_heard() {
+        let (bal, _) = facet_core::data::Balance::load();
+        let calls: Vec<_> = bal.waves.kinds.iter().filter(|k| k.boss).map(|k| boss(k).unwrap_or_else(|| panic!("{} has no call", k.name))).collect();
+        assert_eq!(calls.iter().collect::<std::collections::HashSet<_>>().len(), calls.len());
+
+        let mut g = Game::new(bal, facet_core::data::MapDef::load_all().0.remove(0), 0);
+        while g.creeps.is_empty() {
+            if !facet_core::bot::act_as(&mut g, facet_core::bot::Skill::Amateur, 0) {
+                g.step();
+            }
+        }
+        g.creeps.truncate(1);
+        let mut audio = Audio::load(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"), 6, true, true);
+        audio.now = 10.0;
+        let mut hear = |g: &Game| {
+            audio.now += 1.0;
+            audio.watch(g, None);
+            std::mem::take(&mut audio.queue).iter().map(|w| w.id).collect::<Vec<_>>()
+        };
+        (g.creeps[0].shield, g.creeps[0].max_shield, g.creeps[0].invisible, g.creeps[0].revealed) = (10.0, 10.0, true, 0.0);
+        assert_eq!(hear(&g), []);
+        g.creeps[0].shield = 4.0;
+        assert_eq!(hear(&g), [Sfx::ShieldHit]);
+        g.creeps[0].shield = 0.0;
+        g.creeps[0].revealed = 1.0;
+        assert_eq!(hear(&g), [Sfx::ShieldBreak, Sfx::Reveal]);
+        assert_eq!(hear(&g), []);
     }
 }

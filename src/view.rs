@@ -966,7 +966,7 @@ pub fn sync(
                 let from = muzzle(g, src, at);
                 fx.hit(style, at, ground_at(pos), (at - from).normalize_or(Vec3::X), body, lighter);
             }
-            Event::Death { pos, color, boss } => {
+            Event::Death { pos, color, boss, .. } => {
                 deaths += 1;
                 let ground = ground_at(pos);
                 let up = fell.iter().find(|f| f.xz().distance(ground.xz()) < 0.6).map_or(0.0, |f| (f.y - ground.y).max(0.0));

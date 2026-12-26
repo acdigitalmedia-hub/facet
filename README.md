@@ -302,7 +302,7 @@ runs the rules tests and a headless bot through 6 games as a balance check
 (`MAP=n`, `DIFF=0|1|2`, `TRACE=1`, `ENDLESS=1`).
 
 Debug helpers (debug runs never write records): `FACET3D_MAP=n`, `FACET3D_PLAY=difficulty`
-(skip the title), `FACET3D_WAVE=n` (bot fast-forwards to wave n; `FACET3D_INTO=1` stops mid-wave, `FACET3D_PLACE=n` places n gems),
+(skip the title), `FACET3D_WAVE=n` (bot fast-forwards to wave n; `FACET3D_INTO=1` stops mid-wave, `FACET3D_PLACE=n` places n gems; `FACET3D_BOT=s` lets the bot play on in front of you, one decision every s seconds),
 `FACET3D_DRAFT=1`, `FACET3D_SEED=9427`, `FACET3D_PIN=0` (zero-based recipe), `FACET3D_SEEDMENU=1` (open the code entry screen),
 `FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_NEWRUN=1` (open the New Run page), `FACET3D_FOCUS=diff|length|contest` (focus that New Run row; use with `FACET3D_NEWRUN=1 FACET3D_PAD=1`), `FACET3D_XMENU=1` (open the controller's X menu),
 `FACET3D_RACE=expert,mazer` (race those rivals; `FACET3D_MODE=last|race` for Last One Standing or a timed Race), `FACET3D_TOAST=id,id` (preview achievement notices), `FACET3D_EDITOR=1`, `FACET_ASSETS=path` (assets folder),

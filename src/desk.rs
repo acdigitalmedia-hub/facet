@@ -13,8 +13,8 @@ pub const RATE: u32 = 48_000;
 const VOICES: usize = 24;
 /// The desk works through this many moments at a time (under 3 ms).
 const BLOCK: usize = 128;
-/// No louder than this (just under full).
-const CEILING: f32 = 0.89;
+/// No louder than this: the music, up to about a third of full, is added to it.
+const CEILING: f32 = 0.62;
 
 /// A recording in memory: one channel at `RATE`.
 pub type Take = Arc<[f32]>;
@@ -38,6 +38,8 @@ pub struct Cue {
     /// -1 left to 1 right.
     pub pan: f32,
     pub rank: Rank,
+    /// Seconds until it starts.
+    pub wait: f32,
 }
 
 /// The desk. Clones share the same tray of waiting sounds.
@@ -99,7 +101,7 @@ impl Mix {
         let gain = cue.gain * if cue.rank == Rank::Fight { (3.0 / crowd.max(3.0)).powf(0.4) } else { 1.0 };
         // Equal power: as loud at the side as in the middle.
         let turn = (cue.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
-        self.voices.push(Voice { left: gain * turn.cos() * std::f32::consts::SQRT_2, right: gain * turn.sin() * std::f32::consts::SQRT_2, cue, at: 0.0, leaving: None });
+        self.voices.push(Voice { left: gain * turn.cos() * std::f32::consts::SQRT_2, right: gain * turn.sin() * std::f32::consts::SQRT_2, at: -(cue.wait * RATE as f32 * cue.pitch) as f64, cue, leaving: None });
     }
 
     fn mix(&mut self) {
@@ -112,6 +114,10 @@ impl Mix {
         for v in &mut self.voices {
             let take = &v.cue.take;
             for out in self.block.chunks_exact_mut(2) {
+                if v.at < 0.0 {
+                    v.at += v.cue.pitch as f64;
+                    continue;
+                }
                 let i = v.at as usize;
                 if i + 1 >= take.len() {
                     v.leaving = Some(0.0);
@@ -139,7 +145,7 @@ impl Mix {
             let ease = (k as f32 / 24.0).min(1.0);
             let level = if self.held > from { self.held + (from - self.held) * ease } else { from + (to - from) * k as f32 / BLOCK as f32 };
             for x in out {
-                *x = (*x * level).clamp(-0.97, 0.97);
+                *x = (*x * level).clamp(-0.67, 0.67);
             }
         }
         self.held = to;
@@ -204,7 +210,7 @@ mod tests {
 
     fn cue(rank: Rank, gain: f32, pan: f32) -> Cue {
         // (A square wave: the hardest thing for a limiter.)
-        Cue { take: (0..RATE as usize).map(|i| if i / 50 % 2 == 0 { 1.0 } else { -1.0 }).collect(), gain, pitch: 1.0, pan, rank }
+        Cue { take: (0..RATE as usize).map(|i| if i / 50 % 2 == 0 { 1.0 } else { -1.0 }).collect(), gain, pitch: 1.0, pan, rank, wait: 0.0 }
     }
 
     /// The loudest on each side over the next `secs`.
@@ -239,7 +245,7 @@ mod tests {
             desk.play(cue(Rank::Fight, 0.9, 0.0));
         }
         let [l, _] = hear(&mut mix, 0.05);
-        assert!(l <= 0.98, "{l}");
+        assert!(l <= 0.68, "{l}");
         // Once settled the limiter holds it at the ceiling.
         assert!(hear(&mut mix, 0.05)[0] <= CEILING + 0.01);
         assert_eq!(mix.voices.len(), VOICES);

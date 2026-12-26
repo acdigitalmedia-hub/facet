@@ -538,6 +538,17 @@ fn frame_times(time: Res<Time<Real>>, mut all: Local<Vec<f32>>, mut win: Query<&
     }
 }
 
+/// Debug: `FACET3D_BOT=s` lets the bot play on in front of you (with `FACET3D_PLAY`), one decision
+/// every s seconds, for recording how a run looks and sounds.
+fn autoplay(mut sim: ResMut<Sim>, mut next: Local<f32>) {
+    let Some(every) = std::env::var("FACET3D_BOT").ok().and_then(|v| v.parse::<f32>().ok()) else { return };
+    let now = sim.time;
+    if sim.screen == Screen::Playing && now > next.max(2.0) && matches!(sim.game.phase, Phase::Build | Phase::Choose) {
+        *next = now + every;
+        bot::act_as(&mut sim.game, bot::Skill::Proficient, 0);
+    }
+}
+
 /// Debug: `FACET3D_LINEUP=1` builds every special tower on the board (with `FACET3D_PLAY`), at
 /// levels 1 to 5 in turn; `FACET3D_LINEUP=2` builds two of each, the second with 300 kills.
 fn lineup(mut sim: ResMut<Sim>, mut done: Local<bool>) {
@@ -770,8 +781,8 @@ fn moment_gallery(mut sim: ResMut<Sim>, time: Res<Time>, mut last: Local<f32>) {
     let spot = |x: f32| facet_core::game::GVec2::new(g.map.w as f32 / 2.0 + x, g.map.h as f32 / 2.0 + 1.5);
     if std::env::var("FACET3D_LINEUP").is_err() {
         events.extend([
-            Event::Death { pos: spot(-7.5), color, boss: false },
-            Event::Death { pos: spot(-4.0), color, boss: true },
+            Event::Death { pos: spot(-7.5), color, boss: false, kind: 0 },
+            Event::Death { pos: spot(-4.0), color, boss: true, kind: 6 },
             Event::Power { power: Power::Starfall, pos: Some(spot(1.5)) },
             Event::Puff { pos: spot(6.0), color: Power::Light.color() },
             Event::RockRemoved { pos: spot(8.5) },
@@ -1088,6 +1099,7 @@ fn main() {
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
         .add_systems(Update, (gallery, lineup, states).after(rebuild).before(sync_scene))
+        .add_systems(Update, autoplay.after(drive).before(events))
         .add_systems(Last, (debug_shot, frame_times, pad::pad_log, log_window, quit_request, save_on_exit).chain())
         .run();
 }
@@ -1545,6 +1557,14 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
                 if matches!(e, Event::Combine { .. } | Event::Forge { .. } | Event::Death { boss: true, .. }) {
                     st.effect(e);
                 }
+            }
+        }
+    }
+    match sim.watch {
+        None => audio.watch(&sim.game, None),
+        Some(n) => {
+            if let Some(g) = sim.watched().and_then(|r| r.game()) {
+                audio.watch(g, Some(n));
             }
         }
     }

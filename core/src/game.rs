@@ -137,7 +137,7 @@ pub enum Event {
     Crit { pos: Vec2, color: Color },
     /// A projectile from tower cell `src` struck its target.
     Impact { pos: Vec2, src: usize },
-    Death { pos: Vec2, color: Color, boss: bool },
+    Death { pos: Vec2, color: Color, boss: bool, kind: usize },
     GateWarning,
     Leak { lives: i32 },
     WaveStart { boss: bool, name: String, number: u32 },
@@ -2141,7 +2141,7 @@ impl Game {
             }
             if c.hp > f32::NEG_INFINITY {
                 gained += c.gold;
-                kills.push((c.pos, c.gold, c.last_hit, rgb(kinds[c.kind].color), c.boss));
+                kills.push((c.pos, c.gold, c.last_hit, rgb(kinds[c.kind].color), c.boss, c.kind));
                 if let Some(sk) = kinds[c.kind].split_kind {
                     splits.push((sk, kinds[c.kind].split_count, c.pos, c.next, c.traveled));
                 }
@@ -2162,12 +2162,12 @@ impl Game {
             self.fx.push(Fx { kind: FxKind::Ring(pos, 1.5), color: col, t: 0.0, life: 0.5 });
         }
         if self.puzzle.is_none() { self.gold += gained; }
-        for (pos, gold, src, color, boss) in kills {
+        for (pos, gold, src, color, boss, kind) in kills {
             self.total_kills += 1;
             let bounty = src.and_then(|s| self.tower(s)).map_or(0.0, |t| self.stats(t).bounty).round() as u32;
             if self.puzzle.is_none() { self.gold += bounty; }
             let gold = gold + bounty;
-            self.events.push(Event::Death { pos, color, boss });
+            self.events.push(Event::Death { pos, color, boss, kind });
             if let Some(Occ::Tower(t)) = src.map(|s| &mut self.grid[s]) {
                 t.kills += 1;
             }

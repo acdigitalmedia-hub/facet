@@ -497,7 +497,7 @@ mod tests {
     fn lifetime_counts_and_tiers() {
         let (bal, _) = Balance::load();
         let mut save = Save::default();
-        let death = |boss| Event::Death { pos: crate::game::GVec2::ZERO, color: crate::color::GOLD, boss };
+        let death = |boss| Event::Death { pos: crate::game::GVec2::ZERO, color: crate::color::GOLD, boss, kind: 0 };
         assert!(!tally(&mut save, &[death(false), death(true)]));
         assert!(tally(&mut save, &[Event::WaveClear]));
         assert_eq!(save.trophies.counts[COUNT_KILLS], 2);
