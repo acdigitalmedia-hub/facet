@@ -13,7 +13,11 @@ mod creatures;
 mod editor;
 mod env;
 mod menus;
+mod dressing;
 mod mesh;
+mod paint;
+mod solid;
+mod water;
 mod nav;
 mod forecast;
 mod rivals;
@@ -29,7 +33,9 @@ mod view;
 use bevy::camera::Viewport;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::anti_alias::smaa::Smaa;
 use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::window::PresentMode;
 use bevy::post_process::bloom::Bloom;
 use bevy::audio::AddAudioSource as _;
 use bevy::prelude::*;
@@ -504,6 +510,27 @@ fn debug_shot(mut commands: Commands, time: Res<Time>, mut state: Local<u8>, mut
     }
 }
 
+/// Debug: `FACET3D_FRAMES=1` times frames without vsync for six seconds, prints the typical
+/// one and the slowest 1%, and quits.
+fn frame_times(time: Res<Time<Real>>, mut all: Local<Vec<f32>>, mut win: Query<&mut Window, With<PrimaryWindow>>, mut exit: MessageWriter<AppExit>) {
+    if std::env::var_os("FACET3D_FRAMES").is_none() {
+        return;
+    }
+    if let Ok(mut w) = win.single_mut() && w.present_mode != PresentMode::Immediate {
+        w.present_mode = PresentMode::Immediate;
+    }
+    let t = time.elapsed_secs();
+    if t > 4.0 {
+        all.push(time.delta_secs() * 1000.0);
+    }
+    if t > 10.0 {
+        all.sort_by(f32::total_cmp);
+        let at = |p: f32| all[((all.len() - 1) as f32 * p) as usize];
+        println!("frames {}: typical {:.2} ms, slowest 1% {:.2} ms", all.len(), at(0.5), at(0.99));
+        exit.write(AppExit::Success);
+    }
+}
+
 /// Debug: `FACET3D_GALLERY=1` lines every enemy model up facing the camera (with
 /// `FACET3D_PLAY`), for checking their size and orientation. `FACET3D_GALLERY=n` starts at
 /// kind n.
@@ -802,6 +829,7 @@ fn main() {
             p
         })
         .init_resource::<atmosphere::WeatherBounds>()
+        .init_resource::<water::Lake>()
         .insert_resource({
             let mut st = UiState::default();
             st.book = std::env::var("FACET3D_BOOK").is_ok();
@@ -821,11 +849,11 @@ fn main() {
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, view::animate, view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, camera, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, view::animate, view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, camera, view::clear_view, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
         .add_systems(Update, gallery.after(rebuild))
-        .add_systems(Last, (debug_shot, pad::pad_log, log_window, quit_request, save_on_exit).chain())
+        .add_systems(Last, (debug_shot, frame_times, pad::pad_log, log_window, quit_request, save_on_exit).chain())
         .run();
 }
 
@@ -1048,7 +1076,8 @@ fn apply_settings(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     cams: Query<Entity, With<Camera3d>>,
     mut lights: Query<&mut DirectionalLight>,
-    mut applied: Local<Option<facet_core::save::Quality>>,
+    mut plants: Query<&mut Visibility, With<dressing::Plants>>,
+    mut applied: Local<Option<(facet_core::save::Quality, bool)>>,
 ) {
     use bevy::window::{MonitorSelection, WindowMode};
     use facet_core::save::Quality;
@@ -1071,22 +1100,29 @@ fn apply_settings(
             l.shadow_maps_enabled = shadows;
         }
     }
-    if *applied != Some(s.quality) {
-        *applied = Some(s.quality);
+    let look = (s.quality, ui::handheld(s));
+    if *applied != Some(look) {
+        *applied = Some(look);
+        let (msaa, smaa) = smoothing(look.0, look.1);
         for cam in &cams {
             let mut e = commands.entity(cam);
-            match s.quality {
-                Quality::Low => {
-                    e.remove::<Bloom>().insert(Msaa::Off);
-                }
-                Quality::Medium => {
-                    e.insert((Bloom::NATURAL, Msaa::Off));
-                }
-                Quality::High => {
-                    e.insert((Bloom::NATURAL, Msaa::Sample4));
-                }
-            }
+            if s.quality == Quality::Low { e.remove::<Bloom>() } else { e.insert(Bloom::NATURAL) };
+            e.insert(msaa);
+            if smaa { e.insert(Smaa::default()) } else { e.remove::<Smaa>() };
         }
+        for mut v in &mut plants {
+            *v = if s.quality == Quality::Low { Visibility::Hidden } else { Visibility::Inherited };
+        }
+    }
+}
+
+/// How edges are smoothed: multisampling, and whether a pass over the finished picture does it
+/// instead. On High the pass is cheaper on a big screen; a handheld keeps what it had.
+fn smoothing(q: facet_core::save::Quality, handheld: bool) -> (Msaa, bool) {
+    match (q, handheld) {
+        (facet_core::save::Quality::High, false) => (Msaa::Off, true),
+        (facet_core::save::Quality::High, true) => (Msaa::Sample4, false),
+        _ => (Msaa::Off, false),
     }
 }
 
@@ -1113,7 +1149,7 @@ fn rebuild(
     for e in &board {
         commands.entity(e).despawn();
     }
-    view::build_map(&mut commands, &mut sim, &mut gfx, &mut meshes, &mut mats, &mut ambient, &mut clear, &mut rig);
+    view::build_map(&mut commands, &mut sim, &mut gfx, &mut meshes, &mut mats, &mut images, &mut ambient, &mut clear, &mut rig);
     if sim.screen == Screen::Title {
         rig.dist *= 1.15;
         rig.pitch = 40f32.to_radians();
@@ -1124,10 +1160,8 @@ fn rebuild(
     commands.insert_resource(atmosphere::WeatherBounds(Vec4::new(-4.0, -4.0, mw + 4.0, mh + 4.0)));
     atmosphere::spawn(&mut commands, &sim.game.map.theme, mw, mh, sim.save.settings.quality, &mut gfx, &mut mats);
     let sky = images.add(env::sky_cubemap(&th));
-    let size = sim.game.map.w.max(sim.game.map.h) as f32;
     for (cam, mut f) in &mut fog {
         f.color = clear.0;
-        f.falloff = FogFalloff::Linear { start: size * 1.4, end: size * 3.4 };
         commands.entity(cam).insert(GeneratedEnvironmentMapLight { environment_map: sky.clone(), intensity: 900.0, ..default() });
     }
 }
@@ -1524,8 +1558,11 @@ fn camera(
     } else {
         Vec3::ZERO
     };
+    // Never inside a hill.
+    let mut eye = rig.focus + off + jitter;
+    eye.y = eye.y.max(sim.scene.ground(eye.x, eye.z) + 1.0);
     for mut t in &mut cam {
-        *t = Transform::from_translation(rig.focus + off + jitter).looking_at(rig.focus + jitter, Vec3::Y);
+        *t = Transform::from_translation(eye).looking_at(rig.focus + jitter, Vec3::Y);
     }
 }
 
@@ -1665,6 +1702,21 @@ pub fn click_cell(g: &mut Game, c: (i32, i32), audio: &mut Audio) {
 
 fn draw_overlays(sim: Res<Sim>, st: Res<UiState>, mut gizmos: Gizmos, mut bolts: Gizmos<view::BoltGizmos>) {
     view::overlays(&sim, &st, &mut gizmos, &mut bolts);
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+    use facet_core::save::Quality::*;
+
+    #[test]
+    fn edges_are_smoothed_one_way_only() {
+        assert_eq!(smoothing(High, false), (Msaa::Off, true));
+        assert_eq!(smoothing(High, true), (Msaa::Sample4, false));
+        for (q, handheld) in [(Medium, false), (Medium, true), (Low, false), (Low, true)] {
+            assert_eq!(smoothing(q, handheld), (Msaa::Off, false));
+        }
+    }
 }
 
 #[cfg(test)]

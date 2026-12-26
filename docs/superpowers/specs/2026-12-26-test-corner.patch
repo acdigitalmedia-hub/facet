@@ -1,0 +1,1074 @@
+diff --git a/src/creatures.rs b/src/creatures.rs
+index 20fdba0..9909327 100644
+--- a/src/creatures.rs
++++ b/src/creatures.rs
+@@ -15,6 +15,7 @@ struct Entry {
+     walk: Option<usize>,
+     fly: Option<usize>,
+     death: Option<usize>,
++    hit: Option<usize>,
+ }
+ 
+ pub struct Model {
+@@ -23,6 +24,7 @@ pub struct Model {
+     walk: Option<AnimationNodeIndex>,
+     fly: Option<AnimationNodeIndex>,
+     death: Option<AnimationNodeIndex>,
++    hit: Option<AnimationNodeIndex>,
+     /// Model units to world units for a creature one unit tall.
+     unit: f32,
+     /// Lowest point of the model (some flying models float above their origin).
+@@ -83,7 +85,7 @@ impl Models {
+         for (name, e) in entries {
+             let file = format!("models/{name}.gltf");
+             let clip = |i: Option<usize>| i.map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(file.clone())));
+-            let clips: Vec<Option<Handle<AnimationClip>>> = vec![clip(e.walk), clip(e.fly), clip(e.death)];
++            let clips: Vec<Option<Handle<AnimationClip>>> = vec![clip(e.walk), clip(e.fly), clip(e.death), clip(e.hit)];
+             let present: Vec<Handle<AnimationClip>> = clips.iter().flatten().cloned().collect();
+             let (graph, nodes) = AnimationGraph::from_clips(present);
+             let mut it = nodes.into_iter();
+@@ -91,6 +93,7 @@ impl Models {
+             let walk = next(&clips[0]);
+             let fly = next(&clips[1]);
+             let death = next(&clips[2]);
++            let hit = next(&clips[3]);
+             let height = (e.max[1] - e.min[1]).max(1e-3);
+             out.insert(
+                 name,
+@@ -100,6 +103,7 @@ impl Models {
+                     walk,
+                     fly,
+                     death,
++                    hit,
+                     unit: 1.0 / height,
+                     min_y: e.min[1],
+                 },
+@@ -128,6 +132,7 @@ pub struct Rig {
+     graph: Handle<AnimationGraph>,
+     moving: Option<AnimationNodeIndex>,
+     death: Option<AnimationNodeIndex>,
++    hit: Option<AnimationNodeIndex>,
+     speed: f32,
+     player: Option<Entity>,
+ }
+@@ -154,7 +159,7 @@ pub fn spawn(commands: &mut Commands, models: &Models, parent: Entity, look: &st
+             WorldAssetRoot(m.scene.clone()),
+             // Feet (or the lowest point of a flyer) on the creature's origin.
+             Transform::from_scale(Vec3::splat(s)).with_translation(Vec3::Y * -m.min_y * s),
+-            Rig { graph: m.graph.clone(), moving, death: m.death, speed: anim_speed, player: None },
++            Rig { graph: m.graph.clone(), moving, death: m.death, hit: m.hit, speed: anim_speed, player: None },
+         ))
+         .observe(start_animation)
+         .id();
+@@ -184,6 +189,27 @@ fn start_animation(
+     }
+ }
+ 
++/// Spike: the staged enemy flinches every couple of seconds.
++pub fn flinch(time: Res<Time>, rigs: Query<&Rig>, mut players: Query<&mut AnimationPlayer>, mut last: Local<i32>) {
++    if !crate::corner() {
++        return;
++    }
++    let t = time.elapsed_secs() / 2.2;
++    let (n, part) = (t as i32, t.fract());
++    for rig in &rigs {
++        let (Some(p), Some(hit), Some(walk)) = (rig.player, rig.hit, rig.moving) else { continue };
++        let Ok(mut player) = players.get_mut(p) else { continue };
++        if *last != n {
++            player.stop_all();
++            player.play(hit).set_speed(1.6);
++        } else if part > 0.27 && !player.is_playing_animation(walk) {
++            player.stop_all();
++            player.play(walk).repeat();
++        }
++    }
++    *last = n;
++}
++
+ /// Plays death animations, then sinks and removes the body.
+ pub fn corpses(
+     mut commands: Commands,
+diff --git a/src/look.rs b/src/look.rs
+new file mode 100644
+index 0000000..5ed4455
+--- /dev/null
++++ b/src/look.rs
+@@ -0,0 +1,529 @@
++//! Spike (throwaway): the "polished low-poly" look. Soft-edged convex solids with lighter,
++//! worn edges, painted surface textures, ground dressing, and the Stormheart model.
++
++use std::f32::consts::{PI, TAU};
++
++use bevy::asset::RenderAssetUsages;
++use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
++use bevy::prelude::*;
++use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
++
++use crate::mesh::{lin, mixc, rnd, shade, Mb};
++use crate::terrain::{fbm, smoothstep, Terrain};
++
++type Col = [f32; 4];
++
++/// Spike: FACET3D_OFF=ssao,smaa,grass switches parts off, to price them.
++pub fn off(what: &str) -> bool {
++    std::env::var("FACET3D_OFF").is_ok_and(|v| v.split(',').any(|s| s == what))
++}
++
++/// Convex hull as polygons (outward normal, ordered corners). Brute force: fine for < 60 points.
++pub fn hull(pts: &[Vec3]) -> Vec<(Vec3, Vec<Vec3>)> {
++    // Rounding can leave a gap at one tolerance; another closes it.
++    let tries = [2e-5, 5e-6, 6e-5, 1.5e-4, 4e-4];
++    tries.iter().map(|&eps| hull_at(pts, eps)).find(|h| open_edges(h) == 0).unwrap_or_else(|| hull_at(pts, tries[0]))
++}
++
++/// Edges not shared by exactly two faces: any at all means a hole or an overlap.
++fn open_edges(faces: &[(Vec3, Vec<Vec3>)]) -> usize {
++    let key = |p: Vec3| p.to_array().map(f32::to_bits);
++    let mut n = std::collections::HashMap::new();
++    for (_, f) in faces {
++        for i in 0..f.len() {
++            let (a, b) = (key(f[i]), key(f[(i + 1) % f.len()]));
++            *n.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
++        }
++    }
++    n.values().filter(|&&c| c != 2).count()
++}
++
++fn hull_at(pts: &[Vec3], eps: f32) -> Vec<(Vec3, Vec<Vec3>)> {
++    let mut p: Vec<Vec3> = Vec::new();
++    for q in pts {
++        if p.iter().all(|o| o.distance(*q) > 1e-3) {
++            p.push(*q);
++        }
++    }
++    let mut out: Vec<(Vec3, Vec<Vec3>, Vec<Vec3>)> = Vec::new();
++    let n = p.len();
++    for i in 0..n {
++        for j in i + 1..n {
++            for k in j + 1..n {
++                let c = (p[j] - p[i]).cross(p[k] - p[i]);
++                if c.length() < 1e-6 {
++                    continue;
++                }
++                let mut nn = c.normalize();
++                let (mut lo, mut hi) = (0.0f32, 0.0f32);
++                for q in &p {
++                    let d = nn.dot(*q - p[i]);
++                    lo = lo.min(d);
++                    hi = hi.max(d);
++                }
++                if hi > eps && lo < -eps {
++                    continue;
++                }
++                if hi > eps {
++                    nn = -nn;
++                }
++                let d = nn.dot(p[i]);
++                // Already part of a face found earlier? Compare corners, not directions: two
++                // facets can be almost, but not quite, in one plane.
++                if out.iter().any(|(_, f, _)| [i, j, k].iter().all(|&q| f.contains(&p[q]))) {
++                    continue;
++                }
++                let on: Vec<Vec3> = p.iter().copied().filter(|q| (nn.dot(*q) - d).abs() <= eps).collect();
++                // The outline only: a point inside the face, or part-way along an edge, is no
++                // corner (a gem's table has one in the middle).
++                let u = nn.any_orthonormal_vector();
++                let v = nn.cross(u);
++                let mut flat: Vec<(Vec2, Vec3)> = on.iter().map(|q| (Vec2::new(q.dot(u), q.dot(v)), *q)).collect();
++                flat.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)));
++                let half = |it: &mut dyn Iterator<Item = &(Vec2, Vec3)>| {
++                    let mut h: Vec<(Vec2, Vec3)> = Vec::new();
++                    for &q in it {
++                        while h.len() >= 2 && (h[h.len() - 1].0 - h[h.len() - 2].0).perp_dot(q.0 - h[h.len() - 2].0) <= 1e-7 {
++                            h.pop();
++                        }
++                        h.push(q);
++                    }
++                    h.pop();
++                    h
++                };
++                let mut face = half(&mut flat.iter());
++                face.extend(half(&mut flat.iter().rev()));
++                if face.len() >= 3 {
++                    out.push((nn, on, face.into_iter().map(|q| q.1).collect()));
++                }
++            }
++        }
++    }
++    out.into_iter().map(|(n, _, f)| (n, f)).collect()
++}
++
++/// A convex solid with rounded-looking edges: each face keeps a flat middle, and a band `w`
++/// wide along its edges turns towards its neighbours and is brighter by `wear`.
++pub fn solid(mb: &mut Mb, pts: &[Vec3], w: f32, wear: f32, col: &dyn Fn(Vec3, Vec3) -> Col) {
++    let faces = hull(pts);
++    let corner = |v: Vec3| faces.iter().filter(|(_, f)| f.iter().any(|q| q.distance(v) < 1e-3)).map(|(n, _)| *n).sum::<Vec3>().normalize_or(Vec3::Y);
++    for (n, f) in &faces {
++        let c = f.iter().sum::<Vec3>() / f.len() as f32;
++        let inner: Vec<Vec3> = f.iter().map(|q| { let d = c - *q; *q + d * (w * 1.4 / d.length().max(1e-4)).min(0.4) }).collect();
++        let k = f.len();
++        for i in 0..k {
++            let j = (i + 1) % k;
++            let (nc, ni, nj) = (col(c, *n), col(inner[i], *n), col(inner[j], *n));
++            mb.tri_n([c, inner[i], inner[j]], [*n; 3], [nc, ni, nj]);
++            let (oi, oj) = (corner(f[i]), corner(f[j]));
++            let (ci, cj) = (shade(col(f[i], oi), wear), shade(col(f[j], oj), wear));
++            mb.tri_n([f[i], f[j], inner[j]], [oi, oj, *n], [ci, cj, nj]);
++            mb.tri_n([f[i], inner[j], inner[i]], [oi, *n, *n], [ci, nj, ni]);
++        }
++    }
++}
++
++/// Corners of a ball chiselled by `n` flat cuts: broad, many-sided facets.
++fn chiseled(c: Vec3, r: Vec3, n: usize, seed: u32) -> Vec<Vec3> {
++    let cuts: Vec<(Vec3, f32)> = (0..n).map(|i| {
++        let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
++        let a = i as f32 * 2.399_963 + rnd(i as i32, 1, seed) * 1.0 + seed as f32;
++        let s = (1.0 - y * y).sqrt();
++        let y = y + 0.25 * (rnd(i as i32, 3, seed) - 0.5);
++        (Vec3::new(a.cos() * s, y, a.sin() * s).normalize(), 0.80 + 0.22 * rnd(i as i32, 2, seed))
++    }).collect();
++    let mut out: Vec<Vec3> = Vec::new();
++    for i in 0..n {
++        for j in i + 1..n {
++            for k in j + 1..n {
++                let ((a, da), (b, db), (d, dd)) = (cuts[i], cuts[j], cuts[k]);
++                let det = a.dot(b.cross(d));
++                if det.abs() < 1e-4 {
++                    continue;
++                }
++                let p = (b.cross(d) * da + d.cross(a) * db + a.cross(b) * dd) / det;
++                if p.length() < 1.6 && cuts.iter().all(|(m, e)| m.dot(p) <= e + 1e-4) && out.iter().all(|o| o.distance(p) > 0.03) {
++                    out.push(p);
++                }
++            }
++        }
++    }
++    out.into_iter().map(|p| c + p * r).collect()
++}
++
++fn chunk(c: Vec3, r: Vec3, n: usize, seed: u32) -> Vec<Vec3> {
++    // Evenly spread directions (Fibonacci sphere), jittered.
++    (0..n).map(|i| {
++        let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
++        let a = i as f32 * 2.399_963 + rnd(i as i32, 1, seed) * 0.9 + seed as f32;
++        let s = (1.0 - y * y).sqrt();
++        let k = 0.86 + 0.24 * rnd(i as i32, 2, seed);
++        c + Vec3::new(a.cos() * s, y, a.sin() * s) * r * k
++    }).collect()
++}
++
++/// Rock: cool dark foot, warm light top, moss on the flatter tops.
++pub fn rock(mb: &mut Mb, c: Vec3, r: Vec3, col: Col, moss: f32, seed: u32) {
++    let pts: Vec<Vec3> = chiseled(c, r * 1.08, if r.x > 0.1 { 15 } else { 8 }, seed).into_iter().map(|p| Vec3::new(p.x, p.y.max(c.y - r.y * 0.55), p.z)).collect();
++    let cool = [col[0] * 0.42, col[1] * 0.45, col[2] * 0.56, 1.0];
++    let warm = [col[0] * 0.84, col[1] * 0.83, col[2] * 0.82, 1.0];
++    let green = lin([0.29, 0.40, 0.13]);
++    let w = (r.x * 0.12).min(0.05);
++    solid(mb, &pts, w, 1.22, &|p, n| {
++        let h = smoothstep(c.y - r.y * 0.6, c.y + r.y * 0.9, p.y);
++        let face = 0.80 + 0.36 * rnd((n.x * 53.0) as i32, (n.z * 47.0 + n.y * 19.0) as i32, seed);
++        let base = shade(mixc(cool, warm, h), face);
++        let m = moss * smoothstep(0.55, 0.95, n.y) * smoothstep(0.35, 0.65, fbm(p.x * 4.0 + seed as f32, p.z * 4.0, seed));
++        mixc(base, green, m)
++    });
++}
++
++/// A clump of leaves: deep, cool underside to sunlit top.
++pub fn leaves(mb: &mut Mb, c: Vec3, r: Vec3, col: Col, seed: u32) {
++    let pts = chiseled(c, r * 1.05, 24, seed);
++    let low = [col[0] * 0.38, col[1] * 0.50, col[2] * 0.75, 1.0];
++    let top = [col[0] * 1.25 + 0.01, col[1] * 1.10, col[2] * 0.95, 1.0];
++    solid(mb, &pts, r.x * 0.09, 1.10, &|p, n| {
++        let face = 0.86 + 0.28 * rnd((n.x * 53.0) as i32, (n.z * 47.0 + n.y * 19.0) as i32, seed);
++        shade(mixc(low, top, smoothstep(-0.9, 1.0, (p.y - c.y) / r.y * 0.7 + n.y * 0.35)), face)
++    });
++}
++
++fn ring(r: f32, y: f32, k: usize, rot: f32) -> Vec<Vec3> {
++    (0..k).map(|i| { let t = i as f32 / k as f32 * TAU + rot; Vec3::new(t.cos() * r, y, t.sin() * r) }).collect()
++}
++
++/// A stone slab: a k-sided frustum.
++pub fn slab(mb: &mut Mb, r0: f32, y0: f32, r1: f32, y1: f32, k: usize, w: f32, col: Col) {
++    let mut p = ring(r0, y0, k, PI / k as f32);
++    p.extend(ring(r1, y1, k, PI / k as f32));
++    solid(mb, &p, w, 1.35, &|q, n| shade(col, 0.55 + 0.45 * smoothstep(y0, y1, q.y) + 0.15 * n.y.max(0.0)));
++}
++
++/// A tube along a curve, smooth across, radius per point.
++pub fn tube(mb: &mut Mb, pts: &[(Vec3, f32)], sides: usize, col: &dyn Fn(Vec3) -> Col) {
++    // Carry the frame along the curve so the tube never twists or pinches.
++    let mut frames: Vec<(Vec3, Vec3)> = Vec::new();
++    for i in 0..pts.len() {
++        let t = (pts[(i + 1).min(pts.len() - 1)].0 - pts[i.saturating_sub(1)].0).normalize_or(Vec3::Y);
++        let prev = frames.last().map_or(if t.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }, |f| f.0);
++        let u = (prev - t * prev.dot(t)).normalize_or(t.any_orthonormal_vector());
++        frames.push((u, t.cross(u)));
++    }
++    let at = |i: usize, k: usize| {
++        let a = k as f32 / sides as f32 * TAU;
++        let d = frames[i].0 * a.cos() + frames[i].1 * a.sin();
++        (pts[i].0 + d * pts[i].1, d)
++    };
++    for i in 0..pts.len() - 1 {
++        for k in 0..sides {
++            let (a, b, c, d) = (at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i + 1, k));
++            for t in [[a, b, c], [a, c, d]] {
++                let nrm = (t[1].0 - t[0].0).cross(t[2].0 - t[0].0);
++                let t = if nrm.dot(t[0].1 + t[1].1 + t[2].1) < 0.0 { [t[0], t[2], t[1]] } else { t };
++                mb.tri_n(t.map(|v| v.0), t.map(|v| v.1), t.map(|v| col(v.0)));
++            }
++        }
++    }
++}
++
++pub struct Storm {
++    pub base: Mesh,
++    pub cage: Mesh,
++    pub shards: Mesh,
++    pub core: Mesh,
++    pub bolts: Vec<Mesh>,
++}
++
++pub const HEART_Y: f32 = 0.86;
++
++/// Stormheart: a dark stone, split by the storm inside it, held in a copper cage.
++pub fn stormheart() -> Storm {
++    let stone = lin([0.44, 0.43, 0.50]);
++    let mut base = Mb::default();
++    slab(&mut base, 0.49, -0.06, 0.46, 0.10, 8, 0.03, stone);
++    slab(&mut base, 0.37, 0.10, 0.31, 0.25, 8, 0.025, shade(stone, 1.15));
++
++    // Verdigris gathers low and in the joints; the tops are rubbed bright.
++    let copper = |p: Vec3| {
++        let v = smoothstep(0.52, 0.72, fbm(p.x * 6.0 + 3.0, p.y * 5.0 + p.z * 6.0, 5)) * (1.0 - smoothstep(0.5, 1.3, p.y)) * 0.8;
++        mixc(lin([0.86, 0.47, 0.26]), lin([0.30, 0.55, 0.47]), v)
++    };
++    let mut cage = Mb::default();
++    let bar = |t: f32| {
++        // Bulging profile from the base ring to the cap.
++        let y = 0.25 + t * 1.08;
++        let r = 0.27 + 0.22 * (t * PI).sin().max(0.0).powf(0.8) - 0.19 * t.powf(3.0);
++        (r, y)
++    };
++    for i in 0..6 {
++        let a = i as f32 / 6.0 * TAU + 0.26;
++        let pts: Vec<(Vec3, f32)> = (0..=12).map(|k| {
++            let t = k as f32 / 12.0;
++            let (r, y) = bar(t);
++            (Vec3::new(a.cos() * r, y, a.sin() * r), 0.025 - 0.006 * t)
++        }).collect();
++        tube(&mut cage, &pts, 7, &copper);
++        // A claw foot gripping the plinth.
++        let d = Vec3::new(a.cos(), 0.0, a.sin());
++        tube(&mut cage, &[(d * 0.27 + Vec3::Y * 0.27, 0.036), (d * 0.38 + Vec3::Y * 0.23, 0.034), (d * 0.43 + Vec3::Y * 0.10, 0.012)], 6, &copper);
++    }
++    let hoop = |mb: &mut Mb, r: f32, y: f32, w: f32| {
++        let pts: Vec<(Vec3, f32)> = (0..=36).map(|k| { let a = k as f32 / 36.0 * TAU; (Vec3::new(a.cos() * r, y, a.sin() * r), w) }).collect();
++        tube(mb, &pts, 6, &copper);
++    };
++    hoop(&mut cage, 0.28, 0.27, 0.035);
++    hoop(&mut cage, bar(0.52).0 + 0.012, bar(0.52).1, 0.020);
++    hoop(&mut cage, bar(1.0).0, bar(1.0).1, 0.032);
++    // Cap and lightning rod.
++    tube(&mut cage, &[(Vec3::Y * 1.32, 0.10), (Vec3::Y * 1.38, 0.085), (Vec3::Y * 1.42, 0.03), (Vec3::Y * 1.62, 0.016), (Vec3::Y * 1.66, 0.034), (Vec3::Y * 1.70, 0.030), (Vec3::Y * 1.80, 0.002)], 8, &copper);
++
++    // The heart: shards round a glowing core, split along the borders between directions.
++    let axes: Vec<Vec3> = (0..9).map(|i| {
++        let y = 1.0 - 2.0 * (i as f32 + 0.5) / 9.0;
++        let a = i as f32 * 2.399_963 + 0.7 * rnd(i, 4, 11);
++        let s = (1.0 - y * y).sqrt();
++        Vec3::new(a.cos() * s, y, a.sin() * s)
++    }).collect();
++    let size = Vec3::new(0.335, 0.39, 0.335);
++    let dark = lin([0.27, 0.25, 0.33]);
++    let mut shards = Mb::default();
++    for (i, ax) in axes.iter().enumerate() {
++        let u = ax.cross(if ax.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize();
++        let v = ax.cross(u);
++        let mut pts = vec![*ax * (1.02 + 0.08 * rnd(i as i32, 1, 5)) * size];
++        for k in 0..8 {
++            let a = k as f32 / 8.0 * TAU;
++            let side = u * a.cos() + v * a.sin();
++            let mut ang = 0.05;
++            while ang < 1.3 {
++                let d = *ax * f32::cos(ang) + side * f32::sin(ang);
++                if axes.iter().enumerate().any(|(j, o)| j != i && o.dot(d) > ax.dot(d)) {
++                    break;
++                }
++                ang += 0.02;
++            }
++            let ang = ang * 0.72;
++            let d = *ax * ang.cos() + side * ang.sin();
++            pts.push(d * (0.92 + 0.1 * rnd(i as i32, k + 10, 5)) * size);
++            pts.push(d * 0.55 * size);
++        }
++        solid(&mut shards, &pts, 0.018, 1.5, &|p, n| shade(dark, 0.6 + 0.35 * smoothstep(-0.3, 0.35, p.y) + 0.25 * n.y.max(0.0)));
++    }
++    let mut core = Mb::default();
++    solid(&mut core, &chunk(Vec3::ZERO, size * 0.80, 26, 3), 0.01, 1.0, &|_, _| [1.0; 4]);
++
++    // Sparks: jagged threads from the heart to the cage, and one up the rod.
++    let bolts = (0..7).map(|b| {
++        let mut mb = Mb::default();
++        let i = b % 6;
++        let a = i as f32 / 6.0 * TAU + 0.26;
++        let t = 0.3 + 0.4 * rnd(b, 2, 17);
++        let (r, y) = bar(t);
++        let (from, to) = if b == 6 {
++            (Vec3::new(0.0, 1.16, 0.0), Vec3::new(0.0, 1.70, 0.0))
++        } else {
++            (Vec3::new((a + 0.5).cos() * 0.30, HEART_Y + (rnd(b, 3, 17) - 0.5) * 0.3, (a + 0.5).sin() * 0.30), Vec3::new(a.cos() * r, y, a.sin() * r))
++        };
++        let n = 7;
++        let pts: Vec<(Vec3, f32)> = (0..=n).map(|k| {
++            let t = k as f32 / n as f32;
++            let j = |q: i32| (rnd(b * 20 + k, q, 23) - 0.5) * 0.13 * (t * PI).sin();
++            let bow = Vec3::new((a + 0.25).cos(), 0.0, (a + 0.25).sin()) * 0.10 * (t * PI).sin() * if b == 6 { 0.4 } else { 1.0 };
++            (from.lerp(to, t) + bow + Vec3::new(j(1), j(2), j(3)), 0.012 * (1.0 - 0.5 * t))
++        }).collect();
++        tube(&mut mb, &pts, 4, &|_| [1.0; 4]);
++        mb.build()
++    }).collect();
++    Storm { base: base.build(), cage: cage.build(), shards: shards.build(), core: core.build(), bolts }
++}
++
++/// Shows its spark now and then, for a few hundredths of a second at a time.
++#[derive(Component)]
++pub struct Spark(pub i32);
++
++pub fn sparks(time: Res<Time>, mut q: Query<(&Spark, &mut Visibility)>) {
++    let step = (time.elapsed_secs() * 14.0) as i32;
++    for (s, mut v) in &mut q {
++        *v = if rnd(step, s.0, 91) < 0.34 { Visibility::Inherited } else { Visibility::Hidden };
++    }
++}
++
++#[derive(Clone, Copy, PartialEq)]
++pub enum Paint {
++    Grass,
++    Dirt,
++    Stone,
++}
++
++/// A tiling texture of overlapping brush dabs, multiplied with vertex colors.
++pub fn paint(kind: Paint) -> Image {
++    const N: usize = 1024;
++    let seed = kind as u32 * 100 + 7;
++    let mut px = vec![Vec3::splat(0.78); N * N];
++    let (count, len, wid, vary) = match kind {
++        Paint::Grass => (17_000, 40.0, 8.0, 0.50),
++        Paint::Dirt => (7_000, 40.0, 14.0, 0.34),
++        Paint::Stone => (4_000, 70.0, 20.0, 0.34),
++    };
++    let mut dab = |x: f32, y: f32, ang: f32, l: f32, w: f32, col: Vec3, op: f32| {
++        let (s, c) = ang.sin_cos();
++        let r = l.max(w).ceil() as i32;
++        for dy in -r..=r {
++            for dx in -r..=r {
++                let (u, v) = ((dx as f32 * c + dy as f32 * s) / l, (-dx as f32 * s + dy as f32 * c) / w);
++                // Bristles: streaks along the stroke, tapering to its end.
++                let e = u * u + (v / (1.0 - 0.45 * (u * 0.5 + 0.5))).powi(2);
++                if e >= 1.0 {
++                    continue;
++                }
++                let bristle = 0.85 + 0.15 * (v * 9.0 + x).sin();
++                let a = op * smoothstep(1.0, 0.55, e).min(1.0) * bristle;
++                let i = ((y as i32 + dy).rem_euclid(N as i32) as usize) * N + (x as i32 + dx).rem_euclid(N as i32) as usize;
++                px[i] = px[i].lerp(col, a);
++            }
++        }
++    };
++    for k in 0..count {
++        let r = |q| rnd(k, q, seed);
++        let (x, y) = (r(1) * N as f32, r(2) * N as f32);
++        let l = 0.78 + (r(3) - 0.5) * vary;
++        let warm = (r(4) - 0.5) * if kind == Paint::Stone { 0.08 } else { 0.14 };
++        let col = Vec3::new(l + warm, l, l - warm);
++        let ang = match kind {
++            // Blades lean mostly one way, in drifts.
++            Paint::Grass => 1.57 + (r(5) - 0.5) * 1.3,
++            _ => r(5) * TAU,
++        };
++        let s = 0.6 + 0.8 * r(6);
++        dab(x, y, ang, len * s * 0.5, wid * s * 0.5, col, 0.6);
++    }
++    if kind == Paint::Dirt {
++        // Little stones: a shadow, a body and a highlight.
++        for k in 0..170 {
++            let r = |q| rnd(k, q, seed + 50);
++            let (x, y, s) = (r(1) * N as f32, r(2) * N as f32, 4.0 + 7.0 * r(3) * r(3));
++            dab(x + s * 0.3, y + s * 0.4, 0.4, s * 1.25, s, Vec3::splat(0.50), 0.7);
++            dab(x, y, 0.4, s * 1.1, s * 0.85, Vec3::new(0.86, 0.87, 0.88), 0.95);
++            dab(x - s * 0.25, y - s * 0.25, 0.4, s * 0.5, s * 0.35, Vec3::splat(1.0), 0.8);
++        }
++    }
++    let mut data = Vec::new();
++    let (mut size, mut level, mut levels) = (N, px, 0);
++    loop {
++        for c in &level {
++            let b = c.clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
++            data.extend_from_slice(&[b.x as u8, b.y as u8, b.z as u8, 255]);
++        }
++        levels += 1;
++        if size == 1 {
++            break;
++        }
++        let h = size / 2;
++        level = (0..h * h).map(|i| {
++            let (x, y) = (i % h * 2, i / h * 2);
++            (level[y * size + x] + level[y * size + x + 1] + level[(y + 1) * size + x] + level[(y + 1) * size + x + 1]) / 4.0
++        }).collect();
++        size = h;
++    }
++    let mut img = Image::new_uninit(
++        Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 },
++        TextureDimension::D2,
++        TextureFormat::Rgba8Unorm,
++        RenderAssetUsages::RENDER_WORLD,
++    );
++    img.data = Some(data);
++    img.texture_descriptor.mip_level_count = levels;
++    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
++        address_mode_u: ImageAddressMode::Repeat,
++        address_mode_v: ImageAddressMode::Repeat,
++        anisotropy_clamp: 8,
++        ..ImageSamplerDescriptor::linear()
++    });
++    img
++}
++
++/// Grass tufts, small flowers and pebbles over the board, in drifts, as one mesh.
++pub fn dressing(t: &Terrain, w: f32, h: f32, road: &[Vec2], ground: [f32; 3], alt: [f32; 3]) -> Mesh {
++    let mut mb = Mb::default();
++    let (g0, g1) = (lin(ground), lin(alt));
++    let off_road = |p: Vec2| road.iter().map(|q| q.distance(p)).fold(f32::MAX, f32::min);
++    let step = 0.20;
++    let (nx, nz) = (((w + 6.0) / step) as i32, ((h + 6.0) / step) as i32);
++    for j in 0..nz {
++        for i in 0..nx {
++            let r = |q| rnd(i, j, 300 + q as u32);
++            let (x, z) = (-3.0 + (i as f32 + r(1)) * step, -3.0 + (j as f32 + r(2)) * step);
++            let drift = fbm(x * 0.45, z * 0.45, 61);
++            let d = off_road(Vec2::new(x, z));
++            let y = t.height(x, z);
++            // Pebbles gather along the road's edges.
++            if d > 0.38 && d < 0.75 && r(3) < 0.05 {
++                let s = 0.03 + 0.04 * r(4);
++                rock(&mut mb, Vec3::new(x, y + s * 0.3, z), Vec3::new(s * 1.2, s, s), lin([0.55, 0.52, 0.47]), 0.0, (i * 31 + j) as u32);
++                continue;
++            }
++            // Longer grass creeps up to the road and grows in patches elsewhere.
++            let chance = smoothstep(0.55, 0.68, drift) * 0.8 + if d < 0.72 { 0.35 * smoothstep(0.4, 0.6, fbm(x * 1.3, z * 1.3, 62)) } else { 0.004 };
++            if d < 0.52 || r(5) > chance {
++                continue;
++            }
++            let tone = mixc(g0, g1, smoothstep(0.35, 0.7, fbm(x * 0.25, z * 0.25, 5)));
++            let (low, tip) = (shade(tone, 0.8), [tone[0] * 1.45 + 0.01, tone[1] * 1.45 + 0.01, tone[2] * 1.1, 1.0]);
++            let blades = 4 + (r(6) * 4.0) as i32;
++            let tall = 0.09 + 0.09 * r(7) * smoothstep(0.5, 0.7, drift);
++            for b in 0..blades {
++                let a = b as f32 / blades as f32 * TAU + r(8) * TAU;
++                let lean = 0.03 + 0.06 * rnd(i * 9 + b, j, 320);
++                let hgt = tall * (0.6 + 0.5 * rnd(i * 9 + b, j, 321));
++                let dir = Vec3::new(a.cos(), 0.0, a.sin());
++                let side = Vec3::new(-a.sin(), 0.0, a.cos()) * 0.016;
++                let foot = Vec3::new(x, y - 0.01, z) + dir * 0.02;
++                let mid = foot + dir * lean * 0.45 + Vec3::Y * hgt * 0.6;
++                let top = foot + dir * lean * 1.3 + Vec3::Y * hgt;
++                let n = (Vec3::Y * 2.0 + dir).normalize();
++                let m = mixc(low, tip, 0.55);
++                mb.tri_n([foot - side, foot + side, mid + side * 0.8], [n; 3], [low, low, m]);
++                mb.tri_n([foot - side, mid + side * 0.8, mid - side * 0.8], [n; 3], [low, m, m]);
++                mb.tri_n([mid - side * 0.8, mid + side * 0.8, top], [n; 3], [m, m, tip]);
++            }
++            // Flowers keep to a few patches, pale so they never look like gems.
++            if fbm(x * 0.3 + 40.0, z * 0.3, 77) > 0.55 && r(9) < 0.10 {
++                let c = Vec3::new(x + 0.05, y + tall + 0.02, z);
++                let petal = if r(10) < 0.7 { lin([0.93, 0.92, 0.85]) } else { lin([0.93, 0.84, 0.50]) };
++                for q in 0..5 {
++                    let (a, b) = (q as f32 / 5.0 * TAU, (q as f32 + 0.75) / 5.0 * TAU);
++                    let s = 0.036;
++                    let n = Vec3::Y;
++                    mb.tri_n([c, c + Vec3::new(a.cos() * s, 0.012, a.sin() * s), c + Vec3::new(b.cos() * s, 0.012, b.sin() * s)], [n; 3], [lin([0.9, 0.7, 0.2]), petal, petal]);
++                }
++            }
++        }
++    }
++    mb.build()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn solids_have_no_holes() {
++        let mut bad = Vec::new();
++        for g in ["Ruby", "Sapphire", "Emerald", "Topaz", "Diamond"] {
++            let e = open_edges(&hull(&crate::mesh::gem_points(g)));
++            eprintln!("{g}: {e} open edges");
++            if e > 0 {
++                bad.push(g.to_string());
++            }
++        }
++        for seed in 0..500 {
++            for n in [8, 15, 24] {
++                if open_edges(&hull(&chiseled(Vec3::ZERO, Vec3::new(0.4, 0.35, 0.38), n, seed))) > 0 {
++                    bad.push(format!("rock {n}/{seed}"));
++                }
++            }
++        }
++        assert!(bad.is_empty(), "{} with holes: {:?}", bad.len(), &bad[..bad.len().min(12)]);
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 24ffacf..8d70604 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -13,6 +13,7 @@ mod creatures;
+ mod editor;
+ mod env;
+ mod menus;
++mod look;
+ mod mesh;
+ mod nav;
+ mod forecast;
+@@ -533,6 +534,58 @@ fn gallery(mut commands: Commands, sim: Res<Sim>, models: Res<creatures::Models>
+     rig.target = None;
+ }
+ 
++/// Spike: FACET3D_CORNER=1 stages one corner of the board (towers, rocks, one enemy).
++pub fn corner() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("FACET3D_CORNER").is_ok())
++}
++
++pub const ENEMY_AT: (f32, f32) = (7.6, 15.5);
++
++fn stage(mut commands: Commands, mut sim: ResMut<Sim>, models: Res<creatures::Models>, mut done: Local<bool>) {
++    if !corner() || *done || sim.pending || sim.screen != Screen::Playing || sim.time < 0.5 {
++        return;
++    }
++    *done = true;
++    use facet_core::game::{Kind, Occ, Tower};
++    let w = sim.game.map.w;
++    let storm = sim.bal.specials.iter().position(|s| s.name == "Stormheart").unwrap();
++    let mut put = |x: i32, y: i32, o: Occ| sim.game.grid[(y * w + x) as usize] = o;
++    put(5, 13, Occ::Tower(Tower::new(Kind::Special(storm), 1, false)));
++    for (x, y, g, t) in [(3, 13, 0, 3), (8, 13, 5, 2), (4, 17, 1, 1), (7, 17, 4, 4), (10, 17, 2, 2), (10, 13, 3, 3)] {
++        put(x, y, Occ::Tower(Tower::new(Kind::Gem(g), t, false)));
++    }
++    for (x, y) in [(4, 13), (6, 13), (7, 13), (9, 13), (3, 17), (5, 17), (6, 17), (8, 17), (9, 17), (3, 12), (3, 11), (11, 17), (11, 13)] {
++        put(x, y, Occ::Rock);
++    }
++    sim.game.rev += 1;
++    let k = sim.bal.waves.kinds.iter().find(|k| k.look == "armored").unwrap();
++    let (x, z) = ENEMY_AT;
++    let y = sim.scene.ground(x, z);
++    let root = commands.spawn((Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_y(0.35)), Visibility::default(), view::Board)).id();
++    creatures::spawn(&mut commands, &models, root, "armored", k.size * 3.3, false, 1.0);
++}
++
++/// Spike: FACET3D_FRAMES=1 times frames without vsync, prints the numbers and quits.
++fn frame_times(time: Res<Time<Real>>, mut all: Local<Vec<f32>>, mut win: Query<&mut Window, With<PrimaryWindow>>, mut exit: MessageWriter<AppExit>) {
++    if std::env::var("FACET3D_FRAMES").is_err() {
++        return;
++    }
++    if let Ok(mut w) = win.single_mut() && w.present_mode != bevy::window::PresentMode::Immediate {
++        w.present_mode = bevy::window::PresentMode::Immediate;
++    }
++    let t = time.elapsed_secs();
++    if t > 4.0 {
++        all.push(time.delta_secs() * 1000.0);
++    }
++    if t > 10.0 {
++        all.sort_by(f32::total_cmp);
++        let q = |p: f32| all[((all.len() - 1) as f32 * p) as usize];
++        println!("FRAMES n={} median={:.2}ms p99={:.2}ms", all.len(), q(0.5), q(0.99));
++        exit.write(AppExit::Success);
++    }
++}
++
+ /// Orbit camera state.
+ #[derive(Resource, Default)]
+ pub struct CamRig {
+@@ -824,7 +877,8 @@ fn main() {
+             (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, view::animate, view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, camera, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+         )
+         .add_systems(EguiPrimaryContextPass, ui::interface)
+-        .add_systems(Update, gallery.after(rebuild))
++        .add_systems(Update, (gallery, stage).after(rebuild))
++        .add_systems(Update, (frame_times, look::sparks, creatures::flinch))
+         .add_systems(Last, (debug_shot, pad::pad_log, log_window, quit_request, save_on_exit).chain())
+         .run();
+ }
+@@ -1083,7 +1137,13 @@ fn apply_settings(
+                     e.insert((Bloom::NATURAL, Msaa::Off));
+                 }
+                 Quality::High => {
+-                    e.insert((Bloom::NATURAL, Msaa::Sample4));
++                    e.insert((Bloom::NATURAL, Msaa::Off, ));
++                    if !look::off("smaa") {
++                        e.insert(bevy::anti_alias::smaa::Smaa::default());
++                    }
++                    if !look::off("ssao") {
++                        e.insert(bevy::pbr::ScreenSpaceAmbientOcclusion::default());
++                    }
+                 }
+             }
+         }
+@@ -1664,6 +1724,9 @@ pub fn click_cell(g: &mut Game, c: (i32, i32), audio: &mut Audio) {
+ }
+ 
+ fn draw_overlays(sim: Res<Sim>, st: Res<UiState>, mut gizmos: Gizmos, mut bolts: Gizmos<view::BoltGizmos>) {
++    if corner() {
++        return;
++    }
+     view::overlays(&sim, &st, &mut gizmos, &mut bolts);
+ }
+ 
+diff --git a/src/mesh.rs b/src/mesh.rs
+index 9d9b92e..7ea3b43 100644
+--- a/src/mesh.rs
++++ b/src/mesh.rs
+@@ -43,6 +43,19 @@ pub struct Mb {
+ }
+ 
+ impl Mb {
++    /// Triangle with a normal and a color per corner.
++    pub fn tri_n(&mut self, p: [Vec3; 3], n: [Vec3; 3], c: [[f32; 4]; 3]) {
++        for i in 0..3 {
++            self.p.push(p[i].to_array());
++            self.n.push(n[i].normalize_or(Vec3::Y).to_array());
++            self.c.push(c[i]);
++        }
++    }
++
++    pub fn points(&self) -> Vec<Vec3> {
++        self.p.iter().map(|p| Vec3::from(*p)).collect()
++    }
++
+     pub fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, col: [f32; 4]) {
+         let n = (b - a).cross(c - a).normalize_or_zero();
+         for v in [a, b, c] {
+@@ -78,10 +91,20 @@ impl Mb {
+     }
+ 
+     pub fn build(self) -> Mesh {
++        // Painted texture: projected along each triangle's main axis.
++        let mut uv = Vec::with_capacity(self.p.len());
++        for t in self.p.chunks(3) {
++            let v: Vec<Vec3> = t.iter().map(|p| Vec3::from(*p)).collect();
++            let n = (v[1] - v[0]).cross(v[2] - v[0]).abs();
++            for q in v {
++                uv.push(if n.y >= n.x && n.y >= n.z { [q.x, q.z] } else if n.x >= n.z { [q.z, q.y] } else { [q.x, q.y] });
++            }
++        }
+         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.p)
+             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.n)
+             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.c)
++            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+     }
+ 
+     /// A tapered n-sided prism from `a` to `b` (trunks, crystals, legs). `tip` > 0 adds a
+@@ -173,6 +196,27 @@ pub fn icosphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+ 
+ /// Gem cut, by gem name. Girdle radius is about 1; callers scale.
+ pub fn gem(name: &str) -> Mesh {
++    let mut mb = gem_cut(name);
++    if name != "Amethyst" {
++        let pts = mb.points();
++        let mut out = Mb::default();
++        crate::look::solid(&mut out, &pts, 0.03, 1.55, &|p, n| {
++            // Light pools in the belly of the stone and thins towards the girdle.
++            let k = 0.30 + 0.95 * rnd((n.x * 97.0) as i32, (n.z * 89.0 + n.y * 31.0) as i32, 5) + 0.25 * n.y;
++            let _ = p;
++            shade([1.0; 4], k + 0.1)
++        });
++        mb = out;
++    }
++    mb.build()
++}
++
++#[cfg(test)]
++pub fn gem_points(name: &str) -> Vec<Vec3> {
++    gem_cut(name).points()
++}
++
++fn gem_cut(name: &str) -> Mb {
+     let mut mb = Mb::default();
+     let white = [1.0, 1.0, 1.0, 1.0];
+     let n = |k: usize| (0..k).map(move |i| i as f32 / k as f32 * TAU);
+@@ -213,7 +257,9 @@ pub fn gem(name: &str) -> Mesh {
+             for (i, &(dx, dz, len)) in dirs.iter().enumerate() {
+                 let d = Vec3::new(dx, 1.0, dz).normalize();
+                 let r = if i == 0 { 0.34 } else { 0.24 };
+-                mb.prism(base + d * 0.1, base + d * len * 1.25, r, r * 0.95, 6, r * 1.3, white, 20 + i as u32);
++                let mut one = Mb::default();
++                one.prism(base + d * 0.1, base + d * len * 1.25, r, r * 0.95, 6, r * 1.3, white, 20 + i as u32);
++                crate::look::solid(&mut mb, &one.points(), 0.028, 1.5, &|p, n| shade(white, 0.45 + 0.6 * rnd((n.x * 97.0) as i32, (n.z * 89.0) as i32, 5) + 0.35 * smooth01((p.y + 0.6) / 1.8)));
+             }
+         }
+         _ => {
+@@ -222,7 +268,7 @@ pub fn gem(name: &str) -> Mesh {
+             cut(&mut mb, &g, 0.55, 0.5, 1.05, true, white, 5);
+         }
+     }
+-    mb.build()
++    mb
+ }
+ 
+ /// Builds a faceted gem from a convex girdle outline.
+@@ -347,7 +393,8 @@ fn stack(mb: &mut Mb, profile: &[(f32, f32)], sides: usize, col: [f32; 4], seed:
+ pub fn pedestal() -> Mesh {
+     let mut mb = Mb::default();
+     let stone = lin([0.55, 0.52, 0.48]);
+-    stack(&mut mb, &[(0.47, -0.05), (0.47, 0.05), (0.42, 0.08), (0.36, 0.1), (0.36, 0.2), (0.32, 0.24)], 8, stone, 3);
++    crate::look::slab(&mut mb, 0.49, -0.05, 0.46, 0.09, 8, 0.028, stone);
++    crate::look::slab(&mut mb, 0.37, 0.09, 0.33, 0.24, 8, 0.022, shade(stone, 1.1));
+     mb.build()
+ }
+ 
+@@ -390,10 +437,10 @@ pub fn special_base() -> Mesh {
+ pub fn boulder(seed: u32, col: [f32; 3]) -> Mesh {
+     let mut mb = Mb::default();
+     let c = lin(col);
+-    mb.blob(Vec3::new(0.0, 0.16, 0.0), Vec3::new(0.42, 0.32, 0.4), 0.22, c, seed);
++    crate::look::rock(&mut mb, Vec3::new(0.0, 0.16, 0.0), Vec3::new(0.40, 0.35, 0.38), c, 0.75, seed);
+     // A smaller stone leaning on it.
+     let a = rnd(1, 1, seed) * TAU;
+-    mb.blob(Vec3::new(a.cos() * 0.3, 0.08, a.sin() * 0.3), Vec3::new(0.17, 0.14, 0.17), 0.25, shade(c, 0.9), seed + 7);
++    crate::look::rock(&mut mb, Vec3::new(a.cos() * 0.32, 0.07, a.sin() * 0.32), Vec3::new(0.19, 0.16, 0.18), shade(c, 0.95), 0.4, seed + 7);
+     mb.build()
+ }
+ 
+@@ -446,7 +493,7 @@ pub fn tree(kind: TreeKind, seed: u32) -> Mesh {
+                 let c = Vec3::new(a.cos() * d, h + 0.2 * s + rnd(i, 2, seed) * 0.4 * s, a.sin() * d);
+                 let r = (0.55 - 0.08 * i as f32) * s;
+                 let tint = 0.85 + 0.3 * rnd(i, 3, seed);
+-                mb.blob(c, Vec3::new(r, r * 0.85, r), 0.18, shade(leaf, tint), seed * 7 + i as u32);
++                crate::look::leaves(&mut mb, c, Vec3::new(r, r * 0.85, r) * 1.12, shade(leaf, tint), seed * 7 + i as u32);
+             }
+         }
+         TreeKind::Pine { snowy } => {
+@@ -509,7 +556,7 @@ pub fn bush(col: [f32; 3], seed: u32) -> Mesh {
+     for i in 0..3 {
+         let a = rnd(i, 1, seed) * TAU;
+         let p = Vec3::new(a.cos() * 0.15, 0.08, a.sin() * 0.15);
+-        mb.blob(p, Vec3::new(0.2, 0.16, 0.2), 0.2, shade(c, 0.85 + 0.25 * rnd(i, 2, seed)), seed + i as u32);
++        crate::look::leaves(&mut mb, p, Vec3::new(0.22, 0.18, 0.22), shade(c, 0.85 + 0.25 * rnd(i, 2, seed)), seed + i as u32);
+     }
+     mb.build()
+ }
+@@ -559,7 +606,7 @@ pub fn grid_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[
+             idx.extend([i, i + n, i + 1, i + 1, i + n, i + n + 1]);
+         }
+     }
+-    let uvs: Vec<[f32; 2]> = positions.iter().map(|p| [p[0] * 0.35, p[2] * 0.35]).collect();
++    let uvs: Vec<[f32; 2]> = positions.iter().map(|p| [p[0] * 0.2, p[2] * 0.2]).collect();
+     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+@@ -567,3 +614,8 @@ pub fn grid_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[
+         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+         .with_inserted_indices(Indices::U32(idx))
+ }
++
++fn smooth01(t: f32) -> f32 {
++    let t = t.clamp(0.0, 1.0);
++    t * t * (3.0 - 2.0 * t)
++}
+diff --git a/src/terrain.rs b/src/terrain.rs
+index 31d1eba..4c76ffb 100644
+--- a/src/terrain.rs
++++ b/src/terrain.rs
+@@ -183,7 +183,7 @@ impl Terrain {
+                 let k = j * nx + i;
+                 let grain = 0.88 + 0.2 * fbm(x * 3.0, z * 3.0, 7);
+                 colors[k] = mixc(colors[k], self.dirt_edge, edge * 0.55);
+-                colors[k] = mixc(colors[k], shade(self.dirt, grain), road * 0.6);
++                colors[k] = mixc(colors[k], shade(self.dirt, grain), road * 0.35);
+                 heights[k] -= road * 0.035;
+             }
+         }
+@@ -304,27 +304,25 @@ impl Terrain {
+     pub fn road_mesh(&self, road: &[Vec2]) -> Mesh {
+         use bevy::asset::RenderAssetUsages;
+         use bevy::mesh::{Indices, PrimitiveTopology};
+-        let across: [(f32, f32); 6] = [(-0.5, 0.0), (-0.36, 0.85), (-0.12, 1.0), (0.12, 1.0), (0.36, 0.85), (0.5, 0.0)];
++        let fine: Vec<Vec2> = road.windows(2).flat_map(|p| [p[0], p[0].lerp(p[1], 0.33), p[0].lerp(p[1], 0.67)]).chain(road.last().copied()).collect();
++        let road = &fine[..];
++        let across: Vec<f32> = (0..17).map(|k| (k as f32 / 16.0 - 0.5) * 1.24).collect();
+         let (mut pos, mut nrm, mut col, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+         let n = road.len();
+         for i in 0..n {
+-            let prev = road[i.saturating_sub(1)];
+-            let next = road[(i + 1).min(n - 1)];
+-            let t = (next - prev).normalize_or(Vec2::X);
++            let t = (road[(i + 1).min(n - 1)] - road[i.saturating_sub(1)]).normalize_or(Vec2::X);
+             let side = Vec2::new(-t.y, t.x);
+-            let p = road[i];
+-            let width = 1.0 + 0.16 * (fbm(p.x * 0.9, p.y * 0.9, 41) - 0.5) * 2.0;
+-            for (k, &(o, a)) in across.iter().enumerate() {
+-                let q = p + side * o * width;
+-                let y = self.height(q.x, q.y) + 0.03;
+-                pos.push([q.x, y, q.y]);
++            for &o in &across {
++                let q = road[i] + side * o;
++                pos.push([q.x, self.height(q.x, q.y) + 0.03, q.y]);
+                 nrm.push([0.0, 1.0, 0.0]);
+-                uv.push([q.x * 0.35, q.y * 0.35]);
+-                let grain = 0.86 + 0.24 * fbm(q.x * 2.5, q.y * 2.5, 17);
+-                // Worn, lighter tracks a little off-center.
+-                let rut = if k == 2 || k == 3 { 1.06 } else { 1.0 };
+-                let edge_mix = if a < 0.5 { 0.6 } else { 0.0 };
+-                let c = shade(mixc(self.dirt, self.dirt_edge, edge_mix), grain * rut);
++                uv.push([q.x * 0.3, q.y * 0.3]);
++                // Grass bites into the edge in tongues of all sizes.
++                let edge = 0.44 + 0.20 * (fbm(q.x * 1.6, q.y * 1.6, 41) - 0.5) + 0.26 * (fbm(q.x * 5.0, q.y * 5.0, 43) - 0.5);
++                let a = 1.0 - smoothstep(edge - 0.05, edge + 0.05, o.abs());
++                let rut = 1.0 + 0.10 * (1.0 - ((o.abs() - 0.17) / 0.10).powi(2)).max(0.0);
++                let rim = smoothstep(edge - 0.20, edge, o.abs());
++                let c = shade(mixc(self.dirt, self.dirt_edge, rim * 0.55), (0.80 + 0.36 * fbm(q.x * 2.5, q.y * 2.5, 17)) * rut);
+                 col.push([c[0], c[1], c[2], a]);
+             }
+         }
+diff --git a/src/theme.rs b/src/theme.rs
+index 23035ad..b99b16a 100644
+--- a/src/theme.rs
++++ b/src/theme.rs
+@@ -118,9 +118,9 @@ pub fn theme(name: &str) -> Theme {
+             rock: [0.5, 0.49, 0.46],
+             mud: [0.28, 0.24, 0.16],
+             water: [0.12, 0.3, 0.38, 0.82],
+-            sun: [1.0, 0.95, 0.82],
+-            sun_lux: 9000.0,
+-            sun_angle: (42.0, 220.0),
++            sun: [1.0, 0.92, 0.76],
++            sun_lux: 11500.0,
++            sun_angle: (40.0, 295.0),
+             ambient: [0.75, 0.85, 1.0],
+             ambient_brightness: 160.0,
+             fog: [0.6, 0.7, 0.75],
+diff --git a/src/view.rs b/src/view.rs
+index 8753349..5e83102 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -96,12 +96,19 @@ pub struct Gfx {
+     road: Handle<StandardMaterial>,
+     metals: Vec<Handle<StandardMaterial>>,
+     eye: Handle<StandardMaterial>,
++    storm: (Handle<Mesh>, Handle<Mesh>, Handle<Mesh>, Handle<Mesh>, Vec<Handle<Mesh>>),
++    copper: Handle<StandardMaterial>,
++    storm_glow: (Handle<StandardMaterial>, Handle<StandardMaterial>),
++    grass: Handle<StandardMaterial>,
+     by_color: HashMap<(u32, u8), Handle<StandardMaterial>>,
+ }
+ 
+ impl Gfx {
+     pub fn new(meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Gfx {
+-        let detail = images.add(crate::env::ground_detail());
++        use crate::look::{paint, Paint};
++        let (grass, dirt, stone) = (images.add(paint(Paint::Grass)), images.add(paint(Paint::Dirt)), images.add(paint(Paint::Stone)));
++        let st = crate::look::stormheart();
++        let storm = (meshes.add(st.base), meshes.add(st.cage), meshes.add(st.shards), meshes.add(st.core), st.bolts.into_iter().map(|b| meshes.add(b)).collect::<Vec<_>>());
+         let gems = ["Ruby", "Sapphire", "Emerald", "Topaz", "Amethyst", "Diamond"].iter().map(|n| meshes.add(mesh::gem(n))).collect();
+         let boulders = (0..6).map(|s| meshes.add(mesh::boulder(s * 13 + 1, [0.5, 0.48, 0.45]))).collect();
+         let cp = mesh::creature_parts();
+@@ -137,10 +144,17 @@ impl Gfx {
+                 meshes.add(cp.leg),
+                 meshes.add(cp.horn),
+             ],
+-            matte: mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.92, ..default() }),
++            storm,
++            storm_glow: (
++                mats.add(StandardMaterial { base_color: Color::BLACK, emissive: LinearRgba::rgb(20.0, 12.5, 2.2), ..default() }),
++                mats.add(StandardMaterial { base_color: Color::BLACK, emissive: LinearRgba::rgb(22.0, 19.0, 11.0), ..default() }),
++            ),
++            copper: mats.add(StandardMaterial { base_color: Color::WHITE, metallic: 0.85, perceptual_roughness: 0.42, ..default() }),
++            grass: mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, reflectance: 0.15, cull_mode: None, ..default() }),
++            matte: mats.add(StandardMaterial { base_color: Color::linear_rgb(1.25, 1.25, 1.25), base_color_texture: Some(stone.clone()), perceptual_roughness: 0.9, reflectance: 0.25, ..default() }),
+             road: mats.add(StandardMaterial {
+                 base_color: Color::linear_rgb(1.2, 1.2, 1.2),
+-                base_color_texture: Some(detail.clone()),
++                base_color_texture: Some(dirt),
+                 perceptual_roughness: 0.95,
+                 reflectance: 0.2,
+                 alpha_mode: AlphaMode::Blend,
+@@ -149,7 +163,7 @@ impl Gfx {
+             }),
+             ground: mats.add(StandardMaterial {
+                 base_color: Color::linear_rgb(1.2, 1.2, 1.2),
+-                base_color_texture: Some(detail),
++                base_color_texture: Some(grass),
+                 perceptual_roughness: 0.95,
+                 reflectance: 0.2,
+                 ..default()
+@@ -180,9 +194,9 @@ impl Gfx {
+                     0 => StandardMaterial {
+                         // Deeper, more saturated body color; the shine comes from reflections.
+                         base_color: Color::linear_rgb(l.red.powf(1.5), l.green.powf(1.5), l.blue.powf(1.5)),
+-                        perceptual_roughness: 0.12,
+-                        reflectance: 0.3,
+-                        emissive: LinearRgba::rgb(l.red * glow, l.green * glow, l.blue * glow),
++                        perceptual_roughness: 0.08,
++                        reflectance: 0.75,
++                        emissive: LinearRgba::rgb(l.red * glow, l.green * glow, l.blue * glow) * 0.3,
+                         ..default()
+                     },
+                     // Creature skin.
+@@ -336,6 +350,9 @@ pub fn build_map(
+     commands.spawn((Mesh3d(meshes.add(terrain.road_mesh(&road))), MeshMaterial3d(gfx.road.clone()), Transform::default(), NotShadowCaster, Board));
+     commands.spawn((Mesh3d(tmesh.clone()), MeshMaterial3d(gfx.ground.clone()), Transform::default(), TerrainMesh, Board));
+ 
++    if !crate::look::off("grass") {
++    commands.spawn((Mesh3d(meshes.add(crate::look::dressing(&terrain, g.map.w as f32, g.map.h as f32, &road, th.ground, th.ground_alt))), MeshMaterial3d(gfx.grass.clone()), Transform::default(), NotShadowCaster, Board));
++    }
+     if terrain.water {
+         let (w, h) = (g.map.w as f32, g.map.h as f32);
+         let wc = th.water;
+@@ -389,6 +406,7 @@ pub fn build_map(
+             rig.dist = f[2];
+             rig.pitch = f[3].to_radians();
+             rig.yaw = f[4].to_radians();
++            rig.manual = true;
+         }
+     }
+ 
+@@ -1416,6 +1434,23 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
+                         }
+                     });
+                 }
++                Kind::Special(sp) if g.bal.specials[sp].name == "Stormheart" => {
++                    let (base, cage, shards, core, bolts) = gfx.storm.clone();
++                    let (glow, hot) = gfx.storm_glow.clone();
++                    root.with_children(|p| {
++                        p.spawn((Mesh3d(base), MeshMaterial3d(gfx.matte.clone()), Transform::default()));
++                        p.spawn((Mesh3d(cage), MeshMaterial3d(gfx.copper.clone()), Transform::default()));
++                        let y = crate::look::HEART_Y;
++                        p.spawn((Transform::from_xyz(0.0, y, 0.0), Visibility::default(), Spin(0.35), Bob { base: y, amp: 0.025, speed: 1.3, phase })).with_children(|h| {
++                            h.spawn((Mesh3d(shards), MeshMaterial3d(gfx.matte.clone())));
++                            h.spawn((Mesh3d(core), MeshMaterial3d(glow), NotShadowCaster));
++                        });
++                        for (i, b) in bolts.into_iter().enumerate() {
++                            p.spawn((Mesh3d(b), MeshMaterial3d(hot.clone()), NotShadowCaster, crate::look::Spark(cx * 40 + cy * 7 + i as i32)));
++                        }
++                        p.spawn((PointLight { color: Color::srgb(1.0, 0.85, 0.5), intensity: 70_000.0, range: 3.5, ..default() }, Transform::from_xyz(0.0, 1.0, 0.0)));
++                    });
++                }
+                 Kind::Special(sp) => {
+                     let level = t.rank;
+                     let ascended = g.bal.specials[sp].ascended;
+@@ -1886,6 +1921,9 @@ pub fn path_dots(
+     mut mats: ResMut<Assets<StandardMaterial>>,
+     mut dots: Query<(&mut Transform, &mut Visibility), With<PathDot>>,
+ ) {
++    if crate::corner() {
++        return;
++    }
+     let sim = &mut *sim;
+     // A watched rival thinking for a moment: leave the dots as they are.
+     let g = match sim.watch {

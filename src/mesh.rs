@@ -8,6 +8,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
+use crate::solid;
+
 pub fn hash(x: i32, y: i32, seed: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ seed.wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
@@ -34,6 +36,9 @@ pub fn mixc(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
 }
 
+/// Repeats of the ground's painted texture per world unit.
+pub const GROUND_UV: f32 = 0.2;
+
 /// Flat-shaded triangle soup builder.
 #[derive(Default)]
 pub struct Mb {
@@ -43,6 +48,15 @@ pub struct Mb {
 }
 
 impl Mb {
+    /// Triangle with its own normal and color at each corner.
+    pub fn tri_n(&mut self, p: [Vec3; 3], n: [Vec3; 3], c: [[f32; 4]; 3]) {
+        for i in 0..3 {
+            self.p.push(p[i].to_array());
+            self.n.push(n[i].normalize_or(Vec3::Y).to_array());
+            self.c.push(c[i]);
+        }
+    }
+
     pub fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, col: [f32; 4]) {
         let n = (b - a).cross(c - a).normalize_or_zero();
         for v in [a, b, c] {
@@ -78,10 +92,18 @@ impl Mb {
     }
 
     pub fn build(self) -> Mesh {
+        // The painted texture is projected along each triangle's main axis.
+        let mut uv = Vec::with_capacity(self.p.len());
+        for t in self.p.chunks_exact(3) {
+            let v = [Vec3::from(t[0]), Vec3::from(t[1]), Vec3::from(t[2])];
+            let n = (v[1] - v[0]).cross(v[2] - v[0]).abs();
+            uv.extend(v.map(|q| if n.y >= n.x && n.y >= n.z { [q.x, q.z] } else if n.x >= n.z { [q.z, q.y] } else { [q.x, q.y] }));
+        }
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.p)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.n)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.c)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
     }
 
     /// A tapered n-sided prism from `a` to `b` (trunks, crystals, legs). `tip` > 0 adds a
@@ -387,13 +409,13 @@ pub fn special_base() -> Mesh {
 }
 
 /// A lumpy boulder (the rocks left by unkept gems, cliff stones).
-pub fn boulder(seed: u32, col: [f32; 3]) -> Mesh {
+pub fn boulder(seed: u32, col: [f32; 3], cap: [f32; 3]) -> Mesh {
     let mut mb = Mb::default();
-    let c = lin(col);
-    mb.blob(Vec3::new(0.0, 0.16, 0.0), Vec3::new(0.42, 0.32, 0.4), 0.22, c, seed);
+    let (c, cap) = (lin(col), lin(cap));
+    solid::rock(&mut mb, Vec3::new(0.0, 0.16, 0.0), Vec3::new(0.40, 0.35, 0.38), c, cap, 0.75, seed);
     // A smaller stone leaning on it.
     let a = rnd(1, 1, seed) * TAU;
-    mb.blob(Vec3::new(a.cos() * 0.3, 0.08, a.sin() * 0.3), Vec3::new(0.17, 0.14, 0.17), 0.25, shade(c, 0.9), seed + 7);
+    solid::rock(&mut mb, Vec3::new(a.cos() * 0.32, 0.07, a.sin() * 0.32), Vec3::new(0.19, 0.16, 0.18), shade(c, 0.95), cap, 0.4, seed + 7);
     mb.build()
 }
 
@@ -446,7 +468,7 @@ pub fn tree(kind: TreeKind, seed: u32) -> Mesh {
                 let c = Vec3::new(a.cos() * d, h + 0.2 * s + rnd(i, 2, seed) * 0.4 * s, a.sin() * d);
                 let r = (0.55 - 0.08 * i as f32) * s;
                 let tint = 0.85 + 0.3 * rnd(i, 3, seed);
-                mb.blob(c, Vec3::new(r, r * 0.85, r), 0.18, shade(leaf, tint), seed * 7 + i as u32);
+                solid::leaves(&mut mb, c, Vec3::new(r, r * 0.85, r) * 1.12, shade(leaf, tint), if i == 0 { 13 } else { 10 }, seed * 7 + i as u32);
             }
         }
         TreeKind::Pine { snowy } => {
@@ -502,6 +524,27 @@ pub fn tree(kind: TreeKind, seed: u32) -> Mesh {
     mb.build()
 }
 
+/// A tree far beyond the board, in the mist: a few dozen triangles.
+pub fn far_tree(kind: TreeKind, seed: u32) -> Mesh {
+    let s = 0.8 + 0.5 * rnd(0, 0, seed);
+    let bark = lin([0.28, 0.22, 0.17]);
+    let mut mb = Mb::default();
+    match kind {
+        TreeKind::Broadleaf(leaf) => {
+            mb.prism(Vec3::ZERO, Vec3::Y * 1.1 * s, 0.12 * s, 0.09 * s, 4, 0.0, bark, seed);
+            solid::leaves(&mut mb, Vec3::Y * 1.45 * s, Vec3::new(0.82, 0.72, 0.82) * s, lin(leaf), 11, seed);
+        }
+        TreeKind::Pine { snowy } => {
+            let col = lin(if snowy { [0.20, 0.33, 0.28] } else { [0.16, 0.32, 0.18] });
+            let top = if snowy { lin([0.86, 0.90, 0.95]) } else { shade(col, 1.15) };
+            mb.prism(Vec3::Y * 0.3 * s, Vec3::Y * 0.31 * s, 0.75 * s, 0.75 * s, 6, 1.0 * s, col, seed);
+            mb.prism(Vec3::Y * 1.0 * s, Vec3::Y * 1.01 * s, 0.56 * s, 0.56 * s, 6, 1.0 * s, top, seed + 1);
+        }
+        TreeKind::Dead | TreeKind::Reeds => return tree(TreeKind::Dead, seed),
+    }
+    mb.build()
+}
+
 /// A small tuft or bush for ground cover.
 pub fn bush(col: [f32; 3], seed: u32) -> Mesh {
     let mut mb = Mb::default();
@@ -509,7 +552,7 @@ pub fn bush(col: [f32; 3], seed: u32) -> Mesh {
     for i in 0..3 {
         let a = rnd(i, 1, seed) * TAU;
         let p = Vec3::new(a.cos() * 0.15, 0.08, a.sin() * 0.15);
-        mb.blob(p, Vec3::new(0.2, 0.16, 0.2), 0.2, shade(c, 0.85 + 0.25 * rnd(i, 2, seed)), seed + i as u32);
+        solid::leaves(&mut mb, p, Vec3::new(0.22, 0.18, 0.22), shade(c, 0.85 + 0.25 * rnd(i, 2, seed)), 12, seed + i as u32);
     }
     mb.build()
 }
@@ -559,11 +602,34 @@ pub fn grid_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, colors: Vec<[
             idx.extend([i, i + n, i + 1, i + 1, i + n, i + n + 1]);
         }
     }
-    let uvs: Vec<[f32; 2]> = positions.iter().map(|p| [p[0] * 0.35, p[2] * 0.35]).collect();
+    let uvs: Vec<[f32; 2]> = positions.iter().map(|p| [p[0] * GROUND_UV, p[2] * GROUND_UV]).collect();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_indices(Indices::U32(idx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+
+    /// Trees, bushes and rocks: every corner is a real place with a real direction.
+    #[test]
+    fn every_prop_is_finite() {
+        let kinds = [TreeKind::Broadleaf([0.3, 0.5, 0.2]), TreeKind::Pine { snowy: true }, TreeKind::Pine { snowy: false }, TreeKind::Dead, TreeKind::Reeds];
+        for seed in 0..60 {
+            let mut all = vec![bush([0.3, 0.45, 0.2], seed), boulder(seed, [0.5; 3], [0.3, 0.4, 0.1])];
+            all.extend(kinds.iter().flat_map(|&k| [tree(k, seed), far_tree(k, seed)]));
+            for m in all {
+                assert!(m.count_vertices() > 0);
+                for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+                    let Some(VertexAttributeValues::Float32x3(v)) = m.attribute(a) else { panic!("no attribute") };
+                    assert!(v.iter().flatten().all(|x| x.is_finite()), "seed {seed}");
+                }
+            }
+        }
+    }
 }

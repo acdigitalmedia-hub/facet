@@ -11,7 +11,11 @@ use crate::theme::Theme;
 /// World units of scenery beyond each board edge.
 pub const MARGIN: f32 = 16.0;
 /// Vertices per grid cell.
-const RES: usize = 4;
+const RES: usize = 5;
+/// World units of land beyond each board edge before it stops, far inside the mist.
+pub const FAR: f32 = 170.0;
+/// Grid spacing of the far land.
+const COARSE: f32 = 4.0;
 /// Height of the water surface (below the board's ground level).
 pub const WATER_Y: f32 = -0.14;
 
@@ -42,7 +46,67 @@ pub fn fbm(x: f32, y: f32, seed: u32) -> f32 {
     sum / norm
 }
 
+/// Signed distance to the walls (cliffs or lakes) of a map, with rounded corners: negative
+/// inside. Only for looks; what blocks building is still the cells.
+pub struct Shore {
+    w: i32,
+    h: i32,
+    wall: Vec<bool>,
+}
+
+impl Shore {
+    pub fn new(map: &MapDef) -> Shore {
+        Shore { w: map.w, h: map.h, wall: (0..map.w * map.h).map(|i| map.is_wall(i % map.w, i / map.w)).collect() }
+    }
+
+    fn is(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && x < self.w && y < self.h && self.wall[(y * self.w + x) as usize]
+    }
+
+    fn sharp(&self, x: f32, z: f32) -> f32 {
+        let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+        let inside = self.is(cx, cz);
+        let mut best = 2.0f32;
+        for j in -2..=2 {
+            for i in -2..=2 {
+                if self.is(cx + i, cz + j) != inside {
+                    let (x0, z0) = ((cx + i) as f32, (cz + j) as f32);
+                    let (dx, dz) = ((x0 - x).max(x - x0 - 1.0).max(0.0), (z0 - z).max(z - z0 - 1.0).max(0.0));
+                    best = best.min((dx * dx + dz * dz).sqrt());
+                }
+            }
+        }
+        if inside { -best } else { best }
+    }
+
+    pub fn at(&self, x: f32, z: f32) -> f32 {
+        const R: f32 = 0.42;
+        let ring: f32 = (0..8).map(|k| { let a = k as f32 * std::f32::consts::FRAC_PI_4; self.sharp(x + R * a.cos(), z + R * a.sin()) }).sum();
+        // A wandering line, not a ruler's edge.
+        let wander = (fbm(x * 0.75, z * 0.75, 91) - 0.5) * 0.62;
+        (self.sharp(x, z) * 2.0 + ring) / 10.0 + wander
+    }
+}
+
+/// How far a point lies outside a `w` × `h` board.
+fn outside(x: f32, z: f32, w: f32, h: f32) -> f32 {
+    let (dx, dz) = ((-x).max(x - w).max(0.0), (-z).max(z - h).max(0.0));
+    (dx * dx + dz * dz).sqrt()
+}
+
+/// Ground height before walls: nearly flat on the board, then hills that grow towards the mist.
+/// The camera can turn all the way round, so on every side they stay under its line of sight.
+pub fn hill(x: f32, z: f32, w: f32, h: f32, seed: u32) -> f32 {
+    let out = outside(x, z, w, h);
+    let n = fbm(x * 0.12, z * 0.12, seed);
+    let rise = smoothstep(0.8, 11.0, out) * (0.4 + n * 3.0 + fbm(x * 0.3, z * 0.3, seed + 20) * 0.9)
+        + smoothstep(12.0, 75.0, out) * fbm(x * 0.022, z * 0.022, seed + 21) * 24.0;
+    (n - 0.5) * 0.1 + (fbm(x * 0.9, z * 0.9, seed + 10) - 0.5) * 0.03 + rise
+}
+
 pub struct Terrain {
+    seed: u32,
+    far: [[f32; 4]; 2],
     nx: usize,
     nz: usize,
     heights: Vec<f32>,
@@ -51,7 +115,6 @@ pub struct Terrain {
     h: f32,
     dirt: [f32; 4],
     dirt_edge: [f32; 4],
-    pub water: bool,
 }
 
 impl Terrain {
@@ -64,7 +127,10 @@ impl Terrain {
         let nx = ((w + 2.0 * MARGIN) as usize) * RES + 1;
         let nz = ((h + 2.0 * MARGIN) as usize) * RES + 1;
         let water = map.wall_style == "water";
+        let seed = map.name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
         let mut t = Terrain {
+            seed,
+            far: [lin(th.hill), shade(lin(th.hill), 0.72)],
             nx,
             nz,
             heights: vec![0.0; nx * nz],
@@ -73,51 +139,36 @@ impl Terrain {
             h,
             dirt: lin(th.dirt),
             dirt_edge: lin(th.dirt_edge),
-            water,
         };
-        let seed = map.name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-        let wall = |x: f32, z: f32| x >= 0.0 && z >= 0.0 && x < w && z < h && map.is_wall(x.floor() as i32, z.floor() as i32);
-        let (ground, alt, hill, rock, mud) = (lin(th.ground), lin(th.ground_alt), lin(th.hill), lin(th.rock), lin(th.mud));
+        let shore = (!map.walls.is_empty()).then(|| Shore::new(map));
+        let (ground, alt, accent, rock, mud) = (lin(th.ground), lin(th.ground_alt), lin(th.accent), lin(th.rock), lin(th.mud));
 
         for j in 0..nz {
             for i in 0..nx {
                 let (x, z) = t.pos(i, j);
-                // Distance outside the board rectangle.
-                let dx = (-x).max(x - w).max(0.0);
-                let dz = (-z).max(z - h).max(0.0);
-                let out = (dx * dx + dz * dz).sqrt();
-                let n = fbm(x * 0.12, z * 0.12, seed);
+                let out = outside(x, z, w, h);
                 let detail = fbm(x * 0.9, z * 0.9, seed + 10);
-                let mut y = (n - 0.5) * 0.1 + (detail - 0.5) * 0.03;
-                let hill_t = smoothstep(0.8, 9.0, out);
-                y += hill_t * (0.6 + n * 3.8 + fbm(x * 0.3, z * 0.3, seed + 20) * 1.2);
+                let mut y = hill(x, z, w, h, seed);
 
-                // Wall coverage, softened over about a cell.
-                let mut cov = 0.0;
-                let spread = if water { 0.38 } else { 0.22 };
-                if !map.walls.is_empty() {
-                    let mut hits = 0;
-                    for a in -2..=2 {
-                        for b in -2..=2 {
-                            if wall(x + a as f32 * spread, z + b as f32 * spread) {
-                                hits += 1;
-                            }
-                        }
+                // Broad patches with brushed edges, smaller ones inside them, and light on the
+                // rises: the ground has to hold up from the normal play distance too.
+                let ragged = (fbm(x * 1.4, z * 1.4, seed + 6) - 0.5) * 0.22;
+                let mut col = mixc(ground, alt, smoothstep(0.44, 0.58, fbm(x * 0.22, z * 0.22, seed + 5) + ragged));
+                col = mixc(col, accent, 0.8 * smoothstep(0.55, 0.66, fbm(x * 0.4 + 31.0, z * 0.4, seed + 7) + ragged));
+                col = shade(col, 0.80 + 0.40 * detail);
+                col = mixc(col, t.far_color(x, z), smoothstep(3.0, 14.0, out));
+                if let Some(s) = shore.as_ref().filter(|_| out < 2.0).map(|s| s.at(x, z)) {
+                    if water {
+                        // A bank that dips to the waterline, then a bed that keeps falling.
+                        y -= 0.16 * smoothstep(0.42, 0.0, s) + 0.62 * smoothstep(0.0, 0.9, -s);
+                        col = mixc(col, mud, 0.9 * smoothstep(0.42 + ragged, 0.05, s));
+                    } else {
+                        let up = smoothstep(0.22, -0.22, s);
+                        y += up * (0.9 + fbm(x * 0.7, z * 0.7, seed + 30) * 0.9);
+                        col = mixc(col, shade(rock, 0.75 + 0.4 * detail), smoothstep(0.3, 0.05, s));
+                        // Darker where the ground meets the cliff.
+                        col = shade(col, 1.0 - 0.45 * smoothstep(0.55, 0.2, s) * smoothstep(-0.25, 0.1, s));
                     }
-                    cov = hits as f32 / 25.0;
-                }
-
-                let grain = 0.9 + 0.18 * detail;
-                let mut col = shade(mixc(ground, alt, smoothstep(0.35, 0.7, fbm(x * 0.25, z * 0.25, seed + 5))), grain);
-                col = mixc(col, hill, hill_t);
-                if water {
-                    let deep = smoothstep(0.25, 0.8, cov);
-                    y -= deep * 0.65;
-                    col = mixc(col, mud, smoothstep(0.0, 0.35, cov));
-                } else if cov > 0.0 {
-                    let up = smoothstep(0.4, 0.8, cov);
-                    y += up * (0.9 + fbm(x * 0.7, z * 0.7, seed + 30) * 0.9);
-                    col = mixc(col, shade(rock, 0.85 + 0.3 * detail), smoothstep(0.3, 0.6, cov));
                 }
                 let k = j * nx + i;
                 t.heights[k] = y;
@@ -147,6 +198,38 @@ impl Terrain {
         let a = hgt(i, j) + (hgt(i + 1, j) - hgt(i, j)) * u;
         let b = hgt(i, j + 1) + (hgt(i + 1, j + 1) - hgt(i, j + 1)) * u;
         a + (b - a) * v
+    }
+
+    /// Ground height anywhere, also far beyond the board.
+    pub fn ground(&self, x: f32, z: f32) -> f32 {
+        if outside(x, z, self.w, self.h) < MARGIN - 0.5 { self.height(x, z) } else { hill(x, z, self.w, self.h, self.seed) }
+    }
+
+    fn far_color(&self, x: f32, z: f32) -> [f32; 4] {
+        shade(mixc(self.far[0], self.far[1], smoothstep(0.42, 0.58, fbm(x * 0.09, z * 0.09, self.seed + 40))), 0.85 + 0.3 * fbm(x * 0.5, z * 0.5, self.seed + 41))
+    }
+
+    /// The hills beyond the detailed ground: a coarse grid with a hole in the middle, tucked
+    /// just under the ground's edge.
+    pub fn far_mesh(&self) -> Mesh {
+        let (nx, nz) = (((self.w + 2.0 * FAR) / COARSE).ceil() as usize + 1, ((self.h + 2.0 * FAR) / COARSE).ceil() as usize + 1);
+        let at = |i: usize, j: usize| (i as f32 * COARSE - FAR, j as f32 * COARSE - FAR);
+        let hgt = |x: f32, z: f32| hill(x, z, self.w, self.h, self.seed);
+        let inner = |x: f32, z: f32, m: f32| x > -m && z > -m && x < self.w + m && z < self.h + m;
+        let (mut pos, mut nrm, mut col) = (Vec::new(), Vec::new(), Vec::new());
+        for j in 0..nz {
+            for i in 0..nx {
+                let (x, z) = at(i, j);
+                pos.push([x, hgt(x, z) - if inner(x, z, MARGIN) { 0.35 } else { 0.0 }, z]);
+                nrm.push(Vec3::new(hgt(x - 1.5, z) - hgt(x + 1.5, z), 3.0, hgt(x, z - 1.5) - hgt(x, z + 1.5)).normalize().to_array());
+                col.push(self.far_color(x, z));
+            }
+        }
+        let mut mesh = grid_mesh(pos, nrm, col, nx, nz);
+        if let Some(bevy::mesh::Indices::U32(idx)) = mesh.indices_mut() {
+            *idx = idx.chunks_exact(3).filter(|t| !t.iter().all(|&k| { let (x, z) = at(k as usize % nx, k as usize / nx); inner(x, z, MARGIN - COARSE) })).flatten().copied().collect();
+        }
+        mesh
     }
 
     /// The ground mesh with a dirt road worn along `route`.
@@ -183,7 +266,7 @@ impl Terrain {
                 let k = j * nx + i;
                 let grain = 0.88 + 0.2 * fbm(x * 3.0, z * 3.0, 7);
                 colors[k] = mixc(colors[k], self.dirt_edge, edge * 0.55);
-                colors[k] = mixc(colors[k], shade(self.dirt, grain), road * 0.6);
+                colors[k] = mixc(colors[k], shade(self.dirt, grain), road * 0.35);
                 heights[k] -= road * 0.035;
             }
         }
@@ -304,27 +387,26 @@ impl Terrain {
     pub fn road_mesh(&self, road: &[Vec2]) -> Mesh {
         use bevy::asset::RenderAssetUsages;
         use bevy::mesh::{Indices, PrimitiveTopology};
-        let across: [(f32, f32); 6] = [(-0.5, 0.0), (-0.36, 0.85), (-0.12, 1.0), (0.12, 1.0), (0.36, 0.85), (0.5, 0.0)];
+        // Closer steps than the road's own points, so its edges can be ragged.
+        let fine: Vec<Vec2> = road.windows(2).flat_map(|p| [p[0], p[0].lerp(p[1], 0.33), p[0].lerp(p[1], 0.67)]).chain(road.last().copied()).collect();
+        let road = &fine[..];
+        let across: Vec<f32> = (0..17).map(|k| (k as f32 / 16.0 - 0.5) * 1.24).collect();
         let (mut pos, mut nrm, mut col, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let n = road.len();
         for i in 0..n {
-            let prev = road[i.saturating_sub(1)];
-            let next = road[(i + 1).min(n - 1)];
-            let t = (next - prev).normalize_or(Vec2::X);
+            let t = (road[(i + 1).min(n - 1)] - road[i.saturating_sub(1)]).normalize_or(Vec2::X);
             let side = Vec2::new(-t.y, t.x);
-            let p = road[i];
-            let width = 1.0 + 0.16 * (fbm(p.x * 0.9, p.y * 0.9, 41) - 0.5) * 2.0;
-            for (k, &(o, a)) in across.iter().enumerate() {
-                let q = p + side * o * width;
-                let y = self.height(q.x, q.y) + 0.03;
-                pos.push([q.x, y, q.y]);
+            for &o in &across {
+                let q = road[i] + side * o;
+                pos.push([q.x, self.height(q.x, q.y) + 0.03, q.y]);
                 nrm.push([0.0, 1.0, 0.0]);
-                uv.push([q.x * 0.35, q.y * 0.35]);
-                let grain = 0.86 + 0.24 * fbm(q.x * 2.5, q.y * 2.5, 17);
-                // Worn, lighter tracks a little off-center.
-                let rut = if k == 2 || k == 3 { 1.06 } else { 1.0 };
-                let edge_mix = if a < 0.5 { 0.6 } else { 0.0 };
-                let c = shade(mixc(self.dirt, self.dirt_edge, edge_mix), grain * rut);
+                uv.push([q.x * 0.3, q.y * 0.3]);
+                // Grass bites into the edge in tongues of all sizes.
+                let edge = 0.44 + 0.20 * (fbm(q.x * 1.6, q.y * 1.6, 41) - 0.5) + 0.26 * (fbm(q.x * 5.0, q.y * 5.0, 43) - 0.5);
+                let a = 1.0 - smoothstep(edge - 0.05, edge + 0.05, o.abs());
+                let rut = 1.0 + 0.10 * (1.0 - ((o.abs() - 0.17) / 0.10).powi(2)).max(0.0);
+                let rim = smoothstep(edge - 0.20, edge, o.abs());
+                let c = shade(mixc(self.dirt, self.dirt_edge, rim * 0.55), (0.80 + 0.36 * fbm(q.x * 2.5, q.y * 2.5, 17)) * rut);
                 col.push([c[0], c[1], c[2], a]);
             }
         }
@@ -348,5 +430,62 @@ impl Terrain {
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rounded shore still tells the truth about the cells.
+    #[test]
+    fn shore_matches_the_cells() {
+        for map in MapDef::load_all().0 {
+            let s = Shore::new(&map);
+            for y in 0..map.h {
+                for x in 0..map.w {
+                    let d = s.at(x as f32 + 0.5, y as f32 + 0.5);
+                    assert_eq!(d < 0.0, map.is_wall(x, y), "{} cell {x},{y}: {d}", map.name);
+                }
+            }
+        }
+    }
+
+    /// Custom maps: the smallest and the largest, walled all along the border.
+    #[test]
+    fn shore_handles_border_walls() {
+        for size in [15, 51] {
+            for style in ["rock", "water"] {
+                let mut map = MapDef::load_all().0.remove(0);
+                (map.w, map.h, map.wall_style) = (size, size, style.into());
+                map.waypoints = vec![(2, 2), (size - 3, size - 3)];
+                map.walls = vec![[0, 0, size, 1], [0, size - 1, size, 1], [0, 0, 1, size], [size - 1, 0, 1, size]];
+                let th = crate::theme::theme("ash");
+                let t = Terrain::new(&map, &th);
+                assert!(t.heights.iter().all(|y| y.is_finite()));
+                assert!(t.far_mesh().indices().is_some_and(|i| i.len() > 1000));
+                assert_eq!(crate::water::mesh(&map, &th).is_some(), style == "water");
+                // Building ground stays level right beside the wall.
+                assert!(t.height(1.9, size as f32 / 2.0).abs() < 0.2);
+            }
+        }
+    }
+
+    /// Whichever way the camera is turned, no hill rises into its lowest line of sight.
+    #[test]
+    fn hills_stay_under_the_camera() {
+        for map in MapDef::load_all().0 {
+            let seed = map.name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+            let (w, h) = (map.w as f32, map.h as f32);
+            for i in 0..=60 {
+                for o in 3..90 {
+                    let (f, out) = (i as f32 / 60.0, o as f32);
+                    for (x, z) in [(w * f, h + out), (w * f, -out), (-out, h * f), (w + out, h * f)] {
+                        let y = hill(x, z, w, h, seed);
+                        assert!(y < 0.35f32.tan() * out, "{}: {y:.1} high, {out} away at {x:.0},{z:.0}", map.name);
+                    }
+                }
+            }
+        }
     }
 }

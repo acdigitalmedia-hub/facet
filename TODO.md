@@ -375,3 +375,9 @@ wave lasts seconds).
 - [ ] Playtest v0.1.17: board readability (gems vs rocks, framing on the ultrawide and the
       Deck), Auto interface size, the new tips, and the three new specials
 - v0.1.17: readable board, Auto interface size, gentler first minutes, three new specials.
+
+## 28. Light and world (2026-12-26)
+Part 1 of 5 of the new look (then special towers, gems and effects, enemies, sound).
+- [x] Side light, painted ground, new rocks, trees and cliffs, natural lakes, soft mist, hills and
+      woods all round (design and timings in docs/superpowers/specs)
+- [ ] Playtest on the PC (ultrawide) and the Deck; time the Deck with `FACET3D_FRAMES=1`

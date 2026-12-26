@@ -1,10 +1,20 @@
 //! Per-map look: ground colors, lighting, fog and vegetation.
 
+use crate::dressing::Growth;
 use crate::mesh::TreeKind;
+use crate::paint::Paint;
 
 pub struct Theme {
     pub ground: [f32; 3],
     pub ground_alt: [f32; 3],
+    /// Smaller patches that break up the ground.
+    pub accent: [f32; 3],
+    pub paint: Paint,
+    pub growth: Growth,
+    /// What lies on top of the rocks: moss, leaves, soot or snow.
+    pub cap: [f32; 3],
+    /// Lakes are frozen.
+    pub ice: bool,
     /// Color of hilltops beyond the board.
     pub hill: [f32; 3],
     pub dirt: [f32; 3],
@@ -15,7 +25,8 @@ pub struct Theme {
     pub water: [f32; 4],
     pub sun: [f32; 3],
     pub sun_lux: f32,
-    /// Sun elevation and azimuth in degrees.
+    /// Sun elevation and azimuth in degrees. The camera looks from +Z (azimuth 0), so the sun
+    /// stands to one side and a little on the camera's side: 90 is right, 270 left.
     pub sun_angle: (f32, f32),
     pub ambient: [f32; 3],
     pub ambient_brightness: f32,
@@ -29,8 +40,13 @@ pub struct Theme {
 pub fn theme(name: &str) -> Theme {
     match name {
         "autumn" => Theme {
-            ground: [0.42, 0.34, 0.18],
-            ground_alt: [0.46, 0.3, 0.15],
+            ground: [0.37, 0.35, 0.18],
+            ground_alt: [0.43, 0.31, 0.16],
+            accent: [0.34, 0.24, 0.11],
+            paint: Paint::Litter,
+            growth: Growth { grass: 0.7, tall: 1.0, flowers: 0.0, leaves: 0.8, pebbles: 0.8, mounds: 0.0 },
+            cap: [0.62, 0.30, 0.10],
+            ice: false,
             hill: [0.40, 0.30, 0.15],
             dirt: [0.52, 0.42, 0.30],
             dirt_edge: [0.33, 0.25, 0.15],
@@ -38,8 +54,8 @@ pub fn theme(name: &str) -> Theme {
             mud: [0.25, 0.2, 0.14],
             water: [0.12, 0.22, 0.24, 0.85],
             sun: [1.0, 0.82, 0.6],
-            sun_lux: 9000.0,
-            sun_angle: (32.0, 215.0),
+            sun_lux: 11000.0,
+            sun_angle: (34.0, 287.0),
             ambient: [0.9, 0.75, 0.6],
             ambient_brightness: 152.0,
             fog: [0.55, 0.42, 0.32],
@@ -53,20 +69,25 @@ pub fn theme(name: &str) -> Theme {
             embers: false,
         },
         "ash" => Theme {
-            ground: [0.22, 0.2, 0.2],
-            ground_alt: [0.16, 0.14, 0.14],
-            hill: [0.17, 0.15, 0.15],
-            dirt: [0.36, 0.31, 0.28],
+            ground: [0.33, 0.315, 0.325],
+            ground_alt: [0.25, 0.235, 0.25],
+            accent: [0.31, 0.25, 0.23],
+            paint: Paint::Ash,
+            growth: Growth { grass: 0.25, tall: 0.8, flowers: 0.0, leaves: 0.0, pebbles: 1.0, mounds: 0.0 },
+            cap: [0.43, 0.41, 0.42],
+            ice: false,
+            hill: [0.21, 0.185, 0.185],
+            dirt: [0.45, 0.385, 0.345],
             dirt_edge: [0.15, 0.13, 0.12],
-            rock: [0.34, 0.29, 0.27],
+            rock: [0.45, 0.42, 0.42],
             mud: [0.1, 0.08, 0.08],
             water: [0.9, 0.3, 0.05, 1.0],
-            sun: [1.0, 0.6, 0.42],
-            sun_lux: 5000.0,
-            sun_angle: (28.0, 200.0),
-            ambient: [1.0, 0.5, 0.35],
-            ambient_brightness: 120.0,
-            fog: [0.24, 0.13, 0.1],
+            sun: [1.0, 0.85, 0.72],
+            sun_lux: 10000.0,
+            sun_angle: (36.0, 74.0),
+            ambient: [0.78, 0.74, 0.95],
+            ambient_brightness: 420.0,
+            fog: [0.33, 0.23, 0.21],
             trees: vec![TreeKind::Dead],
             bush: [0.25, 0.22, 0.2],
             embers: true,
@@ -74,6 +95,11 @@ pub fn theme(name: &str) -> Theme {
         "marsh" => Theme {
             ground: [0.24, 0.34, 0.2],
             ground_alt: [0.3, 0.33, 0.18],
+            accent: [0.20, 0.26, 0.13],
+            paint: Paint::Moss,
+            growth: Growth { grass: 1.0, tall: 1.5, flowers: 0.5, leaves: 0.0, pebbles: 0.5, mounds: 0.0 },
+            cap: [0.26, 0.38, 0.14],
+            ice: false,
             hill: [0.22, 0.3, 0.18],
             dirt: [0.4, 0.36, 0.26],
             dirt_edge: [0.2, 0.22, 0.14],
@@ -81,8 +107,8 @@ pub fn theme(name: &str) -> Theme {
             mud: [0.18, 0.17, 0.11],
             water: [0.1, 0.24, 0.26, 0.82],
             sun: [0.95, 0.95, 0.85],
-            sun_lux: 7000.0,
-            sun_angle: (40.0, 160.0),
+            sun_lux: 9000.0,
+            sun_angle: (42.0, 76.0),
             ambient: [0.7, 0.85, 0.8],
             ambient_brightness: 168.0,
             fog: [0.42, 0.5, 0.46],
@@ -93,6 +119,11 @@ pub fn theme(name: &str) -> Theme {
         "snow" => Theme {
             ground: [0.84, 0.87, 0.92],
             ground_alt: [0.74, 0.79, 0.88],
+            accent: [0.68, 0.75, 0.87],
+            paint: Paint::Snow,
+            growth: Growth { grass: 0.07, tall: 1.1, flowers: 0.0, leaves: 0.0, pebbles: 0.12, mounds: 1.0 },
+            cap: [0.90, 0.93, 0.98],
+            ice: true,
             hill: [0.92, 0.94, 0.97],
             dirt: [0.55, 0.52, 0.52],
             dirt_edge: [0.68, 0.7, 0.76],
@@ -100,8 +131,8 @@ pub fn theme(name: &str) -> Theme {
             mud: [0.4, 0.45, 0.52],
             water: [0.5, 0.65, 0.8, 0.9],
             sun: [0.9, 0.93, 1.0],
-            sun_lux: 7500.0,
-            sun_angle: (30.0, 140.0),
+            sun_lux: 8000.0,
+            sun_angle: (32.0, 289.0),
             ambient: [0.7, 0.8, 1.0],
             ambient_brightness: 180.0,
             fog: [0.72, 0.78, 0.88],
@@ -112,6 +143,11 @@ pub fn theme(name: &str) -> Theme {
         _ => Theme {
             ground: [0.27, 0.38, 0.16],
             ground_alt: [0.36, 0.42, 0.18],
+            accent: [0.21, 0.32, 0.12],
+            paint: Paint::Grass,
+            growth: Growth { grass: 1.0, tall: 1.0, flowers: 1.0, leaves: 0.0, pebbles: 0.8, mounds: 0.0 },
+            cap: [0.29, 0.40, 0.13],
+            ice: false,
             hill: [0.25, 0.36, 0.16],
             dirt: [0.55, 0.44, 0.29],
             dirt_edge: [0.3, 0.33, 0.16],
@@ -119,11 +155,11 @@ pub fn theme(name: &str) -> Theme {
             mud: [0.28, 0.24, 0.16],
             water: [0.12, 0.3, 0.38, 0.82],
             sun: [1.0, 0.95, 0.82],
-            sun_lux: 9000.0,
-            sun_angle: (42.0, 220.0),
+            sun_lux: 11500.0,
+            sun_angle: (41.0, 288.0),
             ambient: [0.75, 0.85, 1.0],
             ambient_brightness: 160.0,
-            fog: [0.6, 0.7, 0.75],
+            fog: [0.70, 0.80, 0.84],
             trees: vec![
                 TreeKind::Broadleaf([0.25, 0.45, 0.15]),
                 TreeKind::Broadleaf([0.32, 0.5, 0.18]),

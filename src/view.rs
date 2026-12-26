@@ -10,7 +10,10 @@ use facet_core::color::Color as CColor;
 use facet_core::game::{Event, FxKind, Game, Kind, Occ, Phase};
 
 use crate::mesh::{self, rnd, TreeKind};
-use crate::terrain::{fbm, smoothstep, Terrain, MARGIN, WATER_Y};
+use crate::dressing;
+use crate::paint::{self, Paint};
+use crate::terrain::{fbm, smoothstep, Shore, Terrain, MARGIN, WATER_Y};
+use crate::water;
 use crate::theme::{theme, Theme};
 use crate::{CamRig, Sim};
 
@@ -90,7 +93,16 @@ pub struct Gfx {
     parts: [Handle<Mesh>; 6],
     /// Vertex-colored, matte (stone, props).
     pub matte: Handle<StandardMaterial>,
-    /// Terrain: vertex colors times a tiling detail texture.
+    /// Drifting marsh mist: a soft cloud on a flat sheet.
+    pub(crate) mist: Handle<StandardMaterial>,
+    pub(crate) sheet: Handle<Mesh>,
+    /// The soft dark patch under rocks and towers, so they sit on the ground.
+    contact: Handle<StandardMaterial>,
+    grass: Handle<StandardMaterial>,
+    waves: Handle<Image>,
+    /// Painted surfaces, each made the first time a map needs it.
+    paints: HashMap<Paint, Handle<Image>>,
+    /// Terrain: vertex colors times a painted texture.
     ground: Handle<StandardMaterial>,
     /// The road strip: like the ground, but with soft transparent edges.
     road: Handle<StandardMaterial>,
@@ -101,9 +113,8 @@ pub struct Gfx {
 
 impl Gfx {
     pub fn new(meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Gfx {
-        let detail = images.add(crate::env::ground_detail());
+        let paints: HashMap<Paint, Handle<Image>> = [Paint::Dirt, Paint::Stone].into_iter().map(|p| (p, images.add(paint::image(p)))).collect();
         let gems = ["Ruby", "Sapphire", "Emerald", "Topaz", "Amethyst", "Diamond"].iter().map(|n| meshes.add(mesh::gem(n))).collect();
-        let boulders = (0..6).map(|s| meshes.add(mesh::boulder(s * 13 + 1, [0.5, 0.48, 0.45]))).collect();
         let cp = mesh::creature_parts();
         let metal = |c: [f32; 3], rough: f32, glow: f32| StandardMaterial {
             base_color: Color::srgb(c[0], c[1], c[2]),
@@ -119,7 +130,26 @@ impl Gfx {
             special_base: meshes.add(mesh::special_base()),
             special_crystal: meshes.add(mesh::special_crystal()),
             shard: meshes.add(mesh::shard()),
-            boulders,
+            // Cut from each map's own stone in `build_map`.
+            boulders: Vec::new(),
+            sheet: meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
+            mist: mats.add(StandardMaterial {
+                base_color: Color::srgba(0.86, 0.93, 0.9, 0.17),
+                base_color_texture: Some(images.add(paint::mist())),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                cull_mode: None,
+                ..default()
+            }),
+            contact: mats.add(StandardMaterial {
+                base_color: Color::srgba(0.03, 0.03, 0.05, 0.62),
+                base_color_texture: Some(images.add(paint::contact())),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            }),
+            grass: mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, reflectance: 0.15, cull_mode: None, ..default() }),
+            waves: images.add(paint::ripples()),
             standing_stone: meshes.add(mesh::standing_stone(4)),
             swirl: meshes.add(mesh::annulus(0.12, 0.42, 18, true)),
             rune_ring: meshes.add(mesh::annulus(0.3, 0.36, 24, true)),
@@ -137,10 +167,16 @@ impl Gfx {
                 meshes.add(cp.leg),
                 meshes.add(cp.horn),
             ],
-            matte: mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.92, ..default() }),
+            matte: mats.add(StandardMaterial {
+                base_color: Color::linear_rgb(1.25, 1.25, 1.25),
+                base_color_texture: Some(paints[&Paint::Stone].clone()),
+                perceptual_roughness: 0.9,
+                reflectance: 0.25,
+                ..default()
+            }),
             road: mats.add(StandardMaterial {
                 base_color: Color::linear_rgb(1.2, 1.2, 1.2),
-                base_color_texture: Some(detail.clone()),
+                base_color_texture: Some(paints[&Paint::Dirt].clone()),
                 perceptual_roughness: 0.95,
                 reflectance: 0.2,
                 alpha_mode: AlphaMode::Blend,
@@ -149,7 +185,6 @@ impl Gfx {
             }),
             ground: mats.add(StandardMaterial {
                 base_color: Color::linear_rgb(1.2, 1.2, 1.2),
-                base_color_texture: Some(detail),
                 perceptual_roughness: 0.95,
                 reflectance: 0.2,
                 ..default()
@@ -163,7 +198,17 @@ impl Gfx {
             ],
             eye: mats.add(StandardMaterial { base_color: Color::BLACK, emissive: LinearRgba::rgb(6.0, 4.5, 1.2), ..default() }),
             by_color: HashMap::new(),
+            paints,
         }
+    }
+
+    fn paint(&mut self, p: Paint, images: &mut Assets<Image>) -> Handle<Image> {
+        self.paints.entry(p).or_insert_with(|| images.add(paint::image(p))).clone()
+    }
+
+    /// The dark patch under something `size` wide.
+    fn patch(&self, size: f32, y: f32) -> impl Bundle + use<> {
+        (Mesh3d(self.sheet.clone()), MeshMaterial3d(self.contact.clone()), Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::new(size, 1.0, size)), NotShadowCaster)
     }
 
     /// A material for a color in one of a few styles (cached).
@@ -223,14 +268,6 @@ impl Gfx {
                         base_color: Color::srgb(0.55 + 0.45 * c.r, 0.55 + 0.45 * c.g, 0.55 + 0.45 * c.b),
                         perceptual_roughness: 0.85,
                         emissive: LinearRgba::rgb(l.red * glow, l.green * glow, l.blue * glow),
-                        ..default()
-                    },
-                    // Very faint mist (marsh fog banks).
-                    5 => StandardMaterial {
-                        base_color: base.with_alpha(0.028),
-                        alpha_mode: AlphaMode::Blend,
-                        unlit: true,
-                        cull_mode: None,
                         ..default()
                     },
                     // Translucent glow (wraiths, portals).
@@ -308,7 +345,7 @@ impl SceneState {
 
 impl SceneState {
     pub fn ground(&self, x: f32, z: f32) -> f32 {
-        self.terrain.as_ref().map_or(0.0, |t| t.height(x, z))
+        self.terrain.as_ref().map_or(0.0, |t| t.ground(x, z))
     }
 }
 
@@ -320,6 +357,7 @@ pub fn build_map(
     gfx: &mut Gfx,
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
     ambient: &mut GlobalAmbientLight,
     clear: &mut ClearColor,
     rig: &mut CamRig,
@@ -334,25 +372,29 @@ pub fn build_map(
     let road = crate::terrain::smooth_road(m, &road);
     let tmesh = meshes.add(terrain.mesh(&road));
     commands.spawn((Mesh3d(meshes.add(terrain.road_mesh(&road))), MeshMaterial3d(gfx.road.clone()), Transform::default(), NotShadowCaster, Board));
-    commands.spawn((Mesh3d(tmesh.clone()), MeshMaterial3d(gfx.ground.clone()), Transform::default(), TerrainMesh, Board));
-
-    if terrain.water {
-        let (w, h) = (g.map.w as f32, g.map.h as f32);
-        let wc = th.water;
-        commands.spawn((
-            Mesh3d(meshes.add(Plane3d::default().mesh().size(w + 2.0 * MARGIN, h + 2.0 * MARGIN))),
-            MeshMaterial3d(mats.add(StandardMaterial {
-                base_color: Color::srgba(wc[0], wc[1], wc[2], wc[3]),
-                perceptual_roughness: 0.06,
-                reflectance: 0.7,
-                alpha_mode: AlphaMode::Blend,
-                ..default()
-            })),
-            Transform::from_xyz(w / 2.0, WATER_Y, h / 2.0),
-            NotShadowCaster,
-            Board,
-        ));
+    let ground = gfx.paint(th.paint, images);
+    if let Some(mut m) = mats.get_mut(&gfx.ground) {
+        m.base_color_texture = Some(ground);
     }
+    commands.spawn((Mesh3d(tmesh.clone()), MeshMaterial3d(gfx.ground.clone()), Transform::default(), TerrainMesh, Board));
+    commands.spawn((Mesh3d(meshes.add(terrain.far_mesh())), MeshMaterial3d(gfx.ground.clone()), Transform::default(), NotShadowCaster, Board));
+    commands.spawn((
+        Mesh3d(meshes.add(dressing::mesh(&terrain, m, &road, &th))),
+        MeshMaterial3d(gfx.grass.clone()),
+        Transform::default(),
+        if sim.save.settings.quality == facet_core::save::Quality::Low { Visibility::Hidden } else { Visibility::Inherited },
+        NotShadowCaster,
+        dressing::Plants,
+        Board,
+    ));
+    gfx.boulders = (0..6).map(|k| meshes.add(mesh::boulder(k * 13 + 1, th.rock, th.cap))).collect();
+
+    let lake = water::mesh(m, &th).map(|surface| {
+        let mat = mats.add(water::material(gfx.waves.clone(), &th));
+        commands.spawn((Mesh3d(meshes.add(surface)), MeshMaterial3d(mat.clone()), Transform::default(), NotShadowCaster, Board));
+        (mat, th.ice)
+    });
+    commands.insert_resource(water::Lake(lake));
 
     // Lighting.
     let (elev, azim) = (th.sun_angle.0.to_radians(), th.sun_angle.1.to_radians());
@@ -389,6 +431,8 @@ pub fn build_map(
             rig.dist = f[2];
             rig.pitch = f[3].to_radians();
             rig.yaw = f[4].to_radians();
+            // Held there: not reframed when the window settles.
+            rig.manual = true;
         }
     }
 
@@ -400,7 +444,7 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
     let tree_meshes: Vec<(Handle<Mesh>, TreeKind)> =
         (0..8).map(|i| { let k = th.trees[i % th.trees.len()]; (meshes.add(mesh::tree(k, i as u32 * 31 + 3)), k) }).collect();
     let bush_meshes: Vec<Handle<Mesh>> = (0..4).map(|i| meshes.add(mesh::bush(th.bush, i * 17 + 5))).collect();
-    let rock_meshes: Vec<Handle<Mesh>> = (0..4).map(|i| meshes.add(mesh::boulder(i * 7 + 2, th.rock))).collect();
+    let rock_meshes: Vec<Handle<Mesh>> = (0..4).map(|i| meshes.add(mesh::boulder(i * 7 + 2, th.rock, th.cap))).collect();
     let seed = 41u32;
     let ember = mats.add(StandardMaterial { base_color: Color::BLACK, emissive: LinearRgba::rgb(12.0, 3.0, 0.4), ..default() });
 
@@ -436,6 +480,7 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
                     MeshMaterial3d(gfx.matte.clone()),
                     Transform::from_xyz(jx, y - 0.1, jz).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(scale * 1.4)),
                     Board,
+                    children![gfx.patch(1.5, 0.12)],
                 ));
             } else if out > 0.3 && r > 0.85 && !th.embers {
                 let m = &bush_meshes[(hash_u(xi, zi) % 4) as usize];
@@ -461,21 +506,63 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
         z += step;
     }
 
-    // Boulders piled along rock walls, reeds around lakes.
+    // Woods on the hills beyond, thinning into the mist: simple shapes, and shadows only near the board.
+    let far_trees: Vec<Handle<Mesh>> = (0..6).map(|i| meshes.add(mesh::far_tree(th.trees[i % th.trees.len()], i as u32 * 17 + 2))).collect();
+    const WOODS: f32 = 58.0;
+    let step = 2.0;
+    let (cols, rows) = (((w + 2.0 * WOODS) / step) as i32, ((h + 2.0 * WOODS) / step) as i32);
+    for zi in 0..rows {
+        for xi in 0..cols {
+            let r = |q: u32| rnd(xi, zi, 500 + q);
+            let (x, z) = ((xi as f32 + r(1)) * step - WOODS, (zi as f32 + r(2)) * step - WOODS);
+            let out = (-x).max(x - w).max((-z).max(z - h));
+            // As thick as the trees round the board where the two meet, then in groves.
+            let deep = ((out - MARGIN) / (WOODS - MARGIN)).max(0.0);
+            let groves = smoothstep(0.42, 0.58, fbm(x * 0.06, z * 0.06, seed + 9));
+            let edge = 1.0 - smoothstep(0.0, 0.3, deep);
+            if out < MARGIN - 0.5 || r(3) > (0.75 * groves * (1.0 - 0.6 * deep)).max(0.55 * edge) {
+                continue;
+            }
+            let mut tree = commands.spawn((
+                Mesh3d(far_trees[(hash_u(xi, zi) % 6) as usize].clone()),
+                MeshMaterial3d(gfx.matte.clone()),
+                Transform::from_xyz(x, terrain.ground(x, z) - 0.1, z).with_rotation(Quat::from_rotation_y(r(4) * TAU)).with_scale(Vec3::splat(0.9 + 0.5 * r(5))),
+                FarTree,
+                Board,
+            ));
+            if deep > 0.35 {
+                tree.insert(NotShadowCaster);
+            }
+        }
+    }
+
+    // Boulders along rock walls, reeds in the shallows (rocks round frozen ponds).
+    let water = g.map.wall_style == "water";
+    let shore = Shore::new(&g.map);
+    let reeds: Vec<Handle<Mesh>> = if water && !th.ice { (0..3).map(|i| meshes.add(mesh::tree(TreeKind::Reeds, i * 29 + 4))).collect() } else { Vec::new() };
     for (i, wall) in g.map.walls.iter().enumerate() {
         let [wx, wy, ww, wh] = *wall;
         for cy in wy..wy + wh {
             for cx in wx..wx + ww {
                 let r = rnd(cx, cy, 5 + i as u32);
                 let (px, pz) = (cx as f32 + 0.5 + (r - 0.5) * 0.5, cy as f32 + 0.5 + (rnd(cx, cy, 9) - 0.5) * 0.5);
-                if terrain.water {
-                    let edge = cx == wx || cy == wy || cx == wx + ww - 1 || cy == wy + wh - 1;
-                    if edge && r > 0.45 {
-                        let (m, _) = tree_meshes.iter().find(|(_, k)| matches!(k, TreeKind::Reeds)).unwrap_or(&tree_meshes[0]);
+                if water {
+                    // Two tries a cell, kept only in the shallows.
+                    for k in 0..2 {
+                        let r = |q: u32| rnd(cx * 2 + k, cy, 600 + q);
+                        let (px, pz) = (cx as f32 + r(1), cy as f32 + r(2));
+                        let d = shore.at(px, pz);
+                        if !(-0.34..0.06).contains(&d) || r(3) > 0.55 {
+                            continue;
+                        }
+                        let (m, scale) = match reeds.get((hash_u(px as i32, pz as i32) % 3) as usize) {
+                            Some(m) => (m, 0.5 + 0.3 * r(4)),
+                            None => (&rock_meshes[(hash_u(cx, cy) % 4) as usize], 0.35 + 0.35 * r(4)),
+                        };
                         commands.spawn((
                             Mesh3d(m.clone()),
                             MeshMaterial3d(gfx.matte.clone()),
-                            Transform::from_xyz(px, terrain.height(px, pz).max(WATER_Y - 0.1), pz).with_scale(Vec3::splat(0.8)),
+                            Transform::from_xyz(px, terrain.height(px, pz).max(WATER_Y - 0.12), pz).with_rotation(Quat::from_rotation_y(r(5) * TAU)).with_scale(Vec3::splat(scale)),
                             Board,
                         ));
                     }
@@ -490,9 +577,74 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
                         Board,
                     ));
                 }
+                if !water {
+                    // Rocks set into each open side, so a cliff is stone all the way down.
+                    for (k, (dx, dz)) in [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().enumerate() {
+                        if g.map.is_wall(cx + dx, cy + dz) {
+                            continue;
+                        }
+                        for half in 0..2 {
+                            let r = |q: u32| rnd(cx * 8 + k as i32 * 2 + half, cy, 700 + q);
+                            let along = -0.25 + 0.5 * half as f32 + 0.2 * (r(1) - 0.5);
+                            let (dx, dz) = (dx as f32, dz as f32);
+                            let (px, pz) = (cx as f32 + 0.5 + dx * 0.24 + dz * along, cy as f32 + 0.5 + dz * 0.24 + dx * along);
+                            let level = 0.05 + 0.55 * r(2);
+                            commands.spawn((
+                                Mesh3d(rock_meshes[(hash_u(cx * 2 + half, cy * 4 + k as i32) % 4) as usize].clone()),
+                                MeshMaterial3d(gfx.matte.clone()),
+                                Transform::from_xyz(px, level, pz)
+                                    .with_rotation(Quat::from_rotation_y(r(3) * TAU))
+                                    .with_scale(Vec3::new(0.85, 1.3 + 0.7 * r(4), 0.85)),
+                                Board,
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+/// A tree in the woods beyond the board.
+#[derive(Component)]
+pub struct FarTree;
+
+/// Hides the far trees that stand between the camera and the board, whichever way it looks.
+pub fn clear_view(sim: Res<Sim>, cam: Query<&Transform, (With<Camera3d>, Without<FarTree>)>, mut trees: Query<(&Transform, &mut Visibility), With<FarTree>>, mut last: Local<Vec3>) {
+    let Ok(eye) = cam.single().map(|t| t.translation) else { return };
+    let moved = eye.distance(*last) > 0.05;
+    if moved {
+        *last = eye;
+    }
+    let size = Vec2::new(sim.game.map.w as f32, sim.game.map.h as f32);
+    for (t, mut v) in &mut trees {
+        // A new map's trees need a first look even if the camera stands still.
+        if !moved && *v != Visibility::Inherited {
+            continue;
+        }
+        let top = t.translation + Vec3::Y * 2.4 * t.scale.y;
+        v.set_if_neq(if in_the_way(eye, top, size) { Visibility::Hidden } else { Visibility::Visible });
+    }
+}
+
+/// Does a treetop (outside a `size` board) rise above the line from the eye to the nearest
+/// ground of the board behind it?
+fn in_the_way(eye: Vec3, top: Vec3, size: Vec2) -> bool {
+    let (from, to) = (eye.xz(), top.xz() - eye.xz());
+    // Where the line through the tree enters the board, as a multiple of the way to the tree.
+    let (mut enter, mut leave) = (0.0f32, f32::MAX);
+    for k in 0..2 {
+        if to[k].abs() < 1e-4 {
+            if from[k] < 0.0 || from[k] > size[k] {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = (-from[k] / to[k], (size[k] - from[k]) / to[k]);
+        enter = enter.max(a.min(b));
+        leave = leave.min(a.max(b));
+    }
+    enter > 1.0 && enter <= leave && top.y > eye.y * (1.0 - 1.0 / enter)
 }
 
 fn hash_u(x: i32, y: i32) -> u32 {
@@ -1358,6 +1510,7 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
                     MeshMaterial3d(gfx.matte.clone()),
                     Transform::from_translation(pos - Vec3::Y * 0.04).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(s)),
                     Board,
+                    children![gfx.patch(1.45, 0.06)],
                 ))
                 .id();
             (e, None)
@@ -1369,6 +1522,7 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
             let mut gem_entity = None;
             let (disc, edge) = (gfx.mat(mats, col, 6, 0.3), gfx.mat(mats, col, 6, 0.45));
             root.with_children(|p| {
+                p.spawn(gfx.patch(1.35, 0.02));
                 p.spawn((Mesh3d(gfx.socket.clone()), MeshMaterial3d(disc), Transform::from_xyz(0.0, 0.03, 0.0), NotShadowCaster));
                 p.spawn((Mesh3d(gfx.socket_edge.clone()), MeshMaterial3d(edge), Transform::from_xyz(0.0, 0.035, 0.0), NotShadowCaster));
             });
@@ -1959,5 +2113,25 @@ pub fn path_dots(
         if *vis != Visibility::Inherited {
             *vis = Visibility::Inherited;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_trees_in_front_of_the_board_are_hidden() {
+        let size = Vec2::splat(31.0);
+        // Low camera in front: a tree between it and the board, one behind, one to the side.
+        let eye = Vec3::new(15.0, 16.0, 60.0);
+        assert!(in_the_way(eye, Vec3::new(15.0, 11.0, 48.0), size));
+        assert!(!in_the_way(eye, Vec3::new(15.0, 9.0, -20.0), size));
+        assert!(!in_the_way(eye, Vec3::new(-30.0, 9.0, 30.0), size));
+        // A low tree under the line of sight stays.
+        assert!(!in_the_way(eye, Vec3::new(15.0, 2.0, 48.0), size));
+        // The same from behind, and never from above the board.
+        assert!(in_the_way(Vec3::new(15.0, 16.0, -30.0), Vec3::new(15.0, 11.0, -18.0), size));
+        assert!(!in_the_way(Vec3::new(15.0, 40.0, 15.0), Vec3::new(50.0, 9.0, 15.0), size));
     }
 }

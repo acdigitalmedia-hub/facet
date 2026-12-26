@@ -1,10 +1,10 @@
 //! Ambient weather for each setting, and the light shifting from midday towards a golden
 //! evening as a run goes on.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 use bevy::light::NotShadowCaster;
-use bevy::pbr::DistanceFog;
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use facet_core::color::Color as CColor;
 use facet_core::game::Phase;
@@ -13,7 +13,7 @@ use facet_core::save::Quality;
 use crate::mesh::rnd;
 use crate::theme::Theme;
 use crate::view::{Board, Gfx};
-use crate::{Screen, Sim};
+use crate::{CamRig, Screen, Sim};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -67,6 +67,35 @@ impl SunBase {
     }
 }
 
+/// The light at a point of the run: 0 at its first wave, 1 at its last.
+pub struct Evening {
+    pub to_sun: Vec3,
+    pub color: Vec3,
+    pub lux: f32,
+    pub ambient: f32,
+}
+
+/// Midday turning to a golden evening: lower, warmer, a touch dimmer, but never so dark or so
+/// far round that enemies on the last wave are harder to see than on the first.
+pub fn evening(base: &SunBase, t: f32) -> Evening {
+    let elev = (base.elev * (1.0 - 0.3 * t)).max(25f32.to_radians());
+    // Drift towards the camera's side, away from the back of the board.
+    let azim = base.azim + 0.3 * t * if base.azim > PI { 1.0 } else { -1.0 };
+    Evening {
+        to_sun: Vec3::new(elev.cos() * azim.sin(), elev.sin(), elev.cos() * azim.cos()),
+        color: base.color.lerp(Vec3::new(1.0, 0.66, 0.42), 0.65 * t),
+        lux: base.lux * (1.0 - 0.1 * t),
+        ambient: base.ambient * (1.0 - 0.1 * t),
+    }
+}
+
+/// Where the mist begins and where it hides everything, for a camera `dist` from its focus.
+/// It moves with the camera, so the board is always clear and the land always fades out.
+pub fn fog_range(dist: f32, size: f32) -> (f32, f32) {
+    let start = dist + size * 0.6;
+    (start, start + 55.0)
+}
+
 /// Spawns weather for a theme. Counts scale with graphics quality.
 pub fn spawn(commands: &mut Commands, theme: &str, w: f32, h: f32, quality: Quality, gfx: &mut Gfx, mats: &mut Assets<StandardMaterial>) {
     let scale = match quality {
@@ -77,8 +106,12 @@ pub fn spawn(commands: &mut Commands, theme: &str, w: f32, h: f32, quality: Qual
     let area = (w + 8.0) * (h + 8.0) / (39.0 * 39.0);
     let n = |base: f32| (base * scale * area) as usize;
     let mut add = |commands: &mut Commands, kind: Kind, count: usize, col: CColor, style: u8, glow: f32, size: f32, y: (f32, f32)| {
-        let m = gfx.mat(mats, col, style, glow);
-        let mesh = if kind == Kind::Leaf { gfx.cube.clone() } else { gfx.sphere.clone() };
+        let m = if kind == Kind::Fog { gfx.mist.clone() } else { gfx.mat(mats, col, style, glow) };
+        let mesh = match kind {
+            Kind::Leaf => gfx.cube.clone(),
+            Kind::Fog => gfx.sheet.clone(),
+            _ => gfx.sphere.clone(),
+        };
         for i in 0..count {
             let s = i as i32;
             let x = -4.0 + rnd(s, 1, kind as u32) * (w + 8.0);
@@ -156,7 +189,11 @@ pub fn update(time: Res<Time>, bounds: Res<WeatherBounds>, mut q: Query<(&Weathe
                 p.x += 0.25 * sp * dt;
                 p.z += 0.08 * (t * 0.2 + ph).sin() * dt;
                 let s = w.size * (1.0 + 0.1 * (t * 0.3 + ph).sin());
-                tf.scale = Vec3::new(3.2 * s, 0.9 * s, 2.6 * s);
+                // Thins out before the hills, which would cut it in a straight line.
+                let edge = (p.x - b.x).min(b.z - p.x).min(p.z - b.y).min(b.w - p.z);
+                let s = s * ((edge - 3.0) / 5.0).clamp(0.0, 1.0);
+                tf.scale = Vec3::new(8.0 * s, 1.0, 6.0 * s);
+                tf.rotation = Quat::from_rotation_y(ph + t * 0.02 * (sp - 1.0));
             }
             Kind::Firefly => {
                 p.x += 0.4 * (t * 0.7 * sp + ph).sin() * dt;
@@ -183,6 +220,7 @@ pub fn update(time: Res<Time>, bounds: Res<WeatherBounds>, mut q: Query<(&Weathe
 pub fn light_shift(
     time: Res<Time>,
     sim: Res<Sim>,
+    rig: Res<CamRig>,
     base: Option<ResMut<SunBase>>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform)>,
     mut ambient: ResMut<GlobalAmbientLight>,
@@ -202,21 +240,86 @@ pub fn light_shift(
     let dt = time.delta_secs().min(0.1);
     base.t += (target - base.t) * (1.0 - (-dt * 0.6).exp());
     let t = base.t;
-    let elev = (base.elev * (1.0 - 0.5 * t)).max(10f32.to_radians());
-    let azim = base.azim + 0.35 * t;
-    let warm = Vec3::new(1.0, 0.62, 0.38);
-    let color = base.color.lerp(warm, 0.75 * t);
-    let to_sun = Vec3::new(elev.cos() * azim.sin(), elev.sin(), elev.cos() * azim.cos());
+    let e = evening(&base, t);
+    let (color, to_sun) = (e.color, e.to_sun);
     for (mut light, mut tf) in &mut suns {
         light.color = Color::srgb(color.x, color.y, color.z);
-        light.illuminance = base.lux * (1.0 - 0.3 * t);
+        light.illuminance = e.lux;
         *tf = Transform::from_translation(base.center + to_sun * 60.0).looking_at(base.center, Vec3::Y);
     }
-    ambient.brightness = base.ambient * (1.0 - 0.3 * t);
-    let dusk = base.fog.lerp(Vec3::new(0.78, 0.52, 0.42) * base.fog.length().max(0.6) / 1.2, 0.55 * t);
+    ambient.brightness = e.ambient;
+    let dusk = base.fog.lerp(Vec3::new(1.0, 0.76, 0.58) * base.fog.length().max(0.6) / 1.35, 0.5 * t);
     let fc = Color::srgb(dusk.x, dusk.y, dusk.z);
     clear.0 = fc;
+    let (start, end) = fog_range(rig.dist, g.map.w.max(g.map.h) as f32);
     for mut f in &mut fog {
         f.color = fc;
+        f.falloff = FogFalloff::Linear { start, end };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::FAR;
+
+    fn bases() -> impl Iterator<Item = (&'static str, SunBase)> {
+        ["meadow", "autumn", "ash", "marsh", "snow"].into_iter().map(|n| (n, SunBase::new(&crate::theme::theme(n), Vec3::ZERO)))
+    }
+
+    /// The camera looks from +Z: light from the side and slightly from its own side shows the
+    /// faces of enemies and gives everything shape.
+    #[test]
+    fn sun_comes_from_the_side() {
+        for (name, b) in bases() {
+            for t in [0.0, 0.5, 1.0] {
+                let s = evening(&b, t).to_sun;
+                assert!(s.z > 0.0 && s.x.abs() > s.z, "{name} at {t}: {s}");
+                assert!(s.y >= 25f32.to_radians().sin() - 1e-4, "{name} at {t}: too low");
+            }
+        }
+    }
+
+    #[test]
+    fn last_wave_is_as_readable() {
+        for (name, b) in bases() {
+            let (day, eve) = (evening(&b, 0.0), evening(&b, 1.0));
+            assert!(eve.lux >= 0.85 * day.lux && eve.ambient >= 0.85 * day.ambient, "{name}");
+        }
+    }
+
+    /// From anywhere the camera can go, the end of the land is lost in the mist.
+    #[test]
+    fn no_edge_in_view() {
+        let tan = (std::f32::consts::FRAC_PI_4 / 2.0).tan();
+        for size in [15.0f32, 31.0, 51.0] {
+            for dist in [6.0f32, 20.0, 45.0, 70.0, 90.0] {
+                let (_, end) = fog_range(dist, size);
+                for (pitch, yaw) in [0.35f32, 0.6, 1.0, 1.53].into_iter().flat_map(|p| [0.0f32, 0.4, 0.785].map(|y| (p, y))) {
+                    let back = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
+                    for aspect in [1.6f32, 1.78, 3.56] {
+                        for (fx, fz) in [(-4.0, -4.0), (size + 4.0, size + 4.0), (-4.0, size + 4.0), (size / 2.0, size / 2.0)] {
+                            let eye = Vec3::new(fx, 0.0, fz) + back * dist;
+                            let f = -back;
+                            let r = f.cross(Vec3::Y).normalize();
+                            let u = r.cross(f);
+                            for i in -20..=20 {
+                                for j in -20..=20 {
+                                    let d = f + r * (i as f32 / 20.0 * tan * aspect) + u * (j as f32 / 20.0 * tan);
+                                    if d.y >= -1e-3 {
+                                        continue;
+                                    }
+                                    let hit = eye + d * (-eye.y / d.y);
+                                    let inside = |v: f32| v > -FAR && v < size + FAR;
+                                    if !(inside(hit.x) && inside(hit.z)) {
+                                        assert!(hit.distance(eye) >= end, "size {size} dist {dist} pitch {pitch} aspect {aspect}: edge at {:.0}, mist ends {end:.0}", hit.distance(eye));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
