@@ -98,13 +98,13 @@ impl Style {
 }
 
 /// A shape for this frame, at its full strength.
-fn held(look: Look, at: Vec3, size: f32, color: Vec3) -> Shape {
+pub(crate) fn held(look: Look, at: Vec3, size: f32, color: Vec3) -> Shape {
     Shape { age: 0.25, ..Shape::new(look, at, size, 1.0, color) }
 }
 
 impl Effects {
     /// Chance of something that happens `rate` times a second.
-    fn often(&mut self, rate: f32) -> bool {
+    pub(crate) fn often(&mut self, rate: f32) -> bool {
         self.roll() < rate * self.dt
     }
 

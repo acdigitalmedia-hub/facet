@@ -8,3 +8,4 @@ dist/
 
 # Reference material kept locally (saved pages, source asset packs)
 /Reference/
+__pycache__/

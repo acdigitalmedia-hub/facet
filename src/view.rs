@@ -11,6 +11,8 @@ use facet_core::game::{Event, FxKind, Game, Kind, Occ, Phase};
 
 use crate::mesh::{self, rnd, TreeKind};
 use crate::dressing;
+use crate::ailments::Body;
+use crate::creatures::{Guise, State};
 use crate::effects::Effects;
 use crate::gems;
 use crate::shots::Style;
@@ -39,25 +41,6 @@ pub struct Bob {
 pub struct Wing(pub f32);
 
 #[derive(Component)]
-pub struct Particle {
-    pub vel: Vec3,
-    pub life: f32,
-    pub max: f32,
-    pub scale: Vec3,
-    pub gravity: f32,
-    pub kind: Fade,
-}
-
-/// How a particle changes size over its life.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Fade {
-    /// Shrinks away (sparks, debris).
-    Shrink,
-    /// Swells and vanishes quickly (bubbles).
-    Pop,
-}
-
-#[derive(Component)]
 pub struct TerrainMesh;
 
 #[derive(Component)]
@@ -81,7 +64,6 @@ pub struct Gfx {
     socket_edge: Handle<Mesh>,
     pub(crate) sphere: Handle<Mesh>,
     pub(crate) cube: Handle<Mesh>,
-    shock: Handle<Mesh>,
     parts: [Handle<Mesh>; 6],
     /// Vertex-colored, matte (stone, props).
     pub matte: Handle<StandardMaterial>,
@@ -164,7 +146,6 @@ impl Gfx {
             socket_edge: meshes.add(mesh::annulus(0.47, 0.6, 32, false)),
             sphere: meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap()),
             cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-            shock: meshes.add(mesh::annulus(0.82, 1.0, 40, false)),
             parts: [
                 meshes.add(cp.body),
                 meshes.add(cp.head),
@@ -291,11 +272,17 @@ impl Gfx {
 
 pub struct CreepParts {
     model: Option<(Entity, f32)>,
-    shimmer: Option<Entity>,
-    bubble: Option<(Entity, f32)>,
-    /// A frosty ring at its feet while slowed.
-    frost: Option<(Entity, f32)>,
-    shown: bool,
+    /// The bubble of a shielded one, its size, and the tag it last had.
+    shield: Option<(Entity, f32, u32)>,
+    wards: Option<Entity>,
+    /// Its state as it is shown: it follows the game's a little behind, so nothing blinks.
+    state: State,
+    /// The state it last had on screen, as the shader's number.
+    drawn: (Guise, u32),
+    /// Until it may flash again: under steady fire it must not stay white.
+    calm: f32,
+    /// What was left of its shield.
+    left: f32,
 }
 
 /// Per-map scene state.
@@ -306,8 +293,9 @@ pub struct SceneState {
     towers: HashMap<usize, (u64, Entity, Option<(Entity, f32)>)>,
     creeps: HashMap<u64, Entity>,
     path_dots: Vec<Entity>,
-    /// Per creature: (model, shimmer, shield bubble) entities and whether it was last shown visible.
     parts: HashMap<u64, CreepParts>,
+    /// When enemies were last drawn.
+    clock: f32,
     /// Smoothed live path, cached by (board rev, previewed cell).
     path_cache: Option<((u64, Option<(i32, i32)>), Vec<Vec2>)>,
     /// Whose board the pieces belong to (`Sim::watch`): the terrain is shared, since every
@@ -781,66 +769,19 @@ pub fn sync(
         }
         false
     });
-    let (mut embers, mut status) = (0, 0);
+    let dt = (time - scene.clock).clamp(0.0, 0.1);
+    scene.clock = time;
     for c in &g.creeps {
         let ground = terrain.height(c.pos.x, c.pos.y);
-        // Elites shed glowing embers in their colour.
         let k = &g.bal.waves.kinds[c.kind];
-        if k.elite && c.visible() && embers < 40 && rnd(c.id as i32, (time * 60.0) as i32, 41) < 0.25 {
-            embers += 1;
-            let seed = (time * 60.0) as i32;
-            let a = rnd(c.id as i32, seed, 42) * TAU;
-            let lift = if c.air { ground.max(0.0) + 1.5 } else { ground };
-            let at = Vec3::new(c.pos.x + a.cos() * k.size, lift + 0.2 + rnd(c.id as i32, seed, 43) * k.size * 2.0, c.pos.y + a.sin() * k.size);
-            let m = gfx.mat(mats, CColor::new(k.color[0] as f32 / 255.0, k.color[1] as f32 / 255.0, k.color[2] as f32 / 255.0, 1.0), 2, 8.0);
-            commands.spawn((
-                Mesh3d(gfx.cube.clone()),
-                MeshMaterial3d(m),
-                Transform::from_translation(at).with_scale(Vec3::splat(0.045)),
-                Particle { vel: Vec3::new(0.0, 0.9, 0.0), life: 0.6, max: 0.6, scale: Vec3::splat(0.05), gravity: -0.3, kind: Fade::Shrink },
-                NotShadowCaster,
-                Board,
-            ));
-        }
-        // What is afflicting it: frost motes drift down, poison bubbles rise, shredded armour flakes off.
-        if c.visible() && status < 36 {
-            let seed = (time * 60.0) as i32;
-            let id = c.id as i32;
-            let lift = if c.air { ground.max(0.0) + 1.5 } else { ground };
-            let h = k.size * 3.0;
-            let around = |n: u32, r: f32| {
-                let a = rnd(id, seed, n) * TAU;
-                Vec3::new(c.pos.x + a.cos() * r, lift + h * (0.3 + 0.6 * rnd(id, seed, n + 1)), c.pos.y + a.sin() * r)
-            };
-            let mut spawn = |mat: Handle<StandardMaterial>, mesh: Handle<Mesh>, at: Vec3, vel: Vec3, size: f32, life: f32, gravity: f32, kind: Fade| {
-                status += 1;
-                commands.spawn((
-                    Mesh3d(mesh),
-                    MeshMaterial3d(mat),
-                    Transform::from_translation(at).with_scale(Vec3::splat(size)),
-                    Particle { vel, life, max: life, scale: Vec3::splat(size), gravity, kind },
-                    NotShadowCaster,
-                    Board,
-                ));
-            };
-            if c.effective_slow() > 0.0 && rnd(id, seed, 50) < 0.22 {
-                let m = gfx.mat(mats, CColor::new(0.8, 0.93, 1.0, 1.0), 2, 5.0);
-                spawn(m, gfx.cube.clone(), around(51, k.size * 1.2), Vec3::new(0.0, -0.5, 0.0), 0.05, 0.55, 0.0, Fade::Shrink);
-            }
-            if c.poison_dps > 0.0 && c.poison_t > 0.0 && rnd(id, seed, 53) < 0.2 {
-                let m = gfx.mat(mats, CColor::new(0.4, 1.0, 0.3, 1.0), 6, 0.5);
-                spawn(m, gfx.sphere.clone(), around(54, k.size * 0.9), Vec3::new(0.0, 0.8, 0.0), 0.08, 0.5, 0.0, Fade::Pop);
-            }
-            if c.shred > 0.0 && c.shred_t > 0.0 && rnd(id, seed, 56) < 0.12 {
-                let m = gfx.mat(mats, CColor::new(1.0, 0.45, 0.2, 1.0), 2, 4.0);
-                let at = around(57, k.size * 1.1);
-                let out = Vec3::new(at.x - c.pos.x, 0.6, at.z - c.pos.y);
-                spawn(m, gfx.cube.clone(), at, out * 1.5, 0.06, 0.45, 5.0, Fade::Shrink);
-            }
-        }
         let y = if c.air { ground.max(0.0) + 1.5 } else { ground };
         let yaw = c.dir.x.atan2(c.dir.y);
         let tf = Transform::from_xyz(c.pos.x, y, c.pos.y).with_rotation(Quat::from_rotation_y(yaw));
+        let height = k.size * 3.3;
+        if c.visible() {
+            let crown = k.elite.then(|| facet_core::game::rgb(k.color));
+            fx.surround(c, &Body { foot: tf.translation, tall: height, size: k.size, crown }, time, lighter);
+        }
         match scene.creeps.get(&c.id) {
             Some(&e) => {
                 if let Ok(mut t) = transforms.get_mut(e) {
@@ -849,16 +790,37 @@ pub fn sync(
                     *t = tf.with_rotation(rot);
                 }
                 if let Some(parts) = scene.parts.get_mut(&c.id) {
-                    // Unrevealed invisible enemies show only as a faint shimmer.
-                    let shown = c.visible();
-                    if shown != parts.shown {
-                        parts.shown = shown;
-                        if let Some((m, _)) = parts.model {
-                            commands.entity(m).insert(if shown { Visibility::Inherited } else { Visibility::Hidden });
-                        }
-                        if let Some(sh) = parts.shimmer {
-                            commands.entity(sh).insert(if shown { Visibility::Hidden } else { Visibility::Inherited });
-                        }
+                    let guise = if !c.visible() {
+                        Guise::Hidden
+                    } else if c.invisible {
+                        Guise::Revealed
+                    } else {
+                        Guise::Plain
+                    };
+                    // A stronger slow freezes more of it.
+                    let slow = c.effective_slow();
+                    let to = |now: f32, goal: f32| if (goal - now).abs() < 0.02 { goal } else { now + (goal - now) * (dt * 9.0).min(1.0) };
+                    let was = parts.state;
+                    parts.calm -= dt;
+                    let struck = c.flash > 0.0 && parts.calm <= 0.0;
+                    if struck {
+                        parts.calm = 0.45;
+                    }
+                    let seen = guise != Guise::Hidden;
+                    parts.state = State {
+                        guise,
+                        frost: to(was.frost, if slow > 0.0 && seen { 0.45 + 0.55 * (slow / 0.5).min(1.0) } else { 0.0 }),
+                        poison: to(was.poison, if c.poison_dps > 0.0 && c.poison_t > 0.0 && seen { 1.0 } else { 0.0 }),
+                        torn: to(was.torn, if c.shred > 0.0 && c.shred_t > 0.0 && seen { 1.0 } else { 0.0 }),
+                        flash: if struck && seen { 1.0 } else { (was.flash - dt / 0.10).max(0.0) },
+                        own: was.own,
+                    };
+                    let drawn = (guise, parts.state.tag());
+                    if drawn != parts.drawn
+                        && let Some((m, _)) = parts.model
+                    {
+                        parts.drawn = drawn;
+                        commands.entity(m).insert(parts.state);
                     }
                     // Hit reaction: a quick squash and a nudge backwards.
                     if let Some((m, base)) = parts.model
@@ -869,20 +831,27 @@ pub fn sync(
                         mt.translation.x = 0.0;
                         mt.translation.z = -0.08 * k;
                     }
-                    if let Some((b, r)) = parts.bubble
-                        && let Ok(mut t) = transforms.get_mut(b)
+                    if let Some((b, r, tag)) = parts.shield.as_mut()
+                        && let Ok(mut t) = transforms.get_mut(*b)
                     {
-                        let f = if c.max_shield > 0.0 { c.shield / c.max_shield } else { 0.0 };
-                        let wobble = 1.0 + 0.04 * (time * 6.0 + c.id as f32).sin();
-                        t.scale = Vec3::splat(if f > 0.01 { r * (0.75 + 0.25 * f) * wobble } else { 0.0 });
+                        let left = if c.max_shield > 0.0 { c.shield / c.max_shield } else { 0.0 };
+                        let on = left > 0.01 && c.visible();
+                        if parts.left > 0.01 && left <= 0.01 && c.visible() {
+                            fx.shield_bursts(tf.translation + Vec3::Y * height * 0.45, *r, lighter);
+                        }
+                        parts.left = left;
+                        let breath = 1.0 + 0.015 * (time * 3.0 + c.id as f32).sin();
+                        t.scale = Vec3::splat(if on { *r * breath } else { 0.0 });
+                        let now = crate::creatures::shield_tag(left, parts.state.flash, parts.state.own);
+                        if now.value != *tag {
+                            *tag = now.value;
+                            commands.entity(*b).insert(now);
+                        }
                     }
-                    if let Some((f, r)) = parts.frost
-                        && let Ok(mut t) = transforms.get_mut(f)
+                    if let Some(w) = parts.wards
+                        && let Ok(mut t) = transforms.get_mut(w)
                     {
-                        // Fades in and out over a fifth of a second rather than blinking.
-                        let on = if c.effective_slow() > 0.0 && c.visible() { (c.slow_t.max(c.power_slow_t) / 0.2).min(1.0) } else { 0.0 };
-                        t.scale = Vec3::new(r * on, 1.0, r * on);
-                        t.rotation = Quat::from_rotation_y(time * 1.5 + c.id as f32);
+                        t.rotation = Quat::from_rotation_y(time * 1.1 + c.id as f32);
                     }
                 }
             }
@@ -890,40 +859,20 @@ pub fn sync(
                 let k = &g.bal.waves.kinds[c.kind];
                 let e = if models.has(&k.look) {
                     let root = commands.spawn((tf, Visibility::default(), Board)).id();
-                    let height = k.size * 3.3;
-                    let model = crate::creatures::spawn(commands, models, root, &k.look, height, c.air, 0.9 + 0.5 * k.speed_mult);
-                    let mut parts = CreepParts { model, shimmer: None, bubble: None, frost: None, shown: true };
-                    if k.invisible {
-                        let m = gfx.mat(mats, CColor::new(0.75, 0.8, 1.0, 1.0), 4, 0.3);
-                        let sh = commands
-                            .spawn((
-                                Mesh3d(gfx.sphere.clone()),
-                                MeshMaterial3d(m),
-                                Transform::from_xyz(0.0, height * 0.45, 0.0).with_scale(Vec3::new(height * 0.4, height * 0.5, height * 0.4)),
-                                Visibility::Hidden,
-                                NotShadowCaster,
-                            ))
-                            .id();
-                        commands.entity(root).add_child(sh);
-                        parts.shimmer = Some(sh);
-                    }
-                    if k.shield > 0.0 {
-                        let m = gfx.mat(mats, CColor::new(0.45, 0.7, 1.0, 1.0), 4, 0.5);
-                        let r = height * 0.55;
-                        let b = commands
-                            .spawn((Mesh3d(gfx.sphere.clone()), MeshMaterial3d(m), Transform::from_xyz(0.0, height * 0.45, 0.0).with_scale(Vec3::splat(r)), NotShadowCaster))
-                            .id();
+                    let state = State { guise: if !c.visible() { Guise::Hidden } else if c.invisible { Guise::Revealed } else { Guise::Plain }, own: c.id as u32 % 32, ..default() };
+                    let model = crate::creatures::spawn(commands, models, root, (&k.look, k.elite), height, c.air, 0.9 + 0.5 * k.speed_mult, state);
+                    let mut parts = CreepParts { model, shield: None, wards: None, state, drawn: (state.guise, state.tag()), calm: 0.0, left: 0.0 };
+                    if c.max_shield > 0.0 {
+                        let r = height * 0.62;
+                        let b = commands.spawn(models.shield(Transform::from_xyz(0.0, height * 0.45, 0.0).with_scale(Vec3::ZERO))).id();
                         commands.entity(root).add_child(b);
-                        parts.bubble = Some((b, r));
+                        parts.shield = Some((b, r, 0));
                     }
-                    if !k.unslowable {
-                        let m = gfx.mat(mats, CColor::new(0.6, 0.85, 1.0, 1.0), 6, 0.6);
-                        let r = (k.size * 2.2).max(0.45);
-                        let f = commands
-                            .spawn((Mesh3d(gfx.shock.clone()), MeshMaterial3d(m), Transform::from_xyz(0.0, 0.06, 0.0).with_scale(Vec3::ZERO), NotShadowCaster))
-                            .id();
-                        commands.entity(root).add_child(f);
-                        parts.frost = Some((f, r));
+                    if c.immune {
+                        let gold = gfx.mat(mats, CColor::new(1.0, 0.66, 0.10, 1.0), 1, 0.0);
+                        let w = commands.spawn(models.wards(gold, Transform::from_xyz(0.0, height * 0.22, 0.0).with_scale(Vec3::splat(k.size * 1.65)))).id();
+                        commands.entity(root).add_child(w);
+                        parts.wards = Some(w);
                     }
                     scene.parts.insert(c.id, parts);
                     models.mark(root);
@@ -1333,14 +1282,12 @@ fn spawn_creature(commands: &mut Commands, g: &Game, kind: usize, tf: Transform,
     root.id()
 }
 
-/// Gentle idle motion: spinning gems, bobbing, flapping wings, particles.
+/// Gentle idle motion: spinning gems, bobbing, flapping wings.
 pub fn animate(
-    mut commands: Commands,
     time: Res<Time>,
-    mut spin: Query<(&Spin, &mut Transform), (Without<Bob>, Without<Wing>, Without<Particle>)>,
-    mut bob: Query<(&Bob, &mut Transform, Option<&Spin>), (Without<Wing>, Without<Particle>)>,
-    mut wings: Query<(&Wing, &mut Transform), Without<Particle>>,
-    mut parts: Query<(Entity, &mut Particle, &mut Transform)>,
+    mut spin: Query<(&Spin, &mut Transform), (Without<Bob>, Without<Wing>)>,
+    mut bob: Query<(&Bob, &mut Transform, Option<&Spin>), Without<Wing>>,
+    mut wings: Query<(&Wing, &mut Transform)>,
 ) {
     let t = time.elapsed_secs();
     let dt = time.delta_secs();
@@ -1355,23 +1302,6 @@ pub fn animate(
     }
     for (w, mut tf) in &mut wings {
         tf.rotation = Quat::from_rotation_z(w.0 * (t * 14.0).sin() * 0.7);
-    }
-    for (e, mut p, mut tf) in &mut parts {
-        p.life -= dt;
-        if p.life <= 0.0 {
-            commands.entity(e).despawn();
-            continue;
-        }
-        p.vel.y -= p.gravity * dt;
-        tf.translation += p.vel * dt;
-        let k = p.life / p.max;
-        match p.kind {
-            Fade::Shrink => {
-                tf.rotate_y(dt * 6.0);
-                tf.scale = p.scale * k.sqrt();
-            }
-            Fade::Pop => tf.scale = p.scale * (std::f32::consts::PI * (1.0 - k)).sin().max(0.0).sqrt(),
-        }
     }
 }
 
@@ -1389,65 +1319,6 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
         let (x, z) = (c.0 as f32 + 0.5, c.1 as f32 + 0.5);
         Vec3::new(x, ground(x, z) + lift, z)
     };
-
-    for c in &g.creeps {
-        let k = &g.bal.waves.kinds[c.kind];
-        let base = Vec3::new(c.pos.x, ground(c.pos.x, c.pos.y) + if c.air { 1.5 } else { 0.0 }, c.pos.y);
-        if !c.visible() {
-            continue;
-        }
-        // Menders: a slow green pulse showing their healing reach.
-        if c.heal > 0.0 {
-            let k2 = (t * 0.8 + c.id as f32 * 0.37).fract();
-            gizmos.circle(
-                Isometry3d::new(base + Vec3::Y * 0.08, up_rot),
-                facet_core::game::HEAL_RANGE * (0.3 + 0.7 * k2),
-                Color::srgba(0.4, 1.0, 0.5, 0.6 * (1.0 - k2)),
-            );
-        }
-        // Elites: a slowly turning crown of light in their colour.
-        if k.elite {
-            let col = Color::srgba(k.color[0] as f32 / 255.0, k.color[1] as f32 / 255.0, k.color[2] as f32 / 255.0, 0.9);
-            let r = k.size * 1.35;
-            let spin = t * 1.5 + c.id as f32;
-            for j in 0..6 {
-                let a0 = spin + j as f32 * TAU / 6.0;
-                let (p0, p1) = (base + Vec3::new(a0.cos() * r, 0.08, a0.sin() * r), base + Vec3::new((a0 + 0.6).cos() * r, 0.08, (a0 + 0.6).sin() * r));
-                gizmos.line(p0, p1, col);
-                gizmos.line(p0, p0 + Vec3::Y * 0.18, col.with_alpha(0.6));
-            }
-        }
-        // Warlords: a pulsing ring showing how far their rally reaches.
-        if c.rally > 0.0 {
-            let k2 = (t * 1.2 + c.id as f32 * 0.37).fract();
-            gizmos.circle(
-                Isometry3d::new(base + Vec3::Y * 0.08, up_rot),
-                facet_core::game::RALLY_RANGE * (0.3 + 0.7 * k2),
-                Color::srgba(1.0, 0.55, 0.2, 0.7 * (1.0 - k2)),
-            );
-        }
-        // Warded: a golden ring of protection.
-        if c.immune {
-            gizmos.circle(Isometry3d::new(base + Vec3::Y * 0.06, up_rot), k.size * 1.5, Color::srgba(1.0, 0.85, 0.3, 0.85));
-        }
-        // Sprinting: speed streaks behind.
-        if c.sprinting() {
-            let back = -Vec3::new(c.dir.x, 0.0, c.dir.y).normalize_or_zero();
-            let side = Vec3::new(-back.z, 0.0, back.x);
-            for o in [-0.18f32, 0.0, 0.18] {
-                let from = base + Vec3::Y * 0.3 + side * o + back * 0.35;
-                gizmos.line(from, from + back * 0.6, Color::srgba(1.0, 0.9, 0.7, 0.7));
-            }
-        }
-        // Status rings: frost (slowed) and poison.
-        if c.effective_slow() > 0.0 {
-            gizmos.circle(Isometry3d::new(base + Vec3::Y * 0.05, up_rot), k.size * 1.6, Color::srgba(0.5, 0.85, 1.0, 0.8));
-        }
-        if c.poison_t > 0.0 {
-            let a = 0.5 + 0.3 * (t * 4.0).sin();
-            gizmos.circle(Isometry3d::new(base + Vec3::Y * 0.1, up_rot), k.size * 1.9, Color::srgba(0.3, 1.0, 0.45, a));
-        }
-    }
 
     for fx in &g.fx {
         let a = (1.0 - fx.t / fx.life).clamp(0.0, 1.0);

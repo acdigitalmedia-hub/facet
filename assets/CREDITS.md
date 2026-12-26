@@ -4,7 +4,8 @@ Everything here is CC0 (public domain). No attribution is required, but credit i
 
 - **Creature models** – "Cute Animated Monsters" by Quaternius (CC0),
   https://opengameart.org/content/textured-cute-monster-pack. Converted from FBX to glTF with
-  assimp (`scripts/convert.py`, `scripts/fixweights.py`).
+  assimp (`scripts/convert.py`, `scripts/fixweights.py`), repainted for Facet with
+  `scripts/paint_creatures.py` (`models/skins/`).
 - **Long-game creature models** (the `UM_` files) – "Ultimate Monsters" by Quaternius (CC0),
   https://quaternius.com/packs/ultimatemonsters.html. Imported with `scripts/import_ultimate.py`
   (shared texture atlas split out of each glTF).

@@ -4,6 +4,7 @@
 // No console window behind the game on Windows (debug builds keep it for logs).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ailments;
 mod arcade;
 mod expedition;
 mod atmosphere;
@@ -637,7 +638,7 @@ fn gallery(mut commands: Commands, sim: Res<Sim>, models: Res<creatures::Models>
         let z = cz + row * 3.0;
         let y = sim.scene.ground(x, z) + if k.air { 1.5 } else { 0.0 };
         let root = commands.spawn((Transform::from_xyz(x, y, z), Visibility::default(), view::Board)).id();
-        creatures::spawn(&mut commands, &models, root, &k.look, k.size * 3.3, k.air, 1.0);
+        creatures::spawn(&mut commands, &models, root, (&k.look, k.elite), k.size * 3.3, k.air, 1.0, creatures::State { own: n as u32, ..default() });
         eprintln!("gallery {n}: {} at ({x:.1}, {z:.1})", k.name);
     }
     rig.focus = Vec3::new(cx, 0.0, cz + 1.5);
@@ -645,6 +646,51 @@ fn gallery(mut commands: Commands, sim: Res<Sim>, models: Res<creatures::Models>
     rig.pitch = 25f32.to_radians();
     rig.dist = 17.0;
     rig.target = None;
+}
+
+/// Debug: `FACET3D_STATES=n` shows enemy n (with `FACET3D_PLAY`, `FACET3D_WAVE` and
+/// `FACET3D_INTO`) in every state side by side: plain, slowed, poisoned, shredded, all three,
+/// struck / shielded, shield failing, hidden, revealed, warded, sprinting / healing, rallying.
+/// `FACET3D_FACING=1` turns them away.
+fn states(mut sim: ResMut<Sim>, mut rig: ResMut<CamRig>, time: Res<Time>, mut done: Local<bool>) {
+    let Some(kind) = std::env::var("FACET3D_STATES").ok().and_then(|v| v.parse::<usize>().ok()) else { return };
+    let back = std::env::var("FACET3D_FACING").is_ok();
+    let g = &mut sim.game;
+    let Some(first) = g.creeps.first().cloned() else { return };
+    let (cx, cz) = (g.map.w as f32 / 2.0, g.map.h as f32 / 2.0);
+    let air = g.bal.waves.kinds[kind].air;
+    g.creeps = (0..14)
+        .map(|n| {
+            let mut c = first.clone();
+            (c.id, c.kind, c.air, c.hp, c.max_hp) = (900 + n as u64, kind, air, 1e9, 1e9);
+            (c.pos.x, c.pos.y) = (cx + ((n % 6) as f32 - 2.5) * 2.4, cz + (n / 6) as f32 * 3.2 - 3.0);
+            (c.dir.x, c.dir.y) = (0.0, if back { -1.0 } else { 1.0 });
+            (c.speed, c.sprint, c.heal, c.rally, c.shield, c.max_shield) = (1e-4, 0.0, 0.0, 0.0, 0.0, 0.0);
+            (c.slow, c.slow_t, c.poison_t, c.poison_dps, c.shred, c.shred_t, c.flash) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            (c.invisible, c.immune, c.revealed) = (false, false, 0.0);
+            let all = n == 4;
+            if n == 1 || all { (c.slow, c.slow_t) = (0.4, 9.0) }
+            if n == 2 || all { (c.poison_dps, c.poison_t) = (1.0, 9.0) }
+            if n == 3 || all { (c.shred, c.shred_t) = (2.0, 9.0) }
+            match n {
+                5 => c.flash = 0.08,
+                6 => (c.shield, c.max_shield) = (10.0, 10.0),
+                7 => (c.shield, c.max_shield) = (2.5, 10.0),
+                8 => c.invisible = true,
+                9 => (c.invisible, c.revealed) = (true, 9.0),
+                10 => c.immune = true,
+                11 => (c.sprint, c.age) = (2.0, 3.9),
+                12 => c.heal = 0.03,
+                13 => c.rally = 0.2,
+                _ => {}
+            }
+            c
+        })
+        .collect();
+    if !*done && time.elapsed_secs() > 1.0 && std::env::var("FACET3D_CAM").is_err() {
+        *done = true;
+        (rig.focus, rig.yaw, rig.pitch, rig.dist, rig.target) = (Vec3::new(cx, 0.0, cz), 0.0, 38f32.to_radians(), 15.0, None);
+    }
 }
 
 /// Debug: `FACET3D_SHOTS=1` holds every tower's shot in place on the board (with
@@ -992,7 +1038,7 @@ fn main() {
                 })
                 .set(AssetPlugin { file_path: asset_dir(), ..default() }),
         )
-        .add_plugins((EguiPlugin::default(), gems::GemPlugin))
+        .add_plugins((EguiPlugin::default(), gems::GemPlugin, creatures::CreaturePlugin))
         .init_resource::<effects::Effects>()
         .add_audio_source::<audio::Music>()
         .insert_resource(sim)
@@ -1029,10 +1075,10 @@ fn main() {
         .add_systems(Startup, (setup, effects::setup))
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, (creatures::corpses, creatures::dress).chain(), atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
-        .add_systems(Update, (gallery, lineup).after(rebuild).before(sync_scene))
+        .add_systems(Update, (gallery, lineup, states).after(rebuild).before(sync_scene))
         .add_systems(Last, (debug_shot, frame_times, pad::pad_log, log_window, quit_request, save_on_exit).chain())
         .run();
 }
@@ -1048,6 +1094,7 @@ fn setup(
     mut gizmo_store: ResMut<GizmoConfigStore>,
     mut egui_settings: ResMut<EguiGlobalSettings>,
     mut stones: ResMut<Assets<gems::GemMaterial>>,
+    mut hides: ResMut<Assets<creatures::HideMaterial>>,
     sim: Res<Sim>,
 ) {
     // The interface gets its own full-window camera; the 3D camera's viewport shrinks to
@@ -1065,7 +1112,8 @@ fn setup(
         },
     ));
     commands.insert_resource(Gfx::new(&sim.bal, &mut meshes, &mut mats, &mut images, &mut stones));
-    commands.insert_resource(creatures::Models::load(&asset_dir(), &server, &mut graphs));
+    let looks = sim.bal.waves.kinds.iter().map(|k| (k.look.as_str(), k.elite, k.boss));
+    commands.insert_resource(creatures::Models::load(&asset_dir(), looks, &server, &mut graphs, &mut meshes, &mut hides));
     commands.insert_resource(Audio::load(&mut sounds, &server, sim.bal.gems.len(), sim.save.music, sim.save.sfx));
     let (def, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();
     def.line.width = 2.5;
