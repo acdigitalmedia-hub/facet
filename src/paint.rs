@@ -174,7 +174,7 @@ pub fn ripples() -> Image {
 }
 
 /// A repeating linear image with box-filtered mip levels, so nothing shimmers far away.
-fn tiling(n: usize, mut level: Vec<[f32; 4]>) -> Image {
+pub(crate) fn tiling(n: usize, mut level: Vec<[f32; 4]>) -> Image {
     let mut data = Vec::with_capacity(n * n * 16 / 3);
     let (mut size, mut levels) = (n, 0);
     loop {

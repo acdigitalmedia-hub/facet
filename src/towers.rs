@@ -159,7 +159,7 @@ fn slab(mb: &mut Mb, r0: f32, y0: f32, r1: f32, y1: f32, k: usize, w: f32, col: 
 }
 
 /// A closed tube along a curve, smooth across, with a radius per point.
-fn tube(mb: &mut Mb, pts: &[(Vec3, f32)], sides: usize, col: &dyn Fn(Vec3) -> Col) {
+pub(crate) fn tube(mb: &mut Mb, pts: &[(Vec3, f32)], sides: usize, col: &dyn Fn(Vec3) -> Col) {
     // Carry the frame along the curve so the tube never twists or pinches.
     let mut frames: Vec<(Vec3, Vec3)> = Vec::new();
     for i in 0..pts.len() {
@@ -219,7 +219,7 @@ fn lathe(mb: &mut Mb, outline: &[(f32, f32)], sides: usize, col: &dyn Fn(Vec3, V
 }
 
 /// A ring of round wire.
-fn hoop(mb: &mut Mb, r: f32, y: f32, w: f32, col: &dyn Fn(Vec3) -> Col) {
+pub(crate) fn hoop(mb: &mut Mb, r: f32, y: f32, w: f32, col: &dyn Fn(Vec3) -> Col) {
     let outline: Vec<(f32, f32)> = (0..5).map(|i| { let a = i as f32 / 5.0 * TAU; (r + a.cos() * w, y + a.sin() * w) }).collect();
     lathe(mb, &outline, 24, &|p, _| col(p));
 }
@@ -487,6 +487,24 @@ fn place(p: &mut ChildSpawnerCommands, b: &Built, cell: usize) {
     }
 }
 
+/// Where special `name` shoots from: how far forward of its middle, and how high.
+pub fn muzzle(name: &str) -> (f32, f32) {
+    match name {
+        "Sky Lance" => (0.46, 1.05),
+        "Obsidian Eye" => (0.23, 0.95),
+        "All-Seeing Eye" => (0.25, 1.20),
+        "Tempest" => (0.15, 1.45),
+        "Skyreaver" => (0.44, 1.42),
+        "Venom Spire" => (0.30, 1.03),
+        "Glacier Arc" => (0.0, 1.35),
+        "Gilded Idol" => (0.18, 0.83),
+        "Philosopher's Stone" => (0.0, 1.36),
+        "Inferno" => (0.0, 1.15),
+        "Bloodstone" => (0.0, 0.74),
+        _ => (0.0, 0.88),
+    }
+}
+
 /// A small picture of special `name`, `size` pixels square: straight RGBA, clear round it. Drawn
 /// here on the processor, once per tower, so the interface needs no camera of its own.
 pub fn picture(name: &str, size: usize) -> Option<Vec<u8>> {
@@ -506,14 +524,39 @@ pub fn picture(name: &str, size: usize) -> Option<Vec<u8>> {
     gather(&model(name)?.parts, Transform::default(), &mut tris);
     // Seen from in front and above, like on the board.
     let turn = Quat::from_rotation_x(0.55) * Quat::from_rotation_y(-0.25);
-    let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
     for (_, v, n, _) in &mut tris {
         *v = v.map(|q| turn * q);
         *n = n.map(|q| turn * q);
-        for q in v {
-            lo = lo.min(q.xy());
-            hi = hi.max(q.xy());
-        }
+    }
+    // Clear glass goes on last, over what is behind it.
+    tris.sort_by_key(|t| t.0 == Surface::Glass);
+    let sun = Vec3::new(-0.5, 0.65, 0.6).normalize();
+    Some(draw(tris, size, |surface, _, n, base| {
+        let base = base.truncate();
+        let light = 0.45 + 0.95 * n.dot(sun).max(0.0);
+        let shine = |power: f32| n.dot((sun + Vec3::Z).normalize()).max(0.0).powf(power);
+        let lit = match *surface {
+            Surface::Bright => base,
+            Surface::Glow(c, g) => Vec3::from(c) * g.min(2.0),
+            Surface::Metal => base * (light + 1.2 * shine(14.0)),
+            Surface::Gloss(e, g) => base * light + Vec3::from(e) * g * 0.6 + 0.7 * shine(40.0),
+            _ => base * light + 0.1 * shine(20.0),
+        };
+        (lit, if *surface == Surface::Glass { 0.35 } else { 1.0 })
+    }))
+}
+
+/// A triangle to draw: what it is made of, its corners, their normals and colors.
+type Tri<S> = (S, [Vec3; 3], [Vec3; 3], [Col; 3]);
+
+/// Draws triangles seen from the front (+z), fitted to a picture `size` pixels square: straight
+/// RGBA, clear round them. `lit` gives the light at a spot (material, place, normal, color) and
+/// how solid it is.
+pub(crate) fn draw<S>(tris: Vec<Tri<S>>, size: usize, lit: impl Fn(&S, Vec3, Vec3, Vec4) -> (Vec3, f32)) -> Vec<u8> {
+    let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
+    for q in tris.iter().flat_map(|t| t.1) {
+        lo = lo.min(q.xy());
+        hi = hi.max(q.xy());
     }
     const FINE: usize = 3;
     let w = size * FINE;
@@ -521,9 +564,6 @@ pub fn picture(name: &str, size: usize) -> Option<Vec<u8>> {
     let middle = (lo + hi) / 2.0;
     let mut depth = vec![f32::MIN; w * w];
     let mut color = vec![Vec4::ZERO; w * w];
-    let sun = Vec3::new(-0.5, 0.65, 0.6).normalize();
-    // Clear glass goes on last, over what is behind it.
-    tris.sort_by_key(|t| t.0 == Surface::Glass);
     for (surface, v, n, c) in &tris {
         let p = v.map(|q| Vec2::new((q.x - middle.x) * scale, (middle.y - q.y) * scale) + w as f32 / 2.0);
         let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
@@ -541,22 +581,14 @@ pub fn picture(name: &str, size: usize) -> Option<Vec<u8>> {
                 if k.min_element() < 0.0 || z <= depth[i] {
                     continue;
                 }
-                let base = (Vec4::from(c[0]) * k.x + Vec4::from(c[1]) * k.y + Vec4::from(c[2]) * k.z).truncate();
+                let base = Vec4::from(c[0]) * k.x + Vec4::from(c[1]) * k.y + Vec4::from(c[2]) * k.z;
                 let n = (n[0] * k.x + n[1] * k.y + n[2] * k.z).normalize_or(Vec3::Z);
-                let light = 0.45 + 0.95 * n.dot(sun).max(0.0);
-                let shine = |power: f32| n.dot((sun + Vec3::Z).normalize()).max(0.0).powf(power);
-                let lit = match *surface {
-                    Surface::Bright => base,
-                    Surface::Glow(c, g) => Vec3::from(c) * g.min(2.0),
-                    Surface::Metal => base * (light + 1.2 * shine(14.0)),
-                    Surface::Gloss(e, g) => base * light + Vec3::from(e) * g * 0.6 + 0.7 * shine(40.0),
-                    _ => base * light + 0.1 * shine(20.0),
-                };
-                if *surface == Surface::Glass {
-                    color[i] = color[i].lerp(lit.extend(1.0), 0.35);
+                let (light, solid) = lit(surface, v[0] * k.x + v[1] * k.y + v[2] * k.z, n, base);
+                if solid < 1.0 {
+                    color[i] = color[i].lerp(light.extend(1.0), solid);
                 } else {
                     depth[i] = z;
-                    color[i] = lit.extend(1.0);
+                    color[i] = light.extend(1.0);
                 }
             }
         }
@@ -573,7 +605,7 @@ pub fn picture(name: &str, size: usize) -> Option<Vec<u8>> {
             out.extend([c.red, c.green, c.blue, sum.w / (FINE * FINE) as f32].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
         }
     }
-    Some(out)
+    out
 }
 
 /// A moving part of the tower on `cell`.
@@ -732,6 +764,22 @@ pub fn animate(time: Res<Time>, sim: Res<Sim>, mut q: Query<(&mut Moves, &mut Tr
     }
 }
 
+/// Edges that don't have a triangle on both sides (tests).
+#[cfg(test)]
+pub(crate) fn open_edges(mb: &Mb) -> usize {
+    let key = |p: Vec3| (p * 2e4).round().as_ivec3();
+    let mut n: HashMap<_, usize> = HashMap::new();
+    for t in mb.triangles() {
+        for i in 0..3 {
+            let (a, b) = (key(t[i]), key(t[(i + 1) % 3]));
+            if a != b {
+                *n.entry(if a.to_array() < b.to_array() { (a, b) } else { (b, a) }).or_default() += 1;
+            }
+        }
+    }
+    n.values().filter(|&&c| c % 2 != 0).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,20 +804,6 @@ mod tests {
     }
 
     /// Edges that don't close: every edge must be used by an even number of triangles.
-    fn open_edges(mb: &Mb) -> usize {
-        let key = |p: Vec3| (p * 2e4).round().as_ivec3();
-        let mut n: HashMap<_, usize> = HashMap::new();
-        for t in mb.triangles() {
-            for i in 0..3 {
-                let (a, b) = (key(t[i]), key(t[(i + 1) % 3]));
-                if a != b {
-                    *n.entry(if a.to_array() < b.to_array() { (a, b) } else { (b, a) }).or_default() += 1;
-                }
-            }
-        }
-        n.values().filter(|&&c| c % 2 != 0).count()
-    }
-
     #[test]
     fn towers_have_no_holes() {
         each(|name, m, parts| {

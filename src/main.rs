@@ -14,8 +14,11 @@ mod editor;
 mod env;
 mod menus;
 mod dressing;
+mod effects;
+mod gems;
 mod mesh;
 mod paint;
+mod shots;
 mod solid;
 mod towers;
 mod water;
@@ -536,16 +539,68 @@ fn frame_times(time: Res<Time<Real>>, mut all: Local<Vec<f32>>, mut win: Query<&
 /// levels 1 to 5 in turn; `FACET3D_LINEUP=2` builds two of each, the second with 300 kills.
 fn lineup(mut sim: ResMut<Sim>, mut done: Local<bool>) {
     use facet_core::game::{Kind, Occ, Tower};
-    let Some(sets) = std::env::var("FACET3D_LINEUP").ok().and_then(|v| v.parse::<usize>().ok()) else { return };
+    let Some(mut sets) = std::env::var("FACET3D_LINEUP").ok().and_then(|v| v.parse::<usize>().ok()) else { return };
+    if sim.screen == Screen::Playing && (sets == 31 || *done && sets >= 40) {
+        // Enemies that last, to see a strong tower's shots; for timing they also stand
+        // still among the towers, so that all of those go on firing at any speed.
+        let g = &mut sim.game;
+        for k in 0..g.creeps.len() {
+            if g.creeps[k].max_hp > 1e6 {
+                continue;
+            }
+            (g.creeps[k].hp, g.creeps[k].max_hp) = (1e9, 1e9);
+            if sets == 31 {
+                let n = g.creeps[k].id as i32 * 7;
+                let cell = (g.map.w / 2 - 9 + n % 19, g.map.h / 2 - 7 + n / 19 * 3 % 13);
+                g.creeps[k].pos = g.center(g.idx(cell));
+                g.creeps[k].speed = 0.001;
+            }
+        }
+    }
     if *done || sim.screen != Screen::Playing || sim.time < 1.0 {
         return;
     }
     *done = true;
     let g = &mut sim.game;
+    if sets == 9 {
+        // Every gem at every quality, in a block.
+        for (q, n) in (0..5).flat_map(|q| (0..6).map(move |n| (q, n))) {
+            let i = g.idx((g.map.w / 2 - 6 + n as i32 * 2, g.map.h / 2 - 5 + q as i32 * 2));
+            g.grid[i] = Occ::Tower(Tower::new(Kind::Gem(n), q, false));
+        }
+        let bal = g.bal.clone();
+        let _ = g.rebind(bal);
+        g.rev += 1;
+        return;
+    }
+    if sets >= 10 {
+        // One gem at its five qualities, side by side; from 20, beside the first
+        // stretch of road; from 30, thirty of them along the whole road,
+        // with two sets of the special towers; from 40, five of one special tower by the first
+        // stretch.
+        let row = g.map.h / 2 + 2;
+        let mut cells: Vec<(i32, i32)> = (0..5).map(|q| (g.map.w / 2 - 4 + q * 2, row)).collect();
+        if sets >= 20 {
+            let near = |c: &(i32, i32)| g.route.iter().take(if (30..40).contains(&sets) { 999 } else { 16 }).skip(3).map(|r| (r.0 - c.0).abs().max((r.1 - c.1).abs())).min();
+            cells = (1..g.map.h - 1).flat_map(|y| (1..g.map.w - 1).map(move |x| (x, y))).filter(|c| near(c) == Some(1) && !g.route.contains(c) && !g.map.is_wall(c.0, c.1) && (c.0 + c.1 * 2) % 5 == 0).take(if (30..40).contains(&sets) { 30 } else { 5 }).collect();
+        }
+        for (q, c) in cells.into_iter().enumerate() {
+            eprintln!("lineup: quality {q} at {c:?}");
+            let i = g.idx(c);
+            g.grid[i] = Occ::Tower(Tower::new(if sets >= 40 { Kind::Special((sets - 40) % g.bal.specials.len()) } else { Kind::Gem(if sets >= 30 { q % 6 } else { sets % 10 }) }, q % 5, false));
+        }
+        if !(30..40).contains(&sets) {
+            let bal = g.bal.clone();
+            let _ = g.rebind(bal);
+            g.rev += 1;
+            return;
+        }
+        sets = 2;
+    }
     let n = g.bal.specials.len();
     let (w, h) = (g.map.w, g.map.h);
     // Every other cell of every other row, clear of the road, from the middle outwards.
-    let mut free: Vec<(i32, i32)> = (1..h / 2).flat_map(|y| (1..w / 2).map(move |x| (x * 2, y * 2))).filter(|c| !g.route.contains(c) && !g.map.is_wall(c.0, c.1)).collect();
+    let mut free: Vec<(i32, i32)> = (1..h / 2).flat_map(|y| (1..w / 2).map(move |x| (x * 2, y * 2))).filter(|c| !g.route.contains(c) && !g.map.is_wall(c.0, c.1) && matches!(g.grid[g.idx(*c)], Occ::Empty)).collect();
     free.sort_by_key(|c| ((c.1 - h / 2).abs() / 2, (c.0 - w / 2).abs(), c.1, c.0));
     for (k, c) in free.into_iter().take(n * sets).enumerate() {
         let i = g.idx(c);
@@ -589,6 +644,45 @@ fn gallery(mut commands: Commands, sim: Res<Sim>, models: Res<creatures::Models>
     rig.pitch = 25f32.to_radians();
     rig.dist = 17.0;
     rig.target = None;
+}
+
+/// Debug: `FACET3D_SHOTS=1` holds every tower's shot in place on the board (with
+/// `FACET3D_PLAY`), and beside it its hit at three moments, then its lightning or burning ground.
+fn shot_gallery(sim: Res<Sim>, time: Res<Time>, mut fx: ResMut<effects::Effects>, mut last: Local<f32>) {
+    if sim.screen != Screen::Playing || !std::env::var("FACET3D_SHOTS").is_ok_and(|v| v != "0") {
+        return;
+    }
+    let (g, t) = (&sim.game, time.elapsed_secs());
+    let lighter = sim.save.settings.reduced_fx || sim.save.settings.quality == facet_core::save::Quality::Low;
+    for (n, d) in g.bal.gems.iter().chain(&g.bal.specials).enumerate() {
+        let color = facet_core::color::Color::from_rgba(d.color[0], d.color[1], d.color[2], 255);
+        let style = shots::Style::of(Some(d), color);
+        let (col, row) = ((n / 8) as f32, (n % 8) as f32);
+        let spot = |x: f32| {
+            let (x, z) = (g.map.w as f32 / 2.0 - 11.0 + col * 8.0 + x, g.map.h as f32 / 2.0 - 7.0 + row * 1.9);
+            Vec3::new(x, sim.scene.ground(x, z), z)
+        };
+        fx.shot(&style, spot(0.0) + Vec3::Y * 0.6, Vec3::X, 0.15, 9.0, t, lighter);
+        for k in 0..3 {
+            // Each a third of the way behind the one before.
+            let turn = |t: f32| (t / 0.45 + k as f32 / 3.0).floor();
+            if turn(t) != turn(*last) {
+                let at = spot(1.6 + k as f32 * 1.3);
+                fx.hit(&style, at + Vec3::Y * 0.5, at, Vec3::X, 0.3, lighter);
+                if d.splash > 0.0 {
+                    fx.splash(&style, at, d.splash * 0.45, lighter);
+                }
+            }
+        }
+        let (a, b) = (spot(5.0), spot(6.6));
+        if d.chain > 0.0 {
+            fx.bolt(a + Vec3::Y * 0.5, b + Vec3::Y * 0.5, color, (t / 0.15).fract(), n as i32, lighter);
+        }
+        if d.burn > 0.0 {
+            fx.burning(b, facet_core::game::BURN_RADIUS, 1.0, facet_core::game::BURN_DURATION, color, t, lighter);
+        }
+    }
+    *last = t;
 }
 
 /// Orbit camera state.
@@ -742,6 +836,12 @@ fn main() {
         sim.save.settings.ui_scale = k;
         sim.save.settings.ui_auto = Some(false);
     }
+    match std::env::var("FACET3D_QUALITY").as_deref() {
+        Ok("low") => sim.save.settings.quality = facet_core::save::Quality::Low,
+        Ok("medium") => sim.save.settings.quality = facet_core::save::Quality::Medium,
+        Ok("high") => sim.save.settings.quality = facet_core::save::Quality::High,
+        _ => {}
+    }
     let (map_w, map_h) = (sim.maps[map].w, sim.maps[map].h);
     if std::env::var("FACET3D_EDITOR").is_ok() {
         sim.open_editor();
@@ -843,8 +943,8 @@ fn main() {
                 })
                 .set(AssetPlugin { file_path: asset_dir(), ..default() }),
         )
-        .add_plugins(EguiPlugin::default())
-        .init_gizmo_group::<view::BoltGizmos>()
+        .add_plugins((EguiPlugin::default(), gems::GemPlugin))
+        .init_resource::<effects::Effects>()
         .add_audio_source::<audio::Music>()
         .insert_resource(sim)
         // Animated creature bones must follow their moving roots every frame.
@@ -877,10 +977,10 @@ fn main() {
             }
             st
         })
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, effects::setup))
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, (view::animate, towers::animate).chain(), view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, camera, view::clear_view, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, (gems::reskin, sync_scene).chain(), (view::animate, towers::animate).chain(), view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
         .add_systems(Update, (gallery, lineup).after(rebuild).before(sync_scene))
@@ -898,6 +998,7 @@ fn setup(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut gizmo_store: ResMut<GizmoConfigStore>,
     mut egui_settings: ResMut<EguiGlobalSettings>,
+    mut stones: ResMut<Assets<gems::GemMaterial>>,
     sim: Res<Sim>,
 ) {
     // The interface gets its own full-window camera; the 3D camera's viewport shrinks to
@@ -914,13 +1015,11 @@ fn setup(
             ..default()
         },
     ));
-    commands.insert_resource(Gfx::new(&sim.bal, &mut meshes, &mut mats, &mut images));
+    commands.insert_resource(Gfx::new(&sim.bal, &mut meshes, &mut mats, &mut images, &mut stones));
     commands.insert_resource(creatures::Models::load(&asset_dir(), &server, &mut graphs));
     commands.insert_resource(Audio::load(&mut sounds, &server, sim.bal.gems.len(), sim.save.music, sim.save.sfx));
     let (def, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();
     def.line.width = 2.5;
-    let (bolt, _) = gizmo_store.config_mut::<view::BoltGizmos>();
-    bolt.line.width = 7.0;
 
     commands.spawn((
         Camera3d::default(),
@@ -1170,11 +1269,13 @@ fn rebuild(
     mut images: ResMut<Assets<Image>>,
     board: Query<Entity, (With<Board>, Without<ChildOf>)>,
     mut fog: Query<(Entity, &mut DistanceFog)>,
+    mut fx: ResMut<effects::Effects>,
 ) {
     if !sim.pending {
         return;
     }
     sim.pending = false;
+    fx.clear();
     // A new board starts on the player's own (debug: FACET3D_PEEK=k watches rival k).
     sim.watch = std::env::var("FACET3D_PEEK").ok().and_then(|v| v.parse().ok()).filter(|&k: &usize| k < sim.rivals.len());
     for e in &board {
@@ -1476,6 +1577,7 @@ fn sync_scene(
     st: Res<UiState>,
     mut sim: ResMut<Sim>,
     mut gfx: ResMut<Gfx>,
+    mut fx: ResMut<effects::Effects>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<&mut Transform, Without<view::CreatureModel>>,
     mut models: ResMut<creatures::Models>,
@@ -1485,7 +1587,7 @@ fn sync_scene(
         return;
     }
     let lighter = sim.save.settings.reduced_fx || sim.save.settings.quality == facet_core::save::Quality::Low || st.speed >= 4;
-    view::sync(lighter, &mut commands, &mut sim, &mut gfx, &mut mats, &mut transforms, &mut models, time.elapsed_secs());
+    view::sync(lighter, &mut commands, &mut sim, &mut gfx, &mut fx, &mut mats, &mut transforms, &mut models, time.elapsed_secs());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1731,8 +1833,8 @@ pub fn click_cell(g: &mut Game, c: (i32, i32), audio: &mut Audio) {
     }
 }
 
-fn draw_overlays(sim: Res<Sim>, st: Res<UiState>, mut gizmos: Gizmos, mut bolts: Gizmos<view::BoltGizmos>) {
-    view::overlays(&sim, &st, &mut gizmos, &mut bolts);
+fn draw_overlays(sim: Res<Sim>, st: Res<UiState>, mut gizmos: Gizmos) {
+    view::overlays(&sim, &st, &mut gizmos);
 }
 
 #[cfg(test)]

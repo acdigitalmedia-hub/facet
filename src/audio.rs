@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use bevy::audio::{AudioSinkPlayback, ChannelCount, Decodable, PlaybackMode, Sample, SampleRate, Source, Volume};
 use bevy::prelude::*;
 use facet_core::game::{Event, Game, Phase};
-use crate::view::{Attack, attack_style};
+use crate::shots::{Attack, attack};
 
 const RATE: u32 = 22050;
 
@@ -497,7 +497,7 @@ impl Audio {
             Event::Shot { src } => {
                 // Share the original rate limit across all attack sounds.
                 if let Some(tower) = game.tower(*src) {
-                    self.play(Sfx::Shot(attack_style(game.def(tower.kind))), 0.08, 0.07);
+                    self.play(Sfx::Shot(attack(game.def(tower.kind))), 0.08, 0.07);
                 }
             }
             Event::Splash { .. } => self.play(Sfx::Boom, 0.3, 0.12),

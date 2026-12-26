@@ -253,7 +253,7 @@ impl Default for UiState {
     fn default() -> UiState {
         UiState {
             auto_scale: 1.0,
-            speed: 1,
+            speed: std::env::var("FACET3D_SPEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, crate::MAX_SPEED),
             paused: false,
             book: false,
             new_best: false,
@@ -389,32 +389,64 @@ fn install_fonts(ctx: &egui::Context) {
 // ---------------------------------------------------------------------------------------------
 // Small drawing helpers
 
-/// A gem (or special crystal) icon on a tier-colored ring.
-fn gem_icon(p: &egui::Painter, c: Pos2, r: f32, col: Color32, rank: usize, special: bool) {
-    p.circle_filled(c, r * 0.95, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
-    p.circle_stroke(c, r * 0.92, Stroke::new(r * 0.12, if special { GOLD } else { tier_rim(rank) }));
-    let pts: Vec<Pos2> = if special {
-        vec![c + V2::new(0.0, -r * 0.8), c + V2::new(r * 0.38, 0.0), c + V2::new(0.0, r * 0.8), c + V2::new(-r * 0.38, 0.0)]
-    } else {
-        (0..6).map(|k| {
-            let a = k as f32 / 6.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-            c + V2::new(a.cos(), a.sin()) * r * 0.62
-        }).collect()
+/// A gem's own small picture on a ring in its quality's color.
+fn gem_icon(p: &egui::Painter, c: Pos2, r: f32, g: &Game, kind: Kind, rank: usize) {
+    let col = c32(g.color(kind));
+    let Kind::Gem(n) = kind else { return plain_icon(p, c, r, col, GOLD) };
+    let def = &g.bal.gems[n];
+    let rim = tier_rim(rank);
+    let Some(tex) = pictured(p.ctx(), (&def.name, rank, def.color), { let (name, color) = (def.name.clone(), def.color.map(|v| v as f32 / 255.0)); move |size| Some(crate::gems::picture(&name, color, rank, size)) }) else {
+        return plain_icon(p, c, r, col, rim);
     };
-    let n = pts.len();
-    for k in 0..n {
-        let a = pts[k];
-        let b = pts[(k + 1) % n];
-        let mid = ((a + b.to_vec2()).to_vec2() / 2.0 - c.to_vec2()).normalized();
-        // Light from the top-left.
-        let light = (-mid.x * 0.6 - mid.y * 0.8) * 0.5 + 0.5;
-        let shade = if light > 0.5 { lerp32(col, Color32::WHITE, (light - 0.5) * 0.9) } else { lerp32(col, Color32::BLACK, (0.5 - light) * 0.9) };
-        p.add(Shape::convex_polygon(vec![c, a, b], shade, Stroke::NONE));
-    }
-    p.add(Shape::closed_line(pts, Stroke::new(1.0, alpha(Color32::WHITE, 0.35))));
-    if rank >= 3 {
-        p.circle_filled(c + V2::new(-r * 0.2, -r * 0.25), r * 0.08, Color32::WHITE);
-    }
+    p.circle_filled(c, r * 0.95, lerp32(col, Color32::BLACK, 0.80));
+    p.circle_stroke(c, r * 0.92, Stroke::new(r * 0.10, rim));
+    p.image(tex.id(), Rect::from_center_size(c, V2::splat(r * 1.52)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+}
+
+/// A simple crystal on a ring, until a picture is ready or where there is none.
+fn plain_icon(p: &egui::Painter, c: Pos2, r: f32, col: Color32, rim: Color32) {
+    p.circle_filled(c, r * 0.95, Color32::from_rgba_unmultiplied(0, 0, 0, 110));
+    p.circle_stroke(c, r * 0.92, Stroke::new(r * 0.12, rim));
+    let (top, right, foot, left) = (c + V2::new(0.0, -r * 0.7), c + V2::new(r * 0.42, 0.0), c + V2::new(0.0, r * 0.7), c + V2::new(-r * 0.42, 0.0));
+    p.add(Shape::convex_polygon(vec![top, c, left], lerp32(col, Color32::WHITE, 0.4), Stroke::NONE));
+    p.add(Shape::convex_polygon(vec![top, right, c], col, Stroke::NONE));
+    p.add(Shape::convex_polygon(vec![left, c, foot], lerp32(col, Color32::BLACK, 0.15), Stroke::NONE));
+    p.add(Shape::convex_polygon(vec![c, right, foot], lerp32(col, Color32::BLACK, 0.4), Stroke::NONE));
+}
+
+/// A small picture on its way from a background task, or finished (None: there isn't one).
+#[derive(Clone)]
+enum Picture {
+    Coming(std::sync::Arc<std::sync::OnceLock<Option<Vec<u8>>>>),
+    Ready(Option<egui::TextureHandle>),
+}
+
+/// A picture made once by `make` (given its size in pixels) and kept. None if there is none, or
+/// not yet: drawing one takes many milliseconds, so it happens in the background.
+fn pictured(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, make: impl FnOnce(usize) -> Option<Vec<u8>> + Send + 'static) -> Option<egui::TextureHandle> {
+    const SIZE: usize = 96;
+    let id = egui::Id::new(("picture", key));
+    let coming = match ctx.data(|d| d.get_temp::<Picture>(id)) {
+        Some(Picture::Ready(tex)) => return tex,
+        Some(Picture::Coming(c)) => c,
+        None => {
+            let c = std::sync::Arc::new(std::sync::OnceLock::new());
+            let out = c.clone();
+            bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { let _ = out.set(make(SIZE)); }).detach();
+            ctx.data_mut(|d| d.insert_temp(id, Picture::Coming(c.clone())));
+            c
+        }
+    };
+    let Some(made) = coming.get() else {
+        ctx.request_repaint();
+        return None;
+    };
+    let tex = made.as_ref().map(|px| {
+        let image = egui::ColorImage::from_rgba_unmultiplied([SIZE, SIZE], px);
+        ctx.load_texture(format!("{id:?}"), image, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)))
+    });
+    ctx.data_mut(|d| d.insert_temp(id, Picture::Ready(tex.clone())));
+    tex
 }
 
 /// Quality pips: one small diamond per quality (Rough … Radiant), filled up to `tier` in that
@@ -449,40 +481,17 @@ pub(crate) fn quality_row(ui: &mut egui::Ui, g: &Game, tier: usize) {
 pub(crate) fn tower_icon(ui: &mut egui::Ui, g: &Game, t: &Tower, size: f32) {
     let (rect, _) = ui.allocate_exact_size(V2::splat(size), Sense::hover());
     if let Kind::Special(sp) = t.kind {
-        special_icon(ui.painter(), rect, &g.bal.specials[sp].name, c32(g.color(t.kind)), t.rank);
+        special_icon(ui.painter(), rect, &g.bal.specials[sp].name, c32(g.color(t.kind)));
     } else {
-        gem_icon(ui.painter(), rect.center(), size / 2.0, c32(g.color(t.kind)), t.rank, false);
+        gem_icon(ui.painter(), rect.center(), size / 2.0, g, t.kind, t.rank);
     }
 }
 
 /// A special tower's own small picture on a gold ring, or a crystal if it has no model.
-fn special_icon(p: &egui::Painter, rect: Rect, name: &str, col: Color32, rank: usize) {
-    const SIZE: usize = 96;
-    let id = egui::Id::new(("tower picture", name));
-    let ctx = p.ctx();
-    let known: Option<Option<egui::TextureHandle>> = ctx.data(|d| d.get_temp(id));
-    // Drawing one takes several milliseconds, so at most one a frame: the first time the
-    // Recipe Book opens they fill in one after another.
-    let (last, now) = (egui::Id::new("last tower picture"), ctx.cumulative_pass_nr());
-    let picture = known.unwrap_or_else(|| {
-        if ctx.data(|d| d.get_temp::<u64>(last)) == Some(now) {
-            ctx.request_repaint();
-            return None;
-        }
-        let made = crate::towers::picture(name, SIZE).map(|px| {
-            let image = egui::ColorImage::from_rgba_unmultiplied([SIZE, SIZE], &px);
-            ctx.load_texture(format!("tower {name}"), image, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)))
-        });
-        ctx.data_mut(|d| {
-            d.insert_temp(id, made.clone());
-            d.insert_temp(last, now);
-        });
-        made
-    });
+fn special_icon(p: &egui::Painter, rect: Rect, name: &str, col: Color32) {
     let (c, r) = (rect.center(), rect.width() / 2.0);
-    let Some(tex) = picture else {
-        gem_icon(p, c, r, col, rank, true);
-        return;
+    let Some(tex) = pictured(p.ctx(), name, { let name = name.to_string(); move |size| crate::towers::picture(&name, size) }) else {
+        return plain_icon(p, c, r, col, GOLD);
     };
     p.circle_filled(c, r * 0.95, lerp32(col, Color32::BLACK, 0.66));
     p.circle_stroke(c, r * 0.92, Stroke::new(r * 0.10, GOLD));
@@ -2938,7 +2947,7 @@ fn draft_tray(ui: &mut egui::Ui, g: &mut Game, offers: &[(usize, usize); 3], tra
             p.rect_filled(r, CornerRadius::same(5), fill);
             p.rect_stroke(r, CornerRadius::same(5), Stroke::new(if picked { 2.5 } else { 1.0 }, rim), StrokeKind::Inside);
             let icon = if compact { Pos2::new(r.center().x,r.top()+17.0) } else { Pos2::new(r.left()+22.0, r.center().y) };
-            gem_icon(p, icon, if compact { 12.0 } else { 15.0 }, c32(g.color(t.kind)), tier, false);
+            gem_icon(p, icon, if compact { 14.0 } else { 17.0 }, g, t.kind, tier);
             let x = if compact { r.center().x } else { r.center().x+16.0 };
             let y = r.bottom()-if tag.is_empty() { 24.0 } else { 33.0 };
             p.text(Pos2::new(x,y), Align2::CENTER_CENTER, g.ing_name(ing), FontId::new(13.0,bold()), if picked { GOLD } else { TEXT });
@@ -3012,7 +3021,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                     p.rect_stroke(r, CornerRadius::same(4), border, StrokeKind::Inside);
                     match &tw {
                         Some(t) => {
-                            gem_icon(p, r.center() - V2::new(0.0, 8.0), if hh { 16.0 } else { 19.0 }, c32(g.color(t.kind)), t.rank, false);
+                            gem_icon(p, r.center() - V2::new(0.0, 8.0), if hh { 16.0 } else { 19.0 }, g, t.kind, t.rank);
                             quality_pips(p, Pos2::new(r.center().x, r.max.y - 10.0), t.rank, g.bal.max_tier(), 8.5);
                         }
                         None if g.puzzle.is_some() => {
@@ -3021,7 +3030,7 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                             let next = k == g.placed.len();
                             if next { p.rect_stroke(r, CornerRadius::same(4), Stroke::new(2.0, GOLD), StrokeKind::Inside); }
                             resp.clone().on_hover_text(format!("{} {}", g.bal.tier_names[puzzle.tier], g.bal.gems[puzzle.gems[k]].name));
-                            gem_icon(p, r.center() - V2::new(0.0, 8.0), if next { 16.0 } else { 12.0 }, c32(g.color(kind)), puzzle.tier, false);
+                            gem_icon(p, r.center() - V2::new(0.0, 8.0), if next { 16.0 } else { 12.0 }, g, kind, puzzle.tier);
                             let label = if next { "Next".to_string() } else { format!("#{}", k + 1) };
                             p.text(Pos2::new(r.center().x, r.max.y - 10.0), Align2::CENTER_CENTER, label, FontId::new(13.0, bold()), if next { GOLD } else { DIM });
                         }

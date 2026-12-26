@@ -47,7 +47,7 @@ const BLINK_COOLDOWN: f32 = 3.0;
 pub const SEE_NEAR: f32 = 1.6;
 /// How long an invisible enemy stays visible after being revealed.
 const REVEAL_LINGER: f32 = 0.6;
-const BURN_DURATION: f32 = 3.0;
+pub const BURN_DURATION: f32 = 3.0;
 pub const BURN_RADIUS: f32 = 0.8;
 /// Seconds without being hit before a shield starts recharging.
 const SHIELD_DELAY: f32 = 2.5;

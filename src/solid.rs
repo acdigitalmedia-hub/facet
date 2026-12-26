@@ -146,6 +146,13 @@ pub fn chiseled(c: Vec3, r: Vec3, n: usize, seed: u32) -> Vec<Vec3> {
         let y = y + 0.25 * (rnd(i as i32, 3, seed) - 0.5);
         (Vec3::new(a.cos() * s, y, a.sin() * s).normalize(), 0.80 + 0.22 * rnd(i as i32, 2, seed))
     }).collect();
+    corners(&cuts, 0.03).into_iter().map(|p| c + p * r).collect()
+}
+
+/// Corners of the solid left by cutting flat along each plane (outward normal, distance from
+/// the middle). Corners closer than `merge` become one.
+pub fn corners(cuts: &[(Vec3, f32)], merge: f32) -> Vec<Vec3> {
+    let n = cuts.len();
     let mut out: Vec<Vec3> = Vec::new();
     for i in 0..n {
         for j in i + 1..n {
@@ -156,13 +163,13 @@ pub fn chiseled(c: Vec3, r: Vec3, n: usize, seed: u32) -> Vec<Vec3> {
                     continue;
                 }
                 let p = (b.cross(d) * da + d.cross(a) * db + a.cross(b) * dd) / det;
-                if p.length() < 1.6 && cuts.iter().all(|(m, e)| m.dot(p) <= e + 1e-4) && out.iter().all(|o| o.distance(p) > 0.03) {
+                if p.length() < 1.6 && cuts.iter().all(|(m, e)| m.dot(p) <= e + 1e-4) && out.iter().all(|o| o.distance(p) > merge) {
                     out.push(p);
                 }
             }
         }
     }
-    out.into_iter().map(|p| c + p * r).collect()
+    out
 }
 
 /// Rock: cool dark foot, lighter top, and moss, snow or soot (`cap`) lying on the flatter tops.
