@@ -310,7 +310,8 @@ Debug helpers (debug runs never write records): `FACET3D_MAP=n`, `FACET3D_PLAY=d
 updating; `FACET3D_UPDATE=1` also installs without asking), `FACET3D_NOUPDATE=1` (skip the check), `FACET3D_RUNSAVE=1` (debug runs normally leave the saved
 run alone; this lets them save and load it), `FACET3D_RESUME=1` (continue the saved run at once), `FACET3D_UPDATE_API=url` (read the release JSON from elsewhere), `FACET3D_PAD=1` (controller hints
 without a controller), `FACET3D_NOUI=1` (hide the interface), `FACET3D_SHOT=out.png` (save a
-screenshot of the game window after `FACET3D_SHOT_AT` seconds, default 6, then quit), `FACET3D_FRAMES=1`
+screenshot of the game window after `FACET3D_SHOT_AT` seconds, default 6, then quit), `FACET3D_LINEUP=1`
+(with `FACET3D_PLAY`: build every special tower on the board, at levels 1 to 5 in turn; `2` builds two of each, the second with 300 kills), `FACET3D_FRAMES=1`
 (time frames without vsync for six seconds, print the typical one and the slowest 1%, then quit).
 
 ## Map editor

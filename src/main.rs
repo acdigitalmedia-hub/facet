@@ -17,6 +17,7 @@ mod dressing;
 mod mesh;
 mod paint;
 mod solid;
+mod towers;
 mod water;
 mod nav;
 mod forecast;
@@ -531,6 +532,36 @@ fn frame_times(time: Res<Time<Real>>, mut all: Local<Vec<f32>>, mut win: Query<&
     }
 }
 
+/// Debug: `FACET3D_LINEUP=1` builds every special tower on the board (with `FACET3D_PLAY`), at
+/// levels 1 to 5 in turn; `FACET3D_LINEUP=2` builds two of each, the second with 300 kills.
+fn lineup(mut sim: ResMut<Sim>, mut done: Local<bool>) {
+    use facet_core::game::{Kind, Occ, Tower};
+    let Some(sets) = std::env::var("FACET3D_LINEUP").ok().and_then(|v| v.parse::<usize>().ok()) else { return };
+    if *done || sim.screen != Screen::Playing || sim.time < 1.0 {
+        return;
+    }
+    *done = true;
+    let g = &mut sim.game;
+    let n = g.bal.specials.len();
+    let (w, h) = (g.map.w, g.map.h);
+    // Every other cell of every other row, clear of the road, from the middle outwards.
+    let mut free: Vec<(i32, i32)> = (1..h / 2).flat_map(|y| (1..w / 2).map(move |x| (x * 2, y * 2))).filter(|c| !g.route.contains(c) && !g.map.is_wall(c.0, c.1)).collect();
+    free.sort_by_key(|c| ((c.1 - h / 2).abs() / 2, (c.0 - w / 2).abs(), c.1, c.0));
+    for (k, c) in free.into_iter().take(n * sets).enumerate() {
+        let i = g.idx(c);
+        let mut tower = Tower::new(Kind::Special(k % n), k % 5, false);
+        tower.kills = if k >= n { 300 } else { 0 };
+        g.grid[i] = Occ::Tower(tower);
+        eprintln!("lineup: {} at {c:?}", g.bal.specials[k % n].name);
+    }
+    // A wave under way has listed its towers already: have it list them again.
+    let bal = g.bal.clone();
+    if let Err(e) = g.rebind(bal) {
+        eprintln!("lineup: {e}");
+    }
+    g.rev += 1;
+}
+
 /// Debug: `FACET3D_GALLERY=1` lines every enemy model up facing the camera (with
 /// `FACET3D_PLAY`), for checking their size and orientation. `FACET3D_GALLERY=n` starts at
 /// kind n.
@@ -849,10 +880,10 @@ fn main() {
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, view::animate, view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, camera, view::clear_view, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
+            (keys, pad::gamepad, apply_settings, rebuild, drive, events, sync_scene, (view::animate, towers::animate).chain(), view::glints, creatures::corpses, atmosphere::update, atmosphere::light_shift, water::ripple, camera, view::clear_view, viewport, hover, view::path_dots, draw_overlays, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
-        .add_systems(Update, gallery.after(rebuild))
+        .add_systems(Update, (gallery, lineup).after(rebuild).before(sync_scene))
         .add_systems(Last, (debug_shot, frame_times, pad::pad_log, log_window, quit_request, save_on_exit).chain())
         .run();
 }
@@ -883,7 +914,7 @@ fn setup(
             ..default()
         },
     ));
-    commands.insert_resource(Gfx::new(&mut meshes, &mut mats, &mut images));
+    commands.insert_resource(Gfx::new(&sim.bal, &mut meshes, &mut mats, &mut images));
     commands.insert_resource(creatures::Models::load(&asset_dir(), &server, &mut graphs));
     commands.insert_resource(Audio::load(&mut sounds, &server, sim.bal.gems.len(), sim.save.music, sim.save.sfx));
     let (def, _) = gizmo_store.config_mut::<DefaultGizmoConfigGroup>();

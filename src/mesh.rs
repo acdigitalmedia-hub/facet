@@ -48,6 +48,25 @@ pub struct Mb {
 }
 
 impl Mb {
+    /// Adds a copy of `other`, moved and turned.
+    pub fn add(&mut self, other: &Mb, at: Transform) {
+        self.p.extend(other.p.iter().map(|&p| at.transform_point(p.into()).to_array()));
+        self.n.extend(other.n.iter().map(|&n| (at.rotation * Vec3::from(n)).to_array()));
+        self.c.extend(&other.c);
+    }
+
+    /// Each triangle's corners, normals and colors.
+    pub fn corners(&self) -> impl Iterator<Item = ([Vec3; 3], [Vec3; 3], [[f32; 4]; 3])> {
+        (0..self.p.len() / 3).map(|t| {
+            let i = [t * 3, t * 3 + 1, t * 3 + 2];
+            (i.map(|k| self.p[k].into()), i.map(|k| self.n[k].into()), i.map(|k| self.c[k]))
+        })
+    }
+
+    pub fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> {
+        self.p.chunks_exact(3).map(|t| [Vec3::from(t[0]), Vec3::from(t[1]), Vec3::from(t[2])])
+    }
+
     /// Triangle with its own normal and color at each corner.
     pub fn tri_n(&mut self, p: [Vec3; 3], n: [Vec3; 3], c: [[f32; 4]; 3]) {
         for i in 0..3 {

@@ -448,7 +448,45 @@ pub(crate) fn quality_row(ui: &mut egui::Ui, g: &Game, tier: usize) {
 
 pub(crate) fn tower_icon(ui: &mut egui::Ui, g: &Game, t: &Tower, size: f32) {
     let (rect, _) = ui.allocate_exact_size(V2::splat(size), Sense::hover());
-    gem_icon(ui.painter(), rect.center(), size / 2.0, c32(g.color(t.kind)), t.rank, matches!(t.kind, Kind::Special(_)));
+    if let Kind::Special(sp) = t.kind {
+        special_icon(ui.painter(), rect, &g.bal.specials[sp].name, c32(g.color(t.kind)), t.rank);
+    } else {
+        gem_icon(ui.painter(), rect.center(), size / 2.0, c32(g.color(t.kind)), t.rank, false);
+    }
+}
+
+/// A special tower's own small picture on a gold ring, or a crystal if it has no model.
+fn special_icon(p: &egui::Painter, rect: Rect, name: &str, col: Color32, rank: usize) {
+    const SIZE: usize = 96;
+    let id = egui::Id::new(("tower picture", name));
+    let ctx = p.ctx();
+    let known: Option<Option<egui::TextureHandle>> = ctx.data(|d| d.get_temp(id));
+    // Drawing one takes several milliseconds, so at most one a frame: the first time the
+    // Recipe Book opens they fill in one after another.
+    let (last, now) = (egui::Id::new("last tower picture"), ctx.cumulative_pass_nr());
+    let picture = known.unwrap_or_else(|| {
+        if ctx.data(|d| d.get_temp::<u64>(last)) == Some(now) {
+            ctx.request_repaint();
+            return None;
+        }
+        let made = crate::towers::picture(name, SIZE).map(|px| {
+            let image = egui::ColorImage::from_rgba_unmultiplied([SIZE, SIZE], &px);
+            ctx.load_texture(format!("tower {name}"), image, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)))
+        });
+        ctx.data_mut(|d| {
+            d.insert_temp(id, made.clone());
+            d.insert_temp(last, now);
+        });
+        made
+    });
+    let (c, r) = (rect.center(), rect.width() / 2.0);
+    let Some(tex) = picture else {
+        gem_icon(p, c, r, col, rank, true);
+        return;
+    };
+    p.circle_filled(c, r * 0.95, lerp32(col, Color32::BLACK, 0.66));
+    p.circle_stroke(c, r * 0.92, Stroke::new(r * 0.10, GOLD));
+    p.image(tex.id(), Rect::from_center_size(c, V2::splat(r * 1.62)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 }
 
 /// A panel button with a hover explanation (shown even when it's disabled).

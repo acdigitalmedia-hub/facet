@@ -109,11 +109,25 @@ pub struct Gfx {
     metals: Vec<Handle<StandardMaterial>>,
     eye: Handle<StandardMaterial>,
     by_color: HashMap<(u32, u8), Handle<StandardMaterial>>,
+    /// The special towers' own models.
+    kit: crate::towers::Kit,
 }
 
 impl Gfx {
-    pub fn new(meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Gfx {
+    pub fn new(bal: &facet_core::data::Balance, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Gfx {
         let paints: HashMap<Paint, Handle<Image>> = [Paint::Dirt, Paint::Stone].into_iter().map(|p| (p, images.add(paint::image(p)))).collect();
+        let matte = mats.add(StandardMaterial {
+            base_color: Color::linear_rgb(1.25, 1.25, 1.25),
+            base_color_texture: Some(paints[&Paint::Stone].clone()),
+            perceptual_roughness: 0.9,
+            reflectance: 0.25,
+            ..default()
+        });
+        let specials = bal.specials.iter().map(|d| {
+            let c = d.color;
+            (d.name.clone(), c.map(|v| v as f32 / 255.0))
+        });
+        let kit = crate::towers::Kit::new(specials, matte.clone(), meshes, mats);
         let gems = ["Ruby", "Sapphire", "Emerald", "Topaz", "Amethyst", "Diamond"].iter().map(|n| meshes.add(mesh::gem(n))).collect();
         let cp = mesh::creature_parts();
         let metal = |c: [f32; 3], rough: f32, glow: f32| StandardMaterial {
@@ -167,13 +181,7 @@ impl Gfx {
                 meshes.add(cp.leg),
                 meshes.add(cp.horn),
             ],
-            matte: mats.add(StandardMaterial {
-                base_color: Color::linear_rgb(1.25, 1.25, 1.25),
-                base_color_texture: Some(paints[&Paint::Stone].clone()),
-                perceptual_roughness: 0.9,
-                reflectance: 0.25,
-                ..default()
-            }),
+            matte: matte.clone(),
             road: mats.add(StandardMaterial {
                 base_color: Color::linear_rgb(1.2, 1.2, 1.2),
                 base_color_texture: Some(paints[&Paint::Dirt].clone()),
@@ -198,6 +206,7 @@ impl Gfx {
             ],
             eye: mats.add(StandardMaterial { base_color: Color::BLACK, emissive: LinearRgba::rgb(6.0, 4.5, 1.2), ..default() }),
             by_color: HashMap::new(),
+            kit,
             paints,
         }
     }
@@ -1575,6 +1584,20 @@ fn spawn_tower(commands: &mut Commands, g: &Game, i: usize, pos: Vec3, gfx: &mut
                     let ascended = g.bal.specials[sp].ascended;
                     let crystal = gfx.mat(mats, col, 0, glow_for(col, 0.6 + level as f32 * 0.3 + if ascended { 0.8 } else { 0.0 }));
                     let rune = gfx.mat(mats, col, 3, 5.0);
+                    let mut own_model = false;
+                    root.with_children(|p| {
+                        own_model = gfx.kit.spawn(p, &g.bal.specials[sp].name, level, i);
+                        if own_model {
+                            p.spawn((
+                                PointLight { color: Color::srgb(col.r, col.g, col.b), intensity: 14_000.0 + 7_000.0 * level as f32, range: 3.0, ..default() },
+                                Transform::from_xyz(0.0, 1.0, 0.45),
+                            ));
+                        }
+                    });
+                    if own_model {
+                        return (root.id(), None);
+                    }
+                    // No model of its own (a tower added to the data later): a plain crystal.
                     root.with_children(|p| {
                         if ascended {
                             // Ascended specials: a larger, higher crystal crowned by a halo.
