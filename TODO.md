@@ -421,3 +421,8 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
       against them and how many you've defeated; unknown until met (old records count). A card
       introduces each new enemy before its first wave, the Next Wave panel shows its picture, and one
       achievement is for defeating every kind. Pictures: `scripts/portraits.py`
+- [x] Boss Rush, a mode of its own under Play: eight rounds to build with 350 extra gold, then the
+      seven bosses with two rounds before each. Balance with bots (15 to 16 games each): Normal is won
+      by Amateur 12/15 and by all others 15/15; Hard by Proficient 8/15, Mazer 11/15, Expert 12/15;
+      Nightmare by one game in 60. Numbers under `rush` in `data/balance.json`. Two achievements
+- [x] Fixed: challenge codes and replays didn't know the two new maps

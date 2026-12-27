@@ -269,6 +269,7 @@ impl Game {
     pub(super) fn expedition_income(&mut self) -> u32 {
         let mut bonus = self.bal.waves.wave_bonus;
         if self.has_relic(Relic::Purse) { bonus += ((self.gold + bonus) / 10).min(20); }
+        if let Some(r) = self.bal.rush(self.length).filter(|_| self.expedition.is_none() && !self.endless) { bonus += r.purse; }
         if let Some(e) = &mut self.expedition {
             e.free_rock_used = false;
             if self.wave + 1 == self.length && e.current() != Encounter::Boss {

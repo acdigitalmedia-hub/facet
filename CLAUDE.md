@@ -18,7 +18,7 @@ cargo run --release -p facet-core --bin bench -- --skill amateur,proficient,expe
 
 - The `bot_runs` test takes env vars `MAP=n`, `DIFF=0|1|2`, `TRACE=1`, `ENDLESS=1`.
 - `bench` plays many bot games in parallel. Results depend only on (map, difficulty, length, seed, skill), so compare before and after a bot or balance change on identical seeds. Past results and their exact commands are in `docs/bench/README.md`. A root `cargo build --release` does not build the `bench` binary.
-- Screenshots without touching the desktop: `FACET3D_SHOT=out.png cargo run --release` captures only the game's framebuffer after `FACET3D_SHOT_AT` seconds (default 6), then quits. Combine with `FACET3D_MENU=play|solo|versus|options|create` (a title page), `FACET3D_PLAY=…`, `FACET3D_WAVE=n`, `FACET3D_DECK=1` (Steam Deck layout), `FACET3D_PAD=1` (controller hints) and the other variables listed in the README.
+- Screenshots without touching the desktop: `FACET3D_SHOT=out.png cargo run --release` captures only the game's framebuffer after `FACET3D_SHOT_AT` seconds (default 6), then quits. Combine with `FACET3D_MENU=play|solo|versus|rush|options|create` (a title page), `FACET3D_PLAY=…`, `FACET3D_WAVE=n`, `FACET3D_DECK=1` (Steam Deck layout), `FACET3D_PAD=1` (controller hints) and the other variables listed in the README.
 
 ## Architecture
 

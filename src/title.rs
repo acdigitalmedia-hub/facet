@@ -252,6 +252,8 @@ enum Art<'a> {
     Calendar(&'a str),
     Tiles,
     Map(usize),
+    /// An enemy, by its number.
+    Beast(usize),
 }
 
 fn art(p: &egui::Painter, r: Rect, a: &Art, sim: &Sim, st: &UiState, t: f32) {
@@ -263,6 +265,7 @@ fn art(p: &egui::Painter, r: Rect, a: &Art, sim: &Sim, st: &UiState, t: f32) {
             plain_icon(p, c + V2::new(s * 0.2, -s * 0.12), s * 0.36, *two, *two);
             plain_icon(p, c + V2::new(-s * 0.2, s * 0.12), s * 0.36, *one, *one);
         }
+        Art::Beast(k) => crate::bestiary::portrait(p, c, s * 0.5, &sim.bal.waves.kinds[*k], true),
         Art::Road => {
             let at = [(-0.42, 0.3), (-0.14, -0.22), (0.14, 0.2), (0.42, -0.3)].map(|(x, y)| c + V2::new(x, y) * s);
             p.line(at.to_vec(), Stroke::new(2.5, alpha(RECIPE, 0.55)));
@@ -368,7 +371,7 @@ fn play_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
     let last = |sim: &Sim, s: &Setup| if new { String::new() } else { format!("Last setup: {}", setup_text(sim, s)).replace(" · ", "\u{a0}· ").replace(" waves", "\u{a0}waves") };
 
     let w = 900.0f32.min(screen.width() - 60.0);
-    let n = 5.0 + if new { 1.0 } else { 0.0 };
+    let n = 6.0 + if new { 1.0 } else { 0.0 };
     let gap = if compact { 7.0 } else { 11.0 };
     let foot = 38.0 + if compact { 50.0 } else { 74.0 } + if sim.saved.is_some() { 22.0 } else { 0.0 };
     let head = if compact { 80.0 } else { 126.0 };
@@ -389,6 +392,9 @@ fn play_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
     }
     cards.push(("solo", "Solo", "Build your maze and clear every wave on your own.".into(), last(sim, &sim.save.settings.solo), GOLD, Art::Gem(Color32::from_rgb(232, 70, 90))));
     cards.push(("versus", "Versus", "Compete against up to five bots. Everyone gets the same map and gems.".into(), last(sim, &sim.save.settings.versus), INFO, Art::Gems(INFO, BAD)));
+    let (first, last_boss) = sim.bal.waves.rush.as_ref().map_or((0, 0), |r| (r.kinds[0], *r.kinds.last().unwrap()));
+    let what = format!("Eight rounds to build, then seven bosses in a row, from {} to {}.", sim.bal.waves.kinds[first].name, sim.bal.waves.kinds[last_boss].name);
+    cards.push(("rush", "Boss Rush", what, last(sim, &sim.save.settings.rush), BAD, Art::Beast(first)));
     cards.push(("expedition", "Expedition", "Four maps in a row. Your lives, gold and relics carry over.".into(), journey_status, RECIPE, Art::Road));
     cards.push(("daily", "Daily Challenge", "One set challenge a day, the same for everyone. Starts right away.".into(), daily_status, INFO, Art::Calendar(&day)));
     cards.push(("puzzles", "Puzzles", "One wave and five set gems. Find the layout that stops every enemy.".into(), format!("{solved} of {} solved\nA new one every week", facet_core::game::Puzzle::SET.len()), GOOD, Art::Tiles));
@@ -400,8 +406,8 @@ fn play_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
         picked(st, key);
         match key {
             "first" => out.first = true,
-            "solo" | "versus" => {
-                sim.open_setup(if key == "solo" { Mode::Solo } else { Mode::Versus });
+            "solo" | "versus" | "rush" => {
+                sim.open_setup(match key { "solo" => Mode::Solo, "versus" => Mode::Versus, _ => Mode::Rush });
                 st.menu = Menu::Setup;
             }
             "expedition" => crate::expedition::open(st),
@@ -464,6 +470,7 @@ fn run_summary(map: &str, diff: &str, length: Option<u32>, contest: &str, rivals
     parts.push(match length {
         None => "Endless".to_string(),
         Some(facet_core::data::BLITZ) => "Blitz, 10 waves".to_string(),
+        Some(facet_core::data::RUSH) => "Seven bosses".to_string(),
         Some(l) => format!("{l} waves"),
     });
     match rivals {
@@ -483,7 +490,7 @@ fn setup_text(sim: &Sim, s: &Setup) -> String {
     let diff = &sim.bal.difficulties[s.diff.min(sim.bal.difficulties.len() - 1)].name;
     let rivals = race::parse_lineup(&s.rivals).len();
     let endless = rivals > 0 && s.contest == Contest::LastStanding;
-    let length = if sim.bal.waves.lengths.contains(&s.length) { s.length } else { sim.bal.wave_count() };
+    let length = if sim.bal.allows_length(s.length) { s.length } else { sim.bal.wave_count() };
     run_summary(map, diff, (!endless).then_some(length), s.contest.name(), rivals, &s.extras())
 }
 
@@ -555,6 +562,23 @@ fn choice_row(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, label: &str, opts: 
     picked
 }
 
+/// Boss Rush: who's coming, in order.
+fn bosses_row(p: &egui::Painter, r: Rect, sim: &Sim) {
+    p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(16, 14, 12, 225));
+    p.text(Pos2::new(r.min.x + 16.0, r.center().y), Align2::LEFT_CENTER, "Bosses", FontId::new(17.0, heading()), DIM);
+    let Some(rush) = &sim.bal.waves.rush else { return };
+    let size = r.height() * 0.44;
+    let mut x = r.min.x + 164.0 + size;
+    for &k in &rush.kinds {
+        let kind = &sim.bal.waves.kinds[k];
+        crate::bestiary::portrait(p, Pos2::new(x, r.center().y), size, kind, sim.save.trophies.met.contains(&kind.name));
+        x += size * 2.0 + 7.0;
+    }
+    let text = format!("{} rounds to build before the first, {} before each of the others. {} extra gold.", rush.prelude + 1, rush.between + 1, rush.gold);
+    let g = p.layout(text, FontId::proportional(13.5), TEXT, (r.max.x - x - 4.0).max(120.0));
+    p.galley(Pos2::new(x - size + 14.0, r.center().y - g.size().y / 2.0), g, TEXT);
+}
+
 /// The setup page of the open mode: the map, how to win and the rivals (Versus), difficulty,
 /// length and one row for everything optional. Then Start.
 #[allow(clippy::too_many_arguments)]
@@ -564,7 +588,8 @@ fn setup_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSt
     let short = screen.height() < 680.0;
     let ty = screen.min.y + if short { 24.0 } else { pick(52.0, 30.0) };
     let versus = sim.mode == Mode::Versus;
-    let title = if versus { "Versus" } else { "Solo" };
+    let rush = sim.mode == Mode::Rush;
+    let title = if versus { "Versus" } else if rush { "Boss Rush" } else { "Solo" };
     // Map cards: as many as fit, scrolling to keep the selection visible. The whole strip is
     // one controller stop; left/right changes the map.
     let count = sim.maps.len();
@@ -591,7 +616,7 @@ fn setup_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSt
     let drop = settle(screen, my - screen.min.y + card_h + row_space + info_space + bh);
     let (ty, my) = (ty + drop, my + drop);
     p.text(Pos2::new(cx + 2.0, ty + 2.0), Align2::CENTER_CENTER, title, FontId::new(pick(40.0, 32.0), heading()), Color32::from_black_alpha(190));
-    p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, title, FontId::new(pick(40.0, 32.0), heading()), if versus { INFO } else { GOLD });
+    p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, title, FontId::new(pick(40.0, 32.0), heading()), if versus { INFO } else if rush { lerp32(BAD, TEXT, 0.2) } else { GOLD });
     let total = n * card_w + (n - 1.0) * 14.0;
     let strip = Rect::from_min_size(Pos2::new(cx - total / 2.0, my), V2::new(total, card_h));
     let strip_resp = ui.interact(strip, ui.id().with("map_strip"), Sense::hover());
@@ -767,7 +792,9 @@ fn setup_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSt
         let label = if l == facet_core::data::BLITZ { "Blitz · 10".to_string() } else { format!("{l} waves") };
         (label, GOLD)
     }).collect();
-    if let Some(i) = choice_row(ui, p, row(y), "Length", &opts, li, &desc, "length", !sim.last_standing_picked(), clicked) {
+    if rush {
+        bosses_row(p, row(y), sim);
+    } else if let Some(i) = choice_row(ui, p, row(y), "Length", &opts, li, &desc, "length", !sim.last_standing_picked(), clicked) {
         sim.setup_mut().length = lengths[i];
     }
     y += rh + gap;
@@ -816,7 +843,7 @@ fn setup_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSt
     } else {
         let mut b = match rec.best_win_lives {
             Some(l) => format!("Cleared {} of {} runs  ·  best {l} lives left", rec.wins, rec.runs),
-            None => format!("{} run{}  ·  best: cleared {} of {length} waves", rec.runs, if rec.runs == 1 { "" } else { "s" }, rec.best_cleared.min(length)),
+            None => format!("{} run{}  ·  best: cleared {} of {length} {}", rec.runs, if rec.runs == 1 { "" } else { "s" }, rec.best_cleared.min(length), if rush { "bosses" } else { "waves" }),
         };
         if rec.best_cleared > length {
             b.push_str(&format!("  ·  endless wave {}", rec.best_cleared + 1));
@@ -1111,7 +1138,7 @@ mod tests {
         use nav::Dir::*;
         for (name, menu, mode) in [
             ("main", Menu::Main, Mode::Solo), ("play", Menu::Play, Mode::Solo), ("create", Menu::Create, Mode::Solo), ("solo", Menu::Setup, Mode::Solo),
-            ("versus", Menu::Setup, Mode::Versus), ("options", Menu::Setup, Mode::Solo), ("code", Menu::Play, Mode::Solo),
+            ("versus", Menu::Setup, Mode::Versus), ("rush", Menu::Setup, Mode::Rush), ("options", Menu::Setup, Mode::Solo), ("code", Menu::Play, Mode::Solo),
         ] {
             let ctx = headless();
             let mut sim = crate::arcade::tests::fixture();

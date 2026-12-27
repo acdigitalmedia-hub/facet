@@ -482,7 +482,7 @@ pub(crate) fn pictured_at(ctx: &egui::Context, key: impl std::hash::Hash + std::
         None => {
             let c = std::sync::Arc::new(std::sync::OnceLock::new());
             let out = c.clone();
-            bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { let _ = out.set(make(size)); }).detach();
+            bevy::tasks::AsyncComputeTaskPool::get_or_init(Default::default).spawn(async move { let _ = out.set(make(size)); }).detach();
             ctx.data_mut(|d| d.insert_temp(id, Picture::Coming(c.clone())));
             c
         }
@@ -636,6 +636,9 @@ fn short_num(x: f32) -> String {
 }
 
 fn wave_label(g: &Game) -> String {
+    if g.bal.rush(g.length).is_some() && !g.endless {
+        return format!("Boss {}/{}", (g.wave + 1).min(g.length), g.length);
+    }
     if let Some(p) = g.puzzle { return format!("Puzzle · W{}", p.wave); }
     if g.phase == Phase::Victory {
         format!("Wave {}/{}", g.wave, g.wave_count())
@@ -1069,7 +1072,7 @@ pub fn interface(
             "play" => st.menu = Menu::Play,
             "create" => st.menu = Menu::Create,
             v => {
-                sim.open_setup(if v == "versus" { crate::Mode::Versus } else { crate::Mode::Solo });
+                sim.open_setup(match v { "versus" => crate::Mode::Versus, "rush" => crate::Mode::Rush, _ => crate::Mode::Solo });
                 st.menu = Menu::Setup;
                 st.options_open = v == "options";
                 st.seed_open = v == "code";
@@ -2058,6 +2061,9 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
             });
             if g.phase == Phase::Wave && !strip {
                 ui.label(enemies());
+            }
+            if g.quiet > 0 && matches!(g.phase, Phase::Build | Phase::Choose) {
+                small(ui, format!("{} rounds to build before the {}", g.quiet + 1, g.wave_info(g.wave).name), RECIPE);
             }
             if !sim.rivals.is_empty() && !hh {
                 scoreboard(ui, sim, st, clicked);

@@ -152,6 +152,8 @@ pub const ALL: &[Achievement] = &[
     m("veteran", "Veteran", "Clear 250 waves across all your runs."),
     h("bestiary", "Know Your Enemy", "Defeat every kind of enemy in the Bestiary at least once."),
     // Modes
+    m("boss_rush", "Seven Down", "Clear a Boss Rush."),
+    h("boss_rush_clean", "Royal Flush", "Clear a Boss Rush on Hard or Nightmare without losing a life."),
     e("daily", "Daily Ritual", "Clear a daily challenge."),
     m("devotee", "Devotee", "Clear 7 daily challenges."),
     m("racer", "Photo Finish", "Finish first in a race against the Expert."),
@@ -308,6 +310,12 @@ pub fn check(save: &mut Save, f: &Facts, builtin_maps: &[&str], today: &str) -> 
         let nightmare = bal.difficulties[g.diff].name == "Nightmare";
         if nightmare && g.stats.lives_lost == 0 {
             hit.push("unbreakable");
+        }
+        if bal.rush(g.length).is_some() {
+            hit.push("boss_rush");
+            if g.stats.lives_lost == 0 && g.diff > 0 {
+                hit.push("boss_rush_clean");
+            }
         }
         if g.lives == 1 {
             hit.push("by_a_thread");

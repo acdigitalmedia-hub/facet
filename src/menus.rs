@@ -317,7 +317,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Run length",
-        "Draft lets you choose among three gems before each placement. Click a card or use {Tab|LB} {|RB} to pick, then place as usual. Pin a recipe in the Recipe Book to highlight missing gems. Draft keeps separate records. Draft and seeds are under More Options when you set up a run, and a challenge code goes in at Play, Enter a Code. Same Seed repeats your starting setup. Blitz lasts 10 waves with 40 extra gold, a free quality level, half-price quality upgrades and bosses on waves 5 and 10. Classic lasts 20 waves. Longer runs last 30, 40 or 50 waves. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
+        "Draft lets you choose among three gems before each placement. Click a card or use {Tab|LB} {|RB} to pick, then place as usual. Pin a recipe in the Recipe Book to highlight missing gems. Draft keeps separate records. Draft and seeds are under More Options when you set up a run, and a challenge code goes in at Play, Enter a Code. Same Seed repeats your starting setup. Blitz lasts 10 waves with 40 extra gold, a free quality level, half-price quality upgrades and bosses on waves 5 and 10. Classic lasts 20 waves. Longer runs last 30, 40 or 50 waves. Boss Rush gives you eight rounds to build, then seven bosses with two rounds before each. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
     ),
     (
         "The long game",
@@ -1113,7 +1113,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                     }
                     ui.label(RichText::new(title).family(heading()).size(if competitive || g.exhibition() || g.expedition.is_some() { 36.0 } else { 48.0 }).color(col));
                     let diff = &g.bal.difficulties[g.diff];
-                    let mode = if g.length == facet_core::data::BLITZ { "  ·  Blitz" } else { "" };
+                    let mode = if g.length == facet_core::data::BLITZ { "  ·  Blitz" } else if g.bal.rush(g.length).is_some() { "  ·  Boss Rush" } else { "" };
                     let draft = if g.draft { "  ·  Draft" } else { "" };
                     if let Some(j) = g.journal() {
                         let record = best.map(|b| format!("   ·   {b}")).unwrap_or_default();

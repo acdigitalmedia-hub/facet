@@ -8,7 +8,7 @@ impl Game {
         if !self.draft || self.phase != Phase::Build || self.no_room {
             return None;
         }
-        let slot = (self.wave as u64) << 32 | self.placed.len() as u64;
+        let slot = (self.wave as u64) << 32 | (self.quiet as u64) << 16 | self.placed.len() as u64;
         let mut state = self.run_seed?.wrapping_add(slot.wrapping_mul(0xD1B5_4A32_D192_ED03));
         let mut next = || {
             state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);

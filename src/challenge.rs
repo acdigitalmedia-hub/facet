@@ -2,7 +2,7 @@
 //! Keep these IDs stable. Change the prefix when changing the rules or field meanings.
 use facet_core::{bot::Skill, data::{Balance, MapDef}, game::{Contest, Game, Mutator}, race::{Rival, MAX_RIVALS, RIVAL_SKILLS}};
 
-const MAPS: [&str; 8] = ["Crossroads", "The Coil", "Hourglass", "Shattered Lakes", "Serpent Pass", "Riverbend", "The Crucible", "Frozen Crossing"];
+const MAPS: [&str; 10] = ["Crossroads", "The Coil", "Hourglass", "Shattered Lakes", "Serpent Pass", "Riverbend", "The Crucible", "Frozen Crossing", "Red Canyon", "Four Chambers"];
 
 #[derive(Debug, PartialEq)]
 pub struct Rules {
@@ -58,8 +58,9 @@ pub fn parse(text: &str, bal: &Balance, maps: &[MapDef]) -> Result<(u64, Option<
     let mask = mask.parse::<u32>().map_err(|_| invalid)?;
     let draft = match *draft { "1" => true, "0" => false, _ => return Err(invalid) };
     let contest = *Contest::ALL.get(contest.parse::<usize>().map_err(|_| invalid)?).ok_or(invalid)?;
-    if diff >= bal.difficulties.len() || !bal.waves.lengths.contains(&length) || mask >> Mutator::ALL.len() != 0
-        || (contest == Contest::LastStanding && length != bal.wave_count()) {
+    if diff >= bal.difficulties.len() || !bal.allows_length(length) || mask >> Mutator::ALL.len() != 0
+        || (contest == Contest::LastStanding && length != bal.wave_count())
+        || (bal.rush(length).is_some() && *field != "0") {
         return Err(invalid);
     }
     let mutators = Mutator::ALL.into_iter().enumerate().filter_map(|(i, m)| (mask & (1 << i) != 0).then_some(m)).collect();
@@ -112,8 +113,8 @@ mod tests {
             contest: Contest::Race, lineup: vec![Skill::Mazer,Skill::Expert,Skill::Expert] };
         assert_eq!(parse(&r.encode(u64::MAX), &bal, &maps), Ok((u64::MAX,Some(r))));
         assert_eq!(parse(" 123 ", &bal, &maps), Ok((123,None)));
-        for bad in ["", "F1-1-2", "F2-1-0-0-20-0-0-0-0","F1-1-0-0-20-64-0-0-0","F1-1-9-0-20-0-0-0-0",
-                    "F1-1-0-0-10-0-0-1-1","F1-1-0-0-20-0-1-0-5","F1-1-0-0-20-0-1-0-111111", "F1-1-0-0-20-0-1-2-0"] {
+        for bad in ["", "F1-1-2", "F2-1-0-0-20-0-0-0-0","F1-1-0-0-20-64-0-0-0","F1-1-10-0-20-0-0-0-0",
+                    "F1-1-0-0-10-0-0-1-1","F1-1-0-0-20-0-1-0-5","F1-1-0-0-20-0-1-0-111111", "F1-1-0-0-20-0-1-2-0", "F1-1-0-0-7-0-0-0-1"] {
             assert!(parse(bad,&bal,&maps).is_err(),"{bad}");
         }
     }

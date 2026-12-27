@@ -167,9 +167,14 @@ mod tests {
     use super::*;
     use crate::bot;
     #[test]
-    fn recorded_blitz_reproduces_every_split_after_resume() {
+    fn recorded_runs_reproduce_every_split_after_resume() {
+        reproduces(10);
+        reproduces(crate::data::RUSH);
+    }
+
+    fn reproduces(length: u32) {
         let new = || {
-            let mut g = Game::with_options(Balance::load().0, MapDef::load_all().0[0].clone(), 0, 10, vec![], Some(9427));
+            let mut g = Game::with_options(Balance::load().0, MapDef::load_all().0[0].clone(), 0, length, vec![], Some(9427));
             g.draft = true;
             g.set_contest(Contest::Race);
             g
@@ -189,7 +194,7 @@ mod tests {
             g.events.clear();
         }
         assert!(resumed);
-        let mut replay = Replay { challenge: "F1-9427-0-0-10-0-1-1-1".into(), tape: g.tape.take().unwrap(), splits: g.history };
+        let mut replay = Replay { challenge: format!("F1-9427-0-0-{length}-0-1-1-1"), tape: g.tape.take().unwrap(), splits: g.history };
         let mut copy = new();
         copy.watch_replay(replay.clone()).unwrap();
         copy.buy_luck();

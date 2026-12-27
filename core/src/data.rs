@@ -351,6 +351,8 @@ pub struct WaveDefs {
     pub lengths: Vec<u32>,
     #[serde(default)]
     pub blitz_sequence: Vec<String>,
+    #[serde(default)]
+    pub rush: Option<Rush>,
     /// 0-based wave where HP growth starts easing from `hp_growth` toward `hp_growth_late`...
     #[serde(default)]
     pub ease_from: u32,
@@ -415,6 +417,26 @@ pub struct Balance {
 }
 
 pub const BLITZ: u32 = 10;
+/// The length that stands for a Boss Rush: one wave for each of the seven bosses.
+pub const RUSH: u32 = 7;
+
+/// Boss Rush: rounds to build in, then one boss after another.
+#[derive(Deserialize, Clone)]
+pub struct Rush {
+    /// The bosses in order.
+    pub sequence: Vec<String>,
+    /// Which wave of a normal run each boss is as strong as (counted from 1).
+    pub strength: Vec<u32>,
+    /// Rounds to build in before the first boss, on top of its own.
+    pub prelude: u32,
+    /// The same between two bosses.
+    pub between: u32,
+    /// Extra gold at the start, and for every boss.
+    pub gold: u32,
+    pub purse: u32,
+    #[serde(skip)]
+    pub kinds: Vec<usize>,
+}
 
 impl Balance {
     pub fn load() -> (Balance, Option<String>) {
@@ -462,6 +484,7 @@ impl Balance {
         let kinds = &b.waves.kinds;
         let kind_idx = |name: &str| kinds.iter().position(|k| k.name == name).ok_or(format!("unknown wave kind '{name}'"));
         b.blitz_kinds = b.waves.blitz_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
+        let rush_kinds = b.waves.rush.iter().flat_map(|r| &r.sequence).map(|n| kind_idx(n)).collect::<Result<Vec<_>, _>>()?;
         b.wave_kinds = b.waves.sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.long_kinds = b.waves.long_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
         b.endless_kinds = b.waves.endless_sequence.iter().map(|n| kind_idx(n)).collect::<Result<_, _>>()?;
@@ -494,6 +517,12 @@ impl Balance {
                 return Err(format!("{}: a summoner needs summon_count and summon_every or summon_steps", k.name));
             }
         }
+        if let Some(r) = &mut b.waves.rush {
+            r.kinds = rush_kinds;
+            if r.kinds.len() != RUSH as usize || r.strength.len() != r.kinds.len() || r.strength.contains(&0) || !r.strength.is_sorted() {
+                return Err(format!("rush needs {RUSH} bosses and the strength of each, from 1 up, in order"));
+            }
+        }
         if b.difficulties.is_empty() || b.wave_kinds.is_empty() || b.endless_kinds.is_empty() {
             return Err("need at least one difficulty, wave and endless wave".into());
         }
@@ -520,7 +549,7 @@ impl Balance {
             || ![4, 9].iter().all(|&i| b.waves.kinds[b.blitz_kinds[i]].boss)) {
             return Err("Blitz requires 10 waves with bosses on waves 5 and 10".into());
         }
-        if let Some(l) = b.waves.lengths.iter().find(|&&l| l != BLITZ && (l < b.wave_kinds.len() as u32 || l > most)) {
+        if let Some(l) = b.waves.lengths.iter().find(|&&l| l != BLITZ && (l == RUSH || l < b.wave_kinds.len() as u32 || l > most)) {
             return Err(format!("run length {l} needs {} to {most} waves", b.wave_kinds.len()));
         }
         Ok(b)
@@ -577,7 +606,31 @@ impl Balance {
         }
     }
 
+    /// The Boss Rush rules, if that's what this run length stands for.
+    pub fn rush(&self, length: u32) -> Option<&Rush> {
+        self.waves.rush.as_ref().filter(|_| length == RUSH)
+    }
+
+    /// Whether a run can have this length.
+    pub fn allows_length(&self, length: u32) -> bool {
+        self.waves.lengths.contains(&length) || self.rush(length).is_some()
+    }
+
+    /// Which wave of a normal run (0-based) wave `w` is as strong as.
+    pub fn strength(&self, w: u32, length: u32) -> u32 {
+        match self.rush(length) {
+            Some(r) => match r.strength.get(w as usize) {
+                Some(s) => s - 1,
+                None => r.strength.last().unwrap() + (w - length),
+            },
+            None => w,
+        }
+    }
+
     fn single_kind(&self, w: u32, length: u32) -> usize {
+        if let Some(r) = self.rush(length) {
+            return r.kinds.get(w as usize).copied().unwrap_or_else(|| self.endless_kinds[(w - length) as usize % self.endless_kinds.len()]);
+        }
         let (w, length) = (w as usize, length as usize);
         if length == BLITZ as usize && !self.blitz_kinds.is_empty() {
             return self.blitz_kinds.get(w).copied().unwrap_or_else(|| self.endless_kinds[(w - length) % self.endless_kinds.len()]);

@@ -82,6 +82,8 @@ pub enum Mode {
     Solo,
     /// Against bots on the same map and gems.
     Versus,
+    /// The seven bosses, one after another.
+    Rush,
 }
 
 /// The running game plus its scene bookkeeping.
@@ -221,6 +223,7 @@ impl Sim {
         match self.mode {
             Mode::Solo => &self.save.settings.solo,
             Mode::Versus => &self.save.settings.versus,
+            Mode::Rush => &self.save.settings.rush,
         }
     }
 
@@ -228,6 +231,7 @@ impl Sim {
         match self.mode {
             Mode::Solo => &mut self.save.settings.solo,
             Mode::Versus => &mut self.save.settings.versus,
+            Mode::Rush => &mut self.save.settings.rush,
         }
     }
 
@@ -237,6 +241,7 @@ impl Sim {
         let s = self.setup_mut();
         match mode {
             Mode::Solo => s.rivals.clear(),
+            Mode::Rush => (s.length, s.rivals) = (facet_core::data::RUSH, Vec::new()),
             Mode::Versus if race::parse_lineup(&s.rivals).is_empty() => s.rivals = Setup::versus().rivals,
             Mode::Versus => {}
         }
@@ -248,7 +253,7 @@ impl Sim {
 
     /// Fills in the mode a challenge code is for, and opens it.
     pub fn apply_rules(&mut self, r: challenge::Rules) {
-        self.mode = if r.lineup.is_empty() { Mode::Solo } else { Mode::Versus };
+        self.mode = if self.bal.rush(r.length).is_some() { Mode::Rush } else if r.lineup.is_empty() { Mode::Solo } else { Mode::Versus };
         *self.setup_mut() = Setup {
             map: String::new(),
             diff: r.diff,
@@ -267,6 +272,9 @@ impl Sim {
         // enemy curve eases).
         if self.last_standing_picked() {
             return self.bal.wave_count();
+        }
+        if self.mode == Mode::Rush && self.bal.allows_length(facet_core::data::RUSH) {
+            return facet_core::data::RUSH;
         }
         let l = self.setup().length;
         if self.bal.waves.lengths.contains(&l) { l } else { self.bal.wave_count() }
@@ -2180,6 +2188,10 @@ mod tests {
         assert_eq!((s.rivals.as_slice(), s.extras()), (["Expert".to_string(), "Mazer".into()].as_slice(), vec!["Draft", "Double Flyers"]));
         let (mode, map, s) = enter("F1-9427-5-0-30-0-0-0-0");
         assert_eq!((mode, map, s.length, s.rivals.len(), s.extras().len()), (Mode::Solo, 5, 30, 0, 0));
+        let (mode, map, s) = enter("F1-9427-5-1-7-0-0-0-0");
+        assert_eq!((mode, map, s.diff, s.length), (Mode::Rush, 5, 1, facet_core::data::RUSH));
+        sim.start_new(Some(5));
+        assert_eq!((sim.game.length, sim.game.wave_info(0).name.as_str()), (facet_core::data::RUSH, "Juggernaut"));
     }
 
     #[test]

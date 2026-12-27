@@ -169,6 +169,8 @@ pub struct Settings {
     pub solo: Setup,
     /// The last choices for a run against bots.
     pub versus: Setup,
+    /// The last choices for a Boss Rush (never has rivals).
+    pub rush: Setup,
 }
 
 impl Default for Settings {
@@ -194,6 +196,7 @@ impl Default for Settings {
             confirm_place: false,
             solo: Setup::default(),
             versus: Setup::versus(),
+            rush: Setup { length: crate::data::RUSH, ..Setup::default() },
         }
     }
 }

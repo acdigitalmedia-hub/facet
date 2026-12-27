@@ -509,6 +509,9 @@ pub struct Game {
     spawn_left: u32,
     spawn_t: f32,
     next_id: u64,
+    /// Rounds still to come before the next wave, on top of its own (Boss Rush).
+    #[serde(default)]
+    pub quiet: u32,
     /// Build phase only: no empty cell can take a gem (see [`Game::skip_round`]).
     #[serde(default)]
     pub no_room: bool,
@@ -641,7 +644,7 @@ impl Game {
     /// A game of `length` waves with mutators and (for seeded runs) a fixed gem-roll seed.
     pub fn with_options(bal: Balance, map: MapDef, diff: usize, length: u32, mutators: Vec<Mutator>, seed: Option<u64>) -> Game {
         let diff = diff.min(bal.difficulties.len() - 1);
-        let length = if bal.waves.lengths.contains(&length) { length } else { bal.wave_count() };
+        let length = if bal.allows_length(length) { length } else { bal.wave_count() };
         let n = (map.w * map.h) as usize;
         let mut grid = vec![Occ::Empty; n];
         for y in 0..map.h {
@@ -664,7 +667,8 @@ impl Game {
             diff,
             endless: false,
             length,
-            gold: bal.start_gold + if length == crate::data::BLITZ { 40 } else { 0 },
+            gold: bal.start_gold + if length == crate::data::BLITZ { 40 } else { bal.rush(length).map_or(0, |r| r.gold) },
+            quiet: bal.rush(length).map_or(0, |r| r.prelude),
             luck: usize::from(length == crate::data::BLITZ && !bal.luck_costs.is_empty()),
             wave: 0,
             placed: Vec::new(),
@@ -808,7 +812,7 @@ impl Game {
                 }
             }
         }
-        if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() || (self.expedition.is_none() && !bal.waves.lengths.contains(&self.length)) {
+        if self.creeps.iter().any(|c| c.kind >= bal.waves.kinds.len()) || self.diff >= bal.difficulties.len() || (self.expedition.is_none() && !bal.allows_length(self.length)) {
             return Err("the saved run doesn't fit this version".into());
         }
         if self.draft && self.run_seed.is_none() {
@@ -1017,6 +1021,8 @@ impl Game {
             if self.playback.is_some() { return; }
             self.log(Decision::Skip);
             self.no_room = false;
+            // (With no room now there's none in the rounds before the wave either.)
+            self.quiet = 0;
             self.start_wave();
         }
     }
@@ -1164,7 +1170,7 @@ impl Game {
             let name = self.tower_name(self.tower(sel).unwrap());
             self.flash(format!("Combined into {name}!"));
         }
-        self.start_wave();
+        self.end_round();
     }
 
     /// Retain the chosen gem and any Twin Prism bonus before turning leftovers to rock.
@@ -1337,7 +1343,7 @@ impl Game {
         self.flash(format!("Forged {}!", self.bal.specials[r].name));
         if used_fresh {
             self.finish_choose(sel, &[]);
-            self.start_wave();
+            self.end_round();
         } else {
             self.board_changed();
         }
@@ -1658,6 +1664,8 @@ impl Game {
         let d = &self.bal.difficulties[self.diff];
         let k = &wd.kinds[kind];
         let fragile = if self.has(Mutator::Fragile) { 1.3 } else { 1.0 };
+        let pressure = self.pressure(w) as f32;
+        let w = self.bal.strength(w, self.length);
         let gold = (wd.base_gold + wd.gold_per_wave * w as f32) * if k.boss { BOSS_GOLD_MULT } else { 1.0 } * d.gold_mult * fragile;
         let horde = self.has(Mutator::Horde) && !k.boss;
         let mut count = count.unwrap_or(k.count);
@@ -1667,7 +1675,6 @@ impl Game {
         if k.air && !k.boss && self.has(Mutator::DoubleFlyers) {
             count *= 2;
         }
-        let pressure = self.pressure(w) as f32;
         // Compress the difficulty curve without skipping the opening wave or doubling income.
         let w = if self.length == crate::data::BLITZ || self.expedition.is_some() { w + w.min(crate::data::BLITZ) / 2 } else { w };
         let hp = wd.base_hp * self.bal.hp_scale(self.diff, w) * k.hp_mult * (1.0 + pressure * 0.06) * if horde { 0.75 } else { 1.0 };
@@ -1697,6 +1704,18 @@ impl Game {
             }
             Phase::Wave => self.stats.clock += dt as f64,
         }
+    }
+
+    /// The round's gem is kept: on to the wave, or to the next round if there's no wave after
+    /// this one.
+    fn end_round(&mut self) {
+        if self.quiet == 0 {
+            return self.start_wave();
+        }
+        self.quiet -= 1;
+        self.phase = Phase::Build;
+        self.selected = self.selected.filter(|&i| self.tower(i).is_some());
+        self.update_room();
     }
 
     fn start_wave(&mut self) {
@@ -2211,6 +2230,7 @@ impl Game {
             } else {
                 self.events.push(Event::WaveClear);
                 self.phase = Phase::Build;
+                self.quiet = self.bal.rush(self.length).filter(|_| !self.endless).map_or(0, |r| r.between);
                 self.flash(format!("Wave cleared! +{bonus} gold"));
                 self.update_room();
             }
@@ -2796,6 +2816,55 @@ mod tests {
         assert_eq!(saved.wave_info(9).hp, blitz.wave_info(9).hp);
         let old: RunStats = serde_json::from_str("{}").unwrap();
         assert_eq!(old.gold_spent, None);
+    }
+
+    /// Boss Rush: rounds to build in first, then every boss once, each stronger than the last.
+    #[test]
+    fn boss_rush_builds_then_fights() {
+        use crate::data::RUSH;
+        let bal = Balance::load().0;
+        let map = MapDef::load_all().0.remove(0);
+        let rush = bal.rush(RUSH).unwrap().clone();
+        let mut g = Game::with_options(bal.clone(), map, 0, RUSH, vec![], Some(9));
+        assert_eq!((g.length, g.gold, g.quiet), (RUSH, bal.start_gold + rush.gold, rush.prelude));
+        let mut all: Vec<usize> = (0..RUSH).map(|w| g.kind_for_wave(w)).collect();
+        assert!((0..RUSH).all(|w| g.wave_info(w).boss));
+        all.sort_unstable();
+        let every: Vec<usize> = (0..bal.waves.kinds.len()).filter(|&k| bal.waves.kinds[k].boss).collect();
+        assert_eq!(all, every, "each boss once");
+        // The first boss is as strong as on that wave of a normal run.
+        let classic = Game::with_options(bal.clone(), g.map.clone(), 0, 20, vec![], Some(9));
+        assert_eq!(g.wave_info(0).hp, classic.kind_info(g.kind_for_wave(0), rush.strength[0] - 1).hp);
+        let (mut rounds, mut waves) = (0, 0);
+        let mut was = g.phase;
+        while !matches!(g.phase, Phase::GameOver | Phase::Victory) && waves < 2 {
+            if !crate::bot::act(&mut g) { g.step(); }
+            g.events.clear();
+            if was == Phase::Choose && g.phase != Phase::Choose {
+                rounds += 1;
+                // Saved in the middle of the rounds: the ones left come back.
+                if rounds == 3 {
+                    let quiet = g.quiet;
+                    g = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+                    g.rebind(bal.clone()).unwrap();
+                    assert_eq!((g.quiet, g.wave, quiet), (rush.prelude - 3, 0, rush.prelude - 3));
+                }
+            }
+            if g.phase == Phase::Wave && was != Phase::Wave {
+                waves += 1;
+                assert_eq!(rounds, (rush.prelude + 1) + (waves - 1) * (rush.between + 1));
+            }
+            was = g.phase;
+        }
+        assert_eq!(waves, 2);
+        // Past the last boss: one round a wave, and enemies go on growing.
+        g.phase = Phase::Victory;
+        g.wave = RUSH;
+        g.quiet = 0;
+        g.continue_endless();
+        assert_eq!((g.phase, g.quiet), (Phase::Build, 0));
+        assert!((RUSH..RUSH + 40).all(|w| bal.strength(w + 1, RUSH) == bal.strength(w, RUSH) + 1));
+        assert!(bal.strength(RUSH, RUSH) > bal.strength(RUSH - 1, RUSH));
     }
 
     #[test]
