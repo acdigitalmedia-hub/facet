@@ -71,7 +71,7 @@ impl Game {
     /// What a power costs on the current wave.
     pub fn power_price(&self, p: Power) -> u32 {
         let c = self.bal.power_costs.get(p.index()).copied().unwrap_or_default();
-        c.base + c.per_wave * (self.wave + 1)
+        c.base + c.per_wave * (self.bal.strength(self.wave, self.length) + 1)
     }
 
     /// Why a power can't be used right now, if it can't.

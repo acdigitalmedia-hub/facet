@@ -256,7 +256,7 @@ pub fn meet_from_records(save: &mut Save, bal: &Balance) {
         if key == crate::game::expedition::RECORD {
             continue;
         }
-        let length = bal.waves.lengths.iter().copied().find(|l| key.contains(&format!(" · {l} waves"))).unwrap_or(bal.wave_count());
+        let length = bal.waves.lengths.iter().copied().chain([crate::data::RUSH]).find(|l| key.contains(&format!(" · {l} waves"))).unwrap_or(bal.wave_count());
         for k in (0..r.best_cleared).flat_map(|w| bal.kinds_in_wave(w, length)) {
             save.trophies.met.insert(bal.waves.kinds[k].name.clone());
         }
@@ -550,6 +550,10 @@ mod tests {
         save.records.insert("Crossroads / Normal".into(), Record { runs: 1, best_cleared: 12, ..Default::default() });
         meet_from_records(&mut save, &bal);
         let met = |s: &Save, n: &str| s.trophies.met.contains(n);
+        let mut other = Save::default();
+        other.records.insert("Crossroads / Normal · 7 waves".into(), Record { runs: 1, best_cleared: 2, ..Default::default() });
+        meet_from_records(&mut other, &bal);
+        assert_eq!(other.trophies.met.iter().map(|s| s.as_str()).collect::<Vec<_>>(), ["Juggernaut", "Wraith"]);
         // Twelve waves: up to the Broodmothers and what bursts out of them, but not the Wraith.
         assert!(met(&save, "Grunts") && met(&save, "Broodmothers") && met(&save, "Hydralings") && !met(&save, "Wraith") && !met(&save, "Slimes"));
         save.records.insert("Crossroads / Normal · 50 waves".into(), Record { runs: 1, best_cleared: 50, ..Default::default() });

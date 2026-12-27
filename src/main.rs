@@ -1691,6 +1691,8 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     let daily = sim.daily.is_some();
     let racing = !sim.rivals.is_empty();
     let record_journey = journey && !sim.debug && !sim.game.in_camp();
+    // (Enemies faced in an Expedition count as met, though it has records of its own.)
+    let sim_debug = sim.debug || sim.test_map.is_some();
     let Sim { game: g, save, maps, .. } = &mut *sim;
     if record_journey {
         // Only the final Hydra clear is a win. Keep relic-assisted boards out of
@@ -1702,8 +1704,10 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
             st.new_best = save.record_expedition(g.waves_cleared(), g.lives, score);
         }
     }
-    if !debug {
+    if !sim_debug && !g.exhibition() {
         trophy::meet(save, g);
+    }
+    if !debug {
         // Lifetime counts, saved once a wave (a lost run is saved just below).
         if trophy::tally(save, &g.bal, &g.events) {
             save.store();
