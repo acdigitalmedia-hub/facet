@@ -137,7 +137,7 @@ impl OldSetup {
 pub struct Settings {
     /// 0..1
     pub music_volume: f32,
-    /// Play the original soundtrack instead of the new one.
+    /// Play the soundtrack from before the orchestral one.
     pub classic_music: bool,
     /// 0..1
     pub sfx_volume: f32,

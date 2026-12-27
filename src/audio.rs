@@ -75,34 +75,38 @@ pub enum Mood {
     /// A regular wave (0-based number).
     Wave(u32),
     Boss,
-    /// The last wave of the run (`boss` if it has one).
-    Final { wave: u32, boss: bool },
-    /// The run is over; the theme is the map's, for the classic soundtrack.
-    End { won: bool, theme: String },
+    /// The last wave of the run, boss or not.
+    Final,
+    /// The run is over.
+    End { won: bool },
 }
 
-/// Victory/defeat stings in the new soundtrack: file and length in seconds. The results music
-/// waits until the sting has nearly rung out.
-const STINGS: [(&str, f32); 2] = [("victory_sting", 8.4), ("defeat_sting", 9.8)];
+/// The orchestral soundtrack is in `music/`, the one before it in `music/classic/`, under the same names.
+fn track_file(name: &str, classic: bool) -> String {
+    format!("music/{}{name}.ogg", if classic { "classic/" } else { "" })
+}
+
+/// Victory and defeat stings, and their length in seconds in the orchestral and the classic
+/// soundtrack. The results music waits until the sting has nearly rung out.
+const STINGS: [(&str, [f32; 2]); 2] = [("victory_sting", [8.1, 8.4]), ("defeat_sting", [9.9, 9.8])];
 
 impl Mood {
-    /// The track file (without folder or extension) for this mood in the chosen soundtrack.
-    /// The classic soundtrack has fewer tracks and plays what it always did.
+    /// The track file for this mood in the chosen soundtrack.
     fn track(&self, classic: bool) -> String {
-        let wave = |n: u32| if n % 2 == 0 { "wave1" } else { "wave2" };
-        let name = match (self, classic) {
-            (Mood::Title, _) | (Mood::Editor, true) => "title".into(),
-            (Mood::Editor, false) => "editor".into(),
-            (Mood::Build(theme), _) | (Mood::End { theme, .. }, true) => format!("build_{theme}"),
+        let name = match self {
+            Mood::Title => "title",
+            Mood::Editor => "editor",
+            Mood::Build(theme) => return track_file(&format!("build_{theme}"), classic),
             // Long runs: from wave 21 the late theme takes every other wave.
-            (Mood::Wave(n), false) if *n >= 20 && n % 2 == 0 => "wave_late".into(),
-            (Mood::Wave(n), _) => wave(*n).into(),
-            (Mood::Boss, _) | (Mood::Final { boss: true, .. }, true) => "boss".into(),
-            (Mood::Final { wave: n, .. }, true) => wave(*n).into(),
-            (Mood::Final { .. }, false) => "final_wave".into(),
-            (Mood::End { won, .. }, false) => if *won { "victory" } else { "defeat" }.into(),
+            Mood::Wave(n) if *n >= 20 && n % 2 == 0 => "wave_late",
+            Mood::Wave(n) if n % 2 == 0 => "wave1",
+            Mood::Wave(_) => "wave2",
+            Mood::Boss => "boss",
+            Mood::Final => "final_wave",
+            Mood::End { won: true } => "victory",
+            Mood::End { won: false } => "defeat",
         };
-        if classic { format!("music/{name}.ogg") } else { format!("music/new/{name}.ogg") }
+        track_file(name, classic)
     }
 }
 
@@ -238,15 +242,6 @@ pub struct Audio {
 }
 
 const MUSIC_VOLUME: f32 = 0.42;
-/// The classic tracks were made far louder or softer than one another. This brings each to the
-/// loudness of the new track in its place (measured, in dB).
-const CLASSIC: [(&str, f32); 9] = [("title", -4.4), ("build_meadow", -2.5), ("build_autumn", 0.8), ("build_ash", -3.2), ("build_marsh", -2.2), ("build_snow", 4.7), ("wave1", -2.5), ("wave2", 1.2), ("boss", -1.9)];
-
-/// What a track's volume is multiplied by.
-fn evened(track: &str) -> f32 {
-    let db = track.strip_prefix("music/").and_then(|t| CLASSIC.iter().find(|c| t.strip_suffix(".ogg") == Some(c.0))).map_or(0.0, |c| c.1);
-    10f32.powf(db / 20.0)
-}
 /// How loud the gems' shots and hits are.
 const SHOT: f32 = 0.17;
 const HIT: f32 = 0.25;
@@ -696,7 +691,7 @@ impl Audio {
             Event::WaveClear => self.play(Sfx::WaveClear, 0.6, 0.0),
             Event::Victory | Event::Defeat => {
                 let won = matches!(e, Event::Victory);
-                if self.music_on && !self.classic {
+                if self.music_on {
                     self.sting = Some(if won { 0 } else { 1 });
                 } else {
                     self.play(if won { Sfx::Victory } else { Sfx::Defeat }, 0.8, 0.0);
@@ -746,13 +741,13 @@ fn mood(sim: &crate::Sim) -> Mood {
         crate::Screen::Playing => {
             let boss = g.creeps.iter().any(|c| c.boss) || g.wave_info(g.wave).boss;
             match g.phase {
-                Phase::Wave if !g.endless && g.wave + 1 == g.length => Mood::Final { wave: g.wave, boss },
+                Phase::Wave if !g.endless && g.wave + 1 == g.length => Mood::Final,
                 Phase::Wave if boss => Mood::Boss,
                 Phase::Wave => Mood::Wave(g.wave),
                 Phase::Victory if g.in_camp() => Mood::Build(theme),
                 Phase::Victory if !sim.rivals.is_empty() && !facet_core::race::settle(g, &sim.rivals).is_some_and(|(won, _)| won) => Mood::Build(theme),
-                Phase::Victory => Mood::End { won: true, theme },
-                Phase::GameOver => Mood::End { won: false, theme },
+                Phase::Victory => Mood::End { won: true },
+                Phase::GameOver => Mood::End { won: false },
                 _ => Mood::Build(theme),
             }
         }
@@ -825,10 +820,10 @@ pub fn flush(
     // A victory/defeat sting plays alone; the results music comes in as it rings out.
     if let Some(k) = audio.sting.take() {
         let (name, secs) = STINGS[k];
-        let h: Handle<AudioSource> = server.load(format!("music/new/{name}.ogg"));
+        let h: Handle<AudioSource> = server.load(track_file(name, audio.classic));
         let volume = Volume::Linear(MUSIC_VOLUME * audio_music_gain * 1.1);
         commands.spawn((AudioPlayer(h), PlaybackSettings { mode: PlaybackMode::Despawn, volume, ..default() }));
-        audio.hold_until = audio.now + secs - 2.0;
+        audio.hold_until = audio.now + secs[audio.classic as usize] - 2.0;
     }
     let held = audio.now < audio.hold_until;
     let want = if audio.music_on && !held { Some(mood(&sim).track(audio.classic)) } else { None };
@@ -892,7 +887,7 @@ pub fn flush(
                 cur.since = Some(audio.now);
             }
             cur.vol = (cur.vol + dt / 1.5).min(1.0);
-            sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain * evened(&cur.track)));
+            sink.set_volume(Volume::Linear(cur.vol * MUSIC_VOLUME * audio_music_gain));
         }
     }
     audio.fading.retain_mut(|p| {
@@ -903,7 +898,7 @@ pub fn flush(
             return false;
         }
         if let Ok(mut sink) = sinks.get_mut(e) {
-            sink.set_volume(Volume::Linear(p.vol * MUSIC_VOLUME * audio_music_gain * evened(&p.track)));
+            sink.set_volume(Volume::Linear(p.vol * MUSIC_VOLUME * audio_music_gain));
         }
         true
     });
@@ -913,28 +908,25 @@ pub fn flush(
 mod tests {
     use super::*;
 
-    /// Every track a mood can ask for exists, in both soundtracks.
+    /// Every track a mood can ask for exists, in both soundtracks, and none lies there unused.
     #[test]
     fn music_files_exist() {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        let mut moods = vec![Mood::Title, Mood::Editor, Mood::Boss];
-        for t in THEMES {
-            moods.push(Mood::Build(t.into()));
-            moods.push(Mood::End { won: true, theme: t.into() });
-            moods.push(Mood::End { won: false, theme: t.into() });
-        }
-        for n in [0, 1, 20, 21] {
-            moods.push(Mood::Wave(n));
-            moods.push(Mood::Final { wave: n, boss: n % 2 == 0 });
-        }
-        for m in &moods {
-            for classic in [false, true] {
-                let p = m.track(classic);
-                assert!(assets.join(&p).is_file(), "{m:?} (classic {classic}) wants missing {p}");
+        let mut moods = vec![Mood::Title, Mood::Editor, Mood::Boss, Mood::Final, Mood::End { won: true }, Mood::End { won: false }];
+        moods.extend(THEMES.iter().map(|t| Mood::Build(t.to_string())));
+        moods.extend([0, 1, 20, 21].map(Mood::Wave));
+        for classic in [false, true] {
+            let mut want: Vec<String> = moods.iter().map(|m| m.track(classic)).chain(STINGS.iter().map(|s| track_file(s.0, classic))).collect();
+            want.sort();
+            want.dedup();
+            let dir = if classic { "music/classic" } else { "music" };
+            let mut have: Vec<String> = std::fs::read_dir(assets.join(dir)).unwrap().map(|e| format!("{dir}/{}", e.unwrap().file_name().to_string_lossy())).filter(|f| f.ends_with(".ogg")).collect();
+            have.sort();
+            assert_eq!(want, have);
+            for (name, secs) in STINGS {
+                let len = ogg_length(&std::fs::read(assets.join(track_file(name, classic))).unwrap()).unwrap();
+                assert!((len - secs[classic as usize]).abs() < 0.1, "{name} (classic {classic}) lasts {len} s");
             }
-        }
-        for (name, _) in STINGS {
-            assert!(assets.join(format!("music/new/{name}.ogg")).is_file());
         }
     }
 
@@ -942,7 +934,7 @@ mod tests {
     #[test]
     fn music_decodes_fully() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/music");
-        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().chain(std::fs::read_dir(dir.join("new")).unwrap()).map(|e| e.unwrap().path()).collect();
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().chain(std::fs::read_dir(dir.join("classic")).unwrap()).map(|e| e.unwrap().path()).collect();
         files.retain(|p| p.extension().is_some_and(|e| e == "ogg"));
         files.sort();
         for p in files {
@@ -962,11 +954,11 @@ mod tests {
     /// and can seek.
     #[test]
     fn music_loops_and_seeks() {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/music/new/victory_sting.ogg");
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/music/victory_sting.ogg");
         let m = Music(AudioSource { bytes: std::fs::read(&p).unwrap().into() });
         let mut d = m.decoder();
         let per_sec = d.sample_rate().get() as usize * d.channels().get() as usize;
-        // The sting is 8.4 s: 20 s of it is two loops and more.
+        // The sting is 8.1 s: 20 s of it is two loops and more.
         let v: Vec<f32> = d.by_ref().take(per_sec * 20).collect();
         assert_eq!(v.len(), per_sec * 20);
         assert!(v[per_sec * 9..per_sec * 10].iter().any(|x| x.abs() > 0.01), "silent after looping");
@@ -1014,14 +1006,24 @@ mod tests {
         }
     }
 
-    /// Every classic track is evened out, and no new one.
+    /// The orchestral tracks loop without a step or a sudden change of loudness.
     #[test]
-    fn classic_tracks_play_at_one_loudness() {
+    fn orchestral_music_loops_cleanly() {
         for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/music")).unwrap() {
-            let name = f.unwrap().file_name().into_string().unwrap();
-            assert!(!name.ends_with(".ogg") || evened(&format!("music/{name}")) != 1.0, "{name}");
+            let p = f.unwrap().path();
+            let name = p.to_string_lossy().to_string();
+            if !name.ends_with(".ogg") || name.contains("sting") {
+                continue;
+            }
+            let src = AudioSource { bytes: std::fs::read(&p).unwrap().into() };
+            let x: Vec<f32> = src.decoder().collect();
+            let loud = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+            let step = (x[0] - x[x.len() - 2]).abs().max((x[1] - x[x.len() - 1]).abs());
+            assert!(step < loud(&x), "{name}: steps by {step} where it loops");
+            let part = 44100;
+            let seam = loud(&x[..part]) / loud(&x[x.len() - part..]);
+            assert!((0.33..3.0).contains(&seam), "{name}: {seam} times as loud after the seam");
         }
-        assert_eq!(evened("music/new/title.ogg"), 1.0);
     }
 
     /// No two special towers sound alike, and none is left without its own sound.

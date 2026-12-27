@@ -33,13 +33,9 @@ Everything here is CC0 (public domain). No attribution is required, but credit i
   dry leaves" by qubodup (`20-rustles-dry-leaves`), "Tree Creaking" by AntumDeluge (`tree-creaking`),
   "Fireplace Sound loop" by PagDev (`fireplace-sound-loop`), "Fire Crackling" by AntumDeluge
   (`fire-crackling`), and rubberduck's packs and "Ice breaking/shattering" named above.
-- **Music (new soundtrack, `music/new/`)** – made for Facet with an AI music generator from prompts
-  written for the game, then cut into seamless loops and short stings with `scripts/music/`.
-- **Music (classic soundtrack, Settings → Soundtrack → Classic)** – Juhani Junkala (SubspaceAudio), CC0,
-  https://opengameart.org/users/subspaceaudio:
-  - `title.ogg` – JRPG Theme [Loop Ready]
-  - `build_meadow.ogg` – Grasslands; `build_marsh.ogg` – Prairie Nights (JRPG Pack #1 Exploration)
-  - `build_autumn.ogg` – A Place I Call Home; `build_snow.ogg` – Innocence (JRPG Pack #4 Calm)
-  - `build_ash.ogg` – Catacombs; `boss.ogg` – Apocalypse (JRPG Pack #3 Evil)
-  - `wave1.ogg` – Army Approaching; `wave2.ogg` – Preparing For Battle (JRPG Pack #5 Action)
+- **Music (`music/`)** – composed for Facet as scores in `scripts/music/orchestra/` and performed by the
+  recordings of VSCO 2 Community Edition, Versilian Studios (CC0), https://github.com/sgossner/VSCO-2-CE.
+- **Music (Settings → Soundtrack → Classic, `music/classic/`)** – made for Facet with an AI music
+  generator from prompts written for the game, then cut into seamless loops and short stings with
+  `scripts/music/`.
 - **Fonts** – Cinzel and Liberation Sans (SIL OFL), see `fonts/`.

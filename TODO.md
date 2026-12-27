@@ -403,3 +403,10 @@ Pick a mode first, then only its settings (design in docs/superpowers/specs/2026
 - [x] Only a save loaded by the game can be written (a client test had overwritten the real one)
 - [ ] Playtest on the PC and the Deck
 - v0.3.1: clearer menus.
+
+## 31. Orchestral soundtrack (2026-12-26)
+Design in docs/superpowers/specs/2026-12-26-orchestral-music-design.md.
+- [x] Scores for all 16 tracks, one melody through all of them, performed by CC0 recordings of real instruments
+- [x] Checks on paper and on the result: bars, reach, clashes, tuning, timing, loudness, seams, tune over the rest
+- [x] The soundtrack before it is Classic now; the oldest one (Junkala) is gone
+- [ ] Listen through all 16 in the game, on headphones and on the Deck's speakers

@@ -1,6 +1,6 @@
-"""Cuts the generated soundtrack (Reference/Facet Music/*.mp3) into seamless loops and short
+"""Cuts the generated (now Classic) soundtrack (Reference/Facet Music/*.mp3) into seamless loops and short
 stings, loudness-matched, as OGG. Loop points came from loop.py (`python3 loop.py <mp3s>`).
-Usage: python3 scripts/music/render.py assets/music/new ["Reference/Facet Music/"]"""
+Usage: python3 scripts/music/render.py assets/music/classic ["Reference/Facet Music/"]"""
 import subprocess, numpy as np, sys
 from loop import load, feats, SR as FSR, HOP
 SR=44100

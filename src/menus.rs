@@ -117,7 +117,7 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                 ui.end_row();
                 label(ui, "Soundtrack");
                 ui.horizontal(|ui| {
-                    for (classic, name) in [(false, "New"), (true, "Classic")] {
+                    for (classic, name) in [(false, "Orchestral"), (true, "Classic")] {
                         if ui.selectable_label(s.classic_music == classic, RichText::new(name).size(15.0)).nav_clicked() {
                             s.classic_music = classic;
                             *clicked = true;
@@ -125,7 +125,7 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
                     }
                 })
                 .response
-                .on_hover_text("New: calmer tracks, with victory, defeat, final-wave and late-wave music. Classic: the original soundtrack.");
+                .on_hover_text("Orchestral: one melody through every map, wave and boss, played by an orchestra. Classic: the soundtrack Facet had before.");
                 ui.end_row();
                 label(ui, "Sound effects");
                 ui.horizontal(|ui| {
