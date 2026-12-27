@@ -1,8 +1,8 @@
 # Night experiments, 27 December 2026
 
 The user went to bed with "play with ways to make this game better while I sleep" and asked for
-nothing on main. Everything is on the branch `night-experiments`, one commit per idea, so any of
-them can be left out. Nobody has approved these designs yet.
+nothing on main. Everything was built on the branch `night-experiments`, one commit per idea, so any of
+them could be left out. They approved all five the next morning, for v0.4.0.
 
 | Idea | Why | What was decided |
 |---|---|---|

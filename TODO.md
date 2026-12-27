@@ -412,7 +412,7 @@ Design in docs/superpowers/specs/2026-12-26-orchestral-music-design.md.
 - [ ] Listen through all 16 in the game, on headphones and on the Deck's speakers
 - v0.3.2: orchestral soundtrack.
 
-## 32. Night experiments (2026-12-27, branch `night-experiments`, nothing on main)
+## 32. Night experiments (2026-12-27)
 Things tried while the user slept. Each is its own commit, so any can be dropped.
 - [x] Two new maps with looks, weather, music and surroundings of their own: Red Canyon (desert) and
       Four Chambers (a cave with glowing crystals). They join the daily rotation on 1 January 2027 and
@@ -432,3 +432,5 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
       Amateur 29 and 28, Proficient 47 and 54, Mazer 60 and 60; Hard 8 and 4, 21 and 27, 47 and 43. Not
       in the Daily Challenge, so its days stay as they were
 - [x] Fixed: challenge codes and replays didn't know the two new maps
+- [ ] Playtest on the PC and the Deck: the new music and sounds by ear, speed of the new maps on the Deck
+- v0.4.0: Boss Rush, two maps, Bestiary, maze time-lapse, High Stakes.
