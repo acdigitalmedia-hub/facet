@@ -402,3 +402,4 @@ Pick a mode first, then only its settings (design in docs/superpowers/specs/2026
 - [x] A test walks every page with the controller at the Deck's largest menu size
 - [x] Only a save loaded by the game can be written (a client test had overwritten the real one)
 - [ ] Playtest on the PC and the Deck
+- v0.3.1: clearer menus.
