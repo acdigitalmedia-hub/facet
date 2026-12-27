@@ -8,6 +8,7 @@ mod ailments;
 mod arcade;
 mod expedition;
 mod atmosphere;
+mod bestiary;
 mod challenge;
 mod audio;
 mod creatures;
@@ -31,6 +32,7 @@ mod forecast;
 mod rivals;
 mod glyph;
 mod pad;
+mod portraits;
 mod run;
 mod terrain;
 mod title;
@@ -989,6 +991,7 @@ fn main() {
         quit: false,
     };
     // Achievements the records already prove (wins from before achievements existed).
+    trophy::meet_from_records(&mut sim.save, &sim.bal);
     {
         let names: Vec<&str> = sim.maps.iter().filter(|m| !m.custom).map(|m| m.name.as_str()).collect();
         if !trophy::check_records(&mut sim.save, &sim.bal, &names, &today()).is_empty() && !sim.debug {
@@ -1168,8 +1171,9 @@ fn main() {
             (keys, pad::gamepad, apply_settings, rebuild, drive, events, (moment_gallery, gems::reskin, sync_scene).chain(), (view::animate, moments::rise, towers::animate).chain(), view::glints, (creatures::corpses, creatures::edges, creatures::dress).chain(), atmosphere::update, atmosphere::light_shift, water::ripple, (camera, view::clear_view, shot_gallery, effects::draw).chain(), viewport, hover, view::path_dots, draw_overlays, surroundings::listen, audio::flush).chain(),
         )
         .add_systems(EguiPrimaryContextPass, ui::interface)
-        .add_systems(Update, (gallery, lineup, states).after(rebuild).before(sync_scene))
+        .add_systems(Update, (gallery, lineup, states, portraits::take).after(rebuild).before(sync_scene))
         .add_systems(Update, autoplay.after(drive).before(events))
+        .add_systems(PostUpdate, portraits::hold.before(bevy::transform::TransformSystems::Propagate).before(bevy::camera::CameraUpdateSystems))
         .add_systems(Last, (debug_shot, frame_times, pad::pad_log, log_window, quit_request, save_on_exit).chain())
         .run();
 }
@@ -1691,8 +1695,9 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
         }
     }
     if !debug {
+        trophy::meet(save, g);
         // Lifetime counts, saved once a wave (a lost run is saved just below).
-        if trophy::tally(save, &g.events) {
+        if trophy::tally(save, &g.bal, &g.events) {
             save.store();
         }
         if let Some(rows) = &settled {

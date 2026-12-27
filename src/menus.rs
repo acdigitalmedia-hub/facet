@@ -18,6 +18,7 @@ pub enum Page {
     Settings,
     Help,
     Trophies,
+    Bestiary,
 }
 
 /// Something the menus ask the game to do.
@@ -32,7 +33,7 @@ pub enum Request {
     Endless,
 }
 
-fn frame() -> egui::Frame {
+pub(crate) fn frame() -> egui::Frame {
     egui::Frame::new()
         .fill(Color32::from_rgb(14, 12, 10))
         .inner_margin(Margin::same(22))
@@ -40,11 +41,11 @@ fn frame() -> egui::Frame {
         .corner_radius(CornerRadius::same(4))
 }
 
-fn dim_behind(ctx: &egui::Context, area: Rect, id: &'static str) {
+pub(crate) fn dim_behind(ctx: &egui::Context, area: Rect, id: &'static str) {
     ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, id.into())).rect_filled(area, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, 140));
 }
 
-fn big_button(ui: &mut egui::Ui, label: &str, w: f32, clicked: &mut bool) -> bool {
+pub(crate) fn big_button(ui: &mut egui::Ui, label: &str, w: f32, clicked: &mut bool) -> bool {
     let b = egui::Button::new(RichText::new(label).family(heading()).size(19.0)).min_size(V2::new(w, 38.0));
     let r = ui.add(b).nav_clicked();
     if r {
@@ -77,6 +78,9 @@ pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, expeditio
                 }
                 if big_button(ui, "How to Play", w, clicked) {
                     *page = Some(Page::Help);
+                }
+                if big_button(ui, "Bestiary", w, clicked) {
+                    *page = Some(Page::Bestiary);
                 }
                 if big_button(ui, if saves { "Save & Quit to Title" } else { "Quit to Title" }, w, clicked) {
                     req = Some(Request::Quit);
@@ -423,6 +427,7 @@ pub fn help(ctx: &egui::Context, area: Rect, clicked: &mut bool) -> bool {
 pub enum TrophiesOut {
     Close,
     Replays,
+    Bestiary,
 }
 
 /// The Trophies page: medals per map, difficulty and length, then the achievements.
@@ -455,7 +460,7 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
                             ui.set_width(cell_w);
                             ui.label(RichText::new(&diff.name).size(14.5).family(bold()).color(diff_color(d)));
                             let txt: Vec<String> = lens.iter().map(|l| l.to_string()).collect();
-                            ui.label(RichText::new(format!("{} waves", txt.join(" · "))).size(11.5).color(DIM));
+                            ui.add(egui::Label::new(RichText::new(format!("{} waves", txt.join(" · "))).size(11.5).color(DIM)).extend());
                         });
                     }
                     ui.end_row();
@@ -507,13 +512,17 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
             });
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.add_space(150.0);
+                ui.add_space(44.0);
                 if big_button(ui, "Back", 200.0, clicked) {
                     out = Some(TrophiesOut::Close);
                 }
                 ui.add_space(12.0);
                 if big_button(ui, "Replays", 200.0, clicked) {
                     out = Some(TrophiesOut::Replays);
+                }
+                ui.add_space(12.0);
+                if big_button(ui, "Bestiary", 200.0, clicked) {
+                    out = Some(TrophiesOut::Bestiary);
                 }
             });
         });

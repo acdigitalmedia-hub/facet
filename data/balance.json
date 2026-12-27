@@ -736,7 +736,8 @@
         "hp_mult": 1.0,
         "speed_mult": 1.0,
         "armor": 0,
-        "size": 0.32
+        "size": 0.32,
+        "tip": "The first through the gate, and the simplest. Practice your maze on them."
       },
       {
         "name": "Runners",
@@ -750,7 +751,8 @@
         "hp_mult": 0.6,
         "speed_mult": 1.6,
         "armor": 0,
-        "size": 0.28
+        "size": 0.28,
+        "tip": "Quick but frail. A longer path or a Sapphire's chill gives your towers the time they need."
       },
       {
         "name": "Brutes",
@@ -764,7 +766,8 @@
         "hp_mult": 1.0,
         "speed_mult": 1.0,
         "armor": 1,
-        "size": 0.34
+        "size": 0.34,
+        "tip": "No tricks, just muscle. Steady damage does it."
       },
       {
         "name": "Armored",
@@ -778,7 +781,8 @@
         "hp_mult": 1.2,
         "speed_mult": 0.8,
         "armor": 5,
-        "size": 0.36
+        "size": 0.36,
+        "tip": "Armor softens every ordinary hit. Emerald poison and Amethyst shots ignore it."
       },
       {
         "name": "Swarm",
@@ -792,7 +796,8 @@
         "hp_mult": 0.45,
         "speed_mult": 1.2,
         "armor": 0,
-        "size": 0.22
+        "size": 0.22,
+        "tip": "Small, quick and many. Ruby blasts and Topaz lightning hit several at once."
       },
       {
         "name": "Flyers",
@@ -807,7 +812,8 @@
         "speed_mult": 1.0,
         "armor": 0,
         "size": 0.3,
-        "air": true
+        "air": true,
+        "tip": "They fly straight from checkpoint to checkpoint, over your maze. Rubies can't hit them, and Amethysts hit them hardest."
       },
       {
         "name": "Juggernaut",
@@ -824,7 +830,8 @@
         "size": 0.6,
         "boss": true,
         "unslowable": true,
-        "desc": "Boss: immune to slows, heavily armored."
+        "desc": "Boss: immune to slows, heavily armored.",
+        "tip": "Slows do nothing, so make its walk long. Emerald poison and Amethyst shots ignore its armor."
       },
       {
         "name": "Wraith",
@@ -841,7 +848,8 @@
         "size": 0.55,
         "boss": true,
         "air": true,
-        "desc": "Flying boss: ignores your maze."
+        "desc": "Flying boss: ignores your maze.",
+        "tip": "Your maze can't hold it. Line up Amethysts along the dashed flight line."
       },
       {
         "name": "Hydra",
@@ -859,7 +867,8 @@
         "boss": true,
         "split_into": "Hydralings",
         "split_count": 6,
-        "desc": "Boss: splits into 6 fast Hydralings when killed."
+        "desc": "Boss: splits into 6 fast Hydralings when killed.",
+        "tip": "Keep some firepower near the end of the path for what comes out of it."
       },
       {
         "name": "Hydralings",
@@ -873,7 +882,8 @@
         "hp_mult": 0.8,
         "speed_mult": 1.3,
         "armor": 1,
-        "size": 0.24
+        "size": 0.24,
+        "tip": "They spill out of a Hydra or a Broodmother, already on the run. Kill the parent early on the path."
       },
       {
         "name": "Leviathan",
@@ -890,7 +900,8 @@
         "size": 0.62,
         "boss": true,
         "regen": 0.02,
-        "desc": "Boss: regenerates 2% of its max HP per second, but only after 2 seconds without taking damage. Keep it under fire."
+        "desc": "Boss: regenerates 2% of its max HP per second, but only after 2 seconds without taking damage. Keep it under fire.",
+        "tip": "Any stretch of path without a tower lets it heal. Keep it in range all the way."
       },
       {
         "name": "Shades",
@@ -906,7 +917,8 @@
         "armor": 1,
         "size": 0.3,
         "invisible": true,
-        "desc": "Invisible! Only towers near an Amethyst or Obsidian Eye can see them, or towers they pass right by."
+        "desc": "Invisible! Only towers near an Amethyst or Obsidian Eye can see them, or towers they pass right by.",
+        "tip": "Put an Amethyst among your other towers, so they can all see what's coming."
       },
       {
         "name": "Menders",
@@ -922,7 +934,8 @@
         "armor": 1,
         "size": 0.34,
         "heal": 0.03,
-        "desc": "Heal nearby enemies that haven't been hit for a second. Heals don't stack, and poison stops them. Kill them first."
+        "desc": "Heal nearby enemies that haven't been hit for a second. Heals don't stack, and poison stops them. Kill them first.",
+        "tip": "Emerald poison stops the healing, and splash damage hurts the whole group at once."
       },
       {
         "name": "Guardians",
@@ -938,7 +951,8 @@
         "armor": 2,
         "size": 0.36,
         "shield": 0.6,
-        "desc": "Magic shields absorb damage and recharge if they go unhit for a few seconds."
+        "desc": "Magic shields absorb damage and recharge if they go unhit for a few seconds.",
+        "tip": "Keep hitting them. Towers close together break a shield before it comes back."
       },
       {
         "name": "Imps",
@@ -954,7 +968,8 @@
         "armor": 0,
         "size": 0.3,
         "sprint": 2.4,
-        "desc": "Dash forward in sudden sprints."
+        "desc": "Dash forward in sudden sprints.",
+        "tip": "Don't count on a single killing spot: one dash and they're past it."
       },
       {
         "name": "Broodmothers",
@@ -971,7 +986,8 @@
         "size": 0.38,
         "split_into": "Hydralings",
         "split_count": 3,
-        "desc": "Burst into three hatchlings when killed."
+        "desc": "Burst into three hatchlings when killed.",
+        "tip": "Kill them early on the path, so the hatchlings still have a long way to go."
       },
       {
         "name": "Warded",
@@ -987,7 +1003,8 @@
         "armor": 2,
         "size": 0.34,
         "immune": true,
-        "desc": "Immune to slows, poison and armor shred."
+        "desc": "Immune to slows, poison and armor shred.",
+        "tip": "Only plain damage counts. Diamonds, Rubies and Topazes do the work."
       },
       {
         "name": "Slimes",
@@ -1004,7 +1021,8 @@
         "size": 0.38,
         "split_into": "Slimelets",
         "split_count": 2,
-        "desc": "Split into two Slimelets when killed."
+        "desc": "Split into two Slimelets when killed.",
+        "tip": "Two for the price of one. Ruby blasts and Topaz lightning clear up after them."
       },
       {
         "name": "Slimelets",
@@ -1018,7 +1036,8 @@
         "hp_mult": 0.35,
         "speed_mult": 1.15,
         "armor": 0,
-        "size": 0.24
+        "size": 0.24,
+        "tip": "What's left of a Slime. Quick, but one or two hits will do."
       },
       {
         "name": "Sporelings",
@@ -1033,7 +1052,8 @@
         "speed_mult": 1.15,
         "armor": 0,
         "size": 0.24,
-        "desc": "A crowd of small, quick enemies."
+        "desc": "A crowd of small, quick enemies.",
+        "tip": "There are a lot of them. Splash and lightning count for more than one big hit."
       },
       {
         "name": "Revenants",
@@ -1049,7 +1069,8 @@
         "armor": 2,
         "size": 0.4,
         "revive": 0.5,
-        "desc": "Rise again once, with half their HP, the first time they're killed."
+        "desc": "Rise again once, with half their HP, the first time they're killed.",
+        "tip": "Leave some towers further along the path for when they get back up."
       },
       {
         "name": "Ninjas",
@@ -1065,7 +1086,8 @@
         "armor": 1,
         "size": 0.34,
         "blink": 2.5,
-        "desc": "Vanish when struck and reappear 2.5 cells further along the path (at most every 3 seconds)."
+        "desc": "Vanish when struck and reappear 2.5 cells further along the path (at most every 3 seconds).",
+        "tip": "Every vanish skips a bit of road, so spread your towers along all of it."
       },
       {
         "name": "Gremlins",
@@ -1081,7 +1103,8 @@
         "armor": 4,
         "size": 0.32,
         "air": true,
-        "desc": "Armored flyers: they ignore your maze, and shrug off weak hits."
+        "desc": "Armored flyers: they ignore your maze, and their armor softens most hits.",
+        "tip": "Amethyst shots ignore their armor and hit flyers hardest."
       },
       {
         "name": "Phantoms",
@@ -1098,7 +1121,8 @@
         "size": 0.32,
         "air": true,
         "invisible": true,
-        "desc": "Invisible flyers! Only towers near an Amethyst or Obsidian Eye (or right by their flight line) can see them."
+        "desc": "Invisible flyers! Only towers near an Amethyst or Obsidian Eye (or right by their flight line) can see them.",
+        "tip": "An Amethyst beside the flight line both sees them and hits them hardest."
       },
       {
         "name": "Mushroom King",
@@ -1117,7 +1141,8 @@
         "summon": "Sporelings",
         "summon_count": 4,
         "desc": "Boss: each time it loses a quarter of its HP, it bursts out four Sporelings.",
-        "summon_steps": 4
+        "summon_steps": 4,
+        "tip": "The Sporelings burst out beside him. Splash damage deals with them and him together."
       },
       {
         "name": "Elder Dragon",
@@ -1136,7 +1161,8 @@
         "air": true,
         "split_into": "Drakes",
         "split_count": 4,
-        "desc": "Flying boss: ignores your maze, and splits into four Drakes when killed."
+        "desc": "Flying boss: ignores your maze, and splits into four Drakes when killed.",
+        "tip": "Anti-air towers late along the flight line catch the Drakes too."
       },
       {
         "name": "Drakes",
@@ -1151,7 +1177,8 @@
         "speed_mult": 1.1,
         "armor": 2,
         "size": 0.3,
-        "air": true
+        "air": true,
+        "tip": "They tumble out of the Elder Dragon and fly on. Keep Amethysts near your gate."
       },
       {
         "name": "Warlord",
@@ -1171,7 +1198,8 @@
         "summon": "Revenants",
         "summon_count": 2,
         "desc": "Boss: enemies near it move 25% faster, and each time it loses a quarter of its HP, two Revenants rise to its side.",
-        "summon_steps": 4
+        "summon_steps": 4,
+        "tip": "The Revenants he raises get back up once themselves. Hit him hard and early, before he has company."
       },
       {
         "name": "Dread Guardians",
@@ -1189,7 +1217,8 @@
         "shield": 0.6,
         "immune": true,
         "elite": true,
-        "desc": "Elite: magic shields, and immune to slows, poison and armor shred."
+        "desc": "Elite: magic shields, and immune to slows, poison and armor shred.",
+        "tip": "Slows and poison slide off. Keep hitting them, so the shield can't come back."
       },
       {
         "name": "Hellions",
@@ -1207,7 +1236,8 @@
         "sprint": 2.8,
         "shield": 0.25,
         "elite": true,
-        "desc": "Elite Imps: faster sprints, behind a small magic shield."
+        "desc": "Elite Imps: faster sprints, behind a small magic shield.",
+        "tip": "Faster dashes than Imps. Towers all along the path beat one strong corner."
       },
       {
         "name": "Archmenders",
@@ -1225,7 +1255,8 @@
         "heal": 0.05,
         "shield": 0.4,
         "elite": true,
-        "desc": "Elite Menders: stronger heals, and shielded. Kill them first."
+        "desc": "Elite Menders: stronger heals, and shielded. Kill them first.",
+        "tip": "Emerald poison stops even their healing. A poisoned enemy can't be healed."
       },
       {
         "name": "Ironclads",
@@ -1242,7 +1273,8 @@
         "size": 0.4,
         "unslowable": true,
         "elite": true,
-        "desc": "Elite: very heavily armored, and immune to slows."
+        "desc": "Elite: very heavily armored, and immune to slows.",
+        "tip": "The heaviest armor there is. Emerald poison and Amethyst shots go right through it."
       },
       {
         "name": "Elder Shades",
@@ -1260,7 +1292,8 @@
         "invisible": true,
         "sprint": 2.2,
         "elite": true,
-        "desc": "Elite Shades: invisible, with sudden sprints."
+        "desc": "Elite Shades: invisible, with sudden sprints.",
+        "tip": "See them early with an Amethyst near the start, or a dash carries them past."
       }
     ],
     "sequence": [

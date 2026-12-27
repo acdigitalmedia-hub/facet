@@ -252,6 +252,11 @@ pub struct UiState {
     pub side_page: SidePage,
     /// Handheld layout: the selection and wave phase last frame (the page follows changes).
     side_seen: (Option<usize>, bool),
+    /// The enemy shown on the Bestiary page.
+    pub beast: Option<usize>,
+    /// The card about a new enemy, and how tall the box above it is.
+    pub(crate) card: Option<crate::bestiary::Card>,
+    pub(crate) hud_h: f32,
     fonts_set: bool,
     pub(crate) title_routes: Vec<Vec<Cell>>,
 }
@@ -308,6 +313,9 @@ impl Default for UiState {
             bare_len: None,
             side_page: SidePage::Waves,
             side_seen: (None, false),
+            beast: None,
+            card: None,
+            hud_h: 56.0,
             fonts_set: false,
             title_routes: Vec::new(),
         }
@@ -346,6 +354,8 @@ impl UiState {
             self.seed_open = false;
         } else if self.options_open {
             self.options_open = false;
+        } else if self.page == Some(Page::Bestiary) {
+            self.page = Some(Page::Trophies);
         } else if self.page.is_some() {
             self.page = None;
         } else {
@@ -460,7 +470,11 @@ enum Picture {
 /// A picture made once by `make` (given its size in pixels) and kept. None if there is none, or
 /// not yet: drawing one takes many milliseconds, so it happens in the background.
 fn pictured(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, make: impl FnOnce(usize) -> Option<Vec<u8>> + Send + 'static) -> Option<egui::TextureHandle> {
-    const SIZE: usize = 96;
+    pictured_at(ctx, key, 96, make)
+}
+
+/// [`pictured`], `size` pixels square.
+pub(crate) fn pictured_at(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, size: usize, make: impl FnOnce(usize) -> Option<Vec<u8>> + Send + 'static) -> Option<egui::TextureHandle> {
     let id = egui::Id::new(("picture", key));
     let coming = match ctx.data(|d| d.get_temp::<Picture>(id)) {
         Some(Picture::Ready(tex)) => return tex,
@@ -468,7 +482,7 @@ fn pictured(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, ma
         None => {
             let c = std::sync::Arc::new(std::sync::OnceLock::new());
             let out = c.clone();
-            bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { let _ = out.set(make(SIZE)); }).detach();
+            bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { let _ = out.set(make(size)); }).detach();
             ctx.data_mut(|d| d.insert_temp(id, Picture::Coming(c.clone())));
             c
         }
@@ -478,7 +492,7 @@ fn pictured(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, ma
         return None;
     };
     let tex = made.as_ref().map(|px| {
-        let image = egui::ColorImage::from_rgba_unmultiplied([SIZE, SIZE], px);
+        let image = egui::ColorImage::from_rgba_unmultiplied([size, size], px);
         ctx.load_texture(format!("{id:?}"), image, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)))
     });
     ctx.data_mut(|d| d.insert_temp(id, Picture::Ready(tex.clone())));
@@ -845,7 +859,16 @@ pub fn interface(
             if st.page.is_none() && !st.start_run && t < 3.0 && std::env::var_os("FACET3D_TROPHIES").is_some() {
                 st.page = Some(Page::Trophies);
             }
+            // Debug: FACET3D_BESTIARY=n opens the Bestiary on enemy n.
+            if st.page.is_none() && !st.start_run && t < 3.0 && let Some(k) = std::env::var("FACET3D_BESTIARY").ok().and_then(|v| v.parse().ok()) {
+                (st.page, st.beast) = (Some(Page::Bestiary), Some(k));
+            }
             match st.page {
+                Some(Page::Bestiary) => {
+                    if crate::bestiary::page(ctx, screen, &sim.bal, &sim.save, &mut st.beast, &mut clicked) {
+                        st.page = Some(Page::Trophies);
+                    }
+                }
                 Some(Page::Settings) => {
                     if settings_page(ctx, screen, &mut sim, &mut st, &mut clicked) {
                         st.page = None;
@@ -853,6 +876,7 @@ pub fn interface(
                 }
                 Some(Page::Trophies) => match menus::trophies(ctx, screen, &sim.save, &sim.bal, &sim.maps, &mut clicked) {
                     Some(menus::TrophiesOut::Close) => st.page = None,
+                    Some(menus::TrophiesOut::Bestiary) => st.page = Some(Page::Bestiary),
                     Some(menus::TrophiesOut::Replays) => {
                         st.page = None;
                         st.arcade.show(crate::arcade::Section::Replays);
@@ -893,6 +917,9 @@ pub fn interface(
             } else {
                 st.tray_hover = None;
                 st.tray_top = None;
+            }
+            if !watching && st.page.is_none() && !st.book {
+                crate::bestiary::card(ctx, &sim, &mut st, view, t);
             }
             if st.book {
                 // Handheld: the whole screen (the board view beside the panel is narrow there).
@@ -1019,6 +1046,11 @@ pub fn interface(
                 }
                 Some(Page::Help) => {
                     if menus::help(ctx, view, &mut clicked) {
+                        st.page = Some(Page::Pause);
+                    }
+                }
+                Some(Page::Bestiary) => {
+                    if crate::bestiary::page(ctx, screen, &sim.bal, &sim.save, &mut st.beast, &mut clicked) {
                         st.page = Some(Page::Pause);
                     }
                 }
@@ -1634,6 +1666,12 @@ fn wave_group(ui: &mut egui::Ui, g: &Game, wi: &facet_core::game::WaveInfo, mixe
     } else {
         String::new()
     };
+    ui.horizontal_top(|ui| {
+    if let Some(k) = g.bal.waves.kinds.iter().find(|k| k.name == wi.name) {
+        let (r, _) = ui.allocate_exact_size(V2::splat(46.0), Sense::hover());
+        crate::bestiary::portrait(ui.painter(), r.center(), 22.0, k, true);
+    }
+    ui.vertical(|ui| {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{} ×{}", wi.name, wi.count)).family(bold()).size(15.0));
         ui.label(RichText::new(tag).size(13.0).color(if wi.boss { BAD } else if wi.elite && !wi.air { GOLD } else { INFO }));
@@ -1646,6 +1684,8 @@ fn wave_group(ui: &mut egui::Ui, g: &Game, wi: &facet_core::game::WaveInfo, mixe
     if !wi.desc.is_empty() && (!mixed || wi.boss) {
         small(ui, &wi.desc, if wi.boss { BAD } else { INFO });
     }
+    });
+    });
 }
 
 /// How much of the enemies' way a tower at cell `i` covers, as a line of text: road cells in
@@ -2024,6 +2064,7 @@ fn hud(ctx: &egui::Context, sim: &Sim, st: &mut UiState, view: Rect, clicked: &m
             }
         });
     });
+    st.hud_h = wave.response.rect.bottom() - view.min.y;
 
     // Speed and pause.
     let speed = egui::Area::new("speed".into()).pivot(Align2::RIGHT_TOP).fixed_pos(Pos2::new(view.max.x - 12.0, view.min.y + inset)).show(ctx, |ui| {

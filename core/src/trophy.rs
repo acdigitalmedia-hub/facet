@@ -63,6 +63,10 @@ pub struct Trophies {
     pub forged: BTreeSet<String>,
     /// Lifetime counts across all runs (see the `COUNT_*` keys).
     pub counts: BTreeMap<String, u64>,
+    /// Names of the enemies ever faced (they show in the Bestiary).
+    pub met: BTreeSet<String>,
+    /// Enemies defeated, by name.
+    pub slain: BTreeMap<String, u64>,
 }
 
 pub const COUNT_KILLS: &str = "kills";
@@ -146,6 +150,7 @@ pub const ALL: &[Achievement] = &[
     m("exterminator", "Exterminator", "Defeat 5,000 enemies across all your runs."),
     m("giant_slayer", "Giant Slayer", "Defeat 25 bosses across all your runs."),
     m("veteran", "Veteran", "Clear 250 waves across all your runs."),
+    h("bestiary", "Know Your Enemy", "Defeat every kind of enemy in the Bestiary at least once."),
     // Modes
     e("daily", "Daily Ritual", "Clear a daily challenge."),
     m("devotee", "Devotee", "Clear 7 daily challenges."),
@@ -200,14 +205,18 @@ pub struct RaceWin {
 }
 
 /// Adds this frame's events to the lifetime counts. Returns true if a wave was cleared.
-pub fn tally(save: &mut Save, events: &[Event]) -> bool {
+pub fn tally(save: &mut Save, bal: &Balance, events: &[Event]) -> bool {
     let mut cleared = false;
+    let slain = &mut save.trophies.slain;
     let c = &mut save.trophies.counts;
     let mut add = |k: &str| *c.entry(k.to_string()).or_default() += 1;
     for e in events {
         match e {
-            Event::Death { boss, .. } => {
+            Event::Death { boss, kind, .. } => {
                 add(COUNT_KILLS);
+                if let Some(k) = bal.waves.kinds.get(*kind) {
+                    *slain.entry(k.name.clone()).or_default() += 1;
+                }
                 if *boss {
                     add(COUNT_BOSSES);
                 }
@@ -222,6 +231,34 @@ pub fn tally(save: &mut Save, events: &[Event]) -> bool {
         }
     }
     cleared
+}
+
+/// Marks the enemies on the board as faced.
+pub fn meet(save: &mut Save, g: &Game) {
+    let mut seen = 0u64;
+    for c in &g.creeps {
+        let bit = 1u64.checked_shl(c.kind as u32).unwrap_or(0);
+        if bit != 0 && seen & bit == 0 {
+            seen |= bit;
+            let name = &g.bal.waves.kinds[c.kind].name;
+            if !save.trophies.met.contains(name) {
+                save.trophies.met.insert(name.clone());
+            }
+        }
+    }
+}
+
+/// Marks the enemies faced in runs from before the Bestiary, going by the waves cleared.
+pub fn meet_from_records(save: &mut Save, bal: &Balance) {
+    for (key, r) in &save.records {
+        if key == crate::game::expedition::RECORD {
+            continue;
+        }
+        let length = bal.waves.lengths.iter().copied().find(|l| key.contains(&format!(" · {l} waves"))).unwrap_or(bal.wave_count());
+        for k in (0..r.best_cleared).flat_map(|w| bal.kinds_in_wave(w, length)) {
+            save.trophies.met.insert(bal.waves.kinds[k].name.clone());
+        }
+    }
 }
 
 /// Unlocks achievements by id that the client decides on (such as Old Favorites).
@@ -239,6 +276,7 @@ pub fn progress(id: &str, save: &Save, bal: &Balance, builtin_maps: &[&str]) -> 
         "collector" => Some((bal.specials.iter().filter(|s| save.trophies.forged.contains(&s.name)).count() as u32, bal.specials.len() as u32)),
         "cartographer" => Some((builtin_maps.iter().filter(|m| best_medal(save, bal, m).is_some() || won_with_mutators(save, m)).count() as u32, builtin_maps.len() as u32)),
         "golden_atlas" => Some((builtin_maps.iter().filter(|m| best_medal(save, bal, m) == Some(Medal::Gold)).count() as u32, builtin_maps.len() as u32)),
+        "bestiary" => Some((bal.waves.kinds.iter().filter(|k| save.trophies.slain.contains_key(&k.name)).count() as u32, bal.waves.kinds.len() as u32)),
         "devotee" => Some((daily_wins(save).min(7), 7)),
         _ => LIFETIME.iter().find(|l| l.0 == id).map(|&(_, key, goal)| (save.trophies.counts.get(key).copied().unwrap_or(0).min(goal) as u32, goal as u32)),
     }
@@ -442,7 +480,7 @@ pub fn check_records(save: &mut Save, bal: &Balance, builtin_maps: &[&str], toda
         hit.push("gold_medal");
         hit.push("flawless");
     }
-    for id in ["collector", "cartographer", "golden_atlas", "devotee"].into_iter().chain(LIFETIME.iter().map(|l| l.0)) {
+    for id in ["collector", "cartographer", "golden_atlas", "devotee", "bestiary"].into_iter().chain(LIFETIME.iter().map(|l| l.0)) {
         if progress(id, save, bal, builtin_maps).is_some_and(|(have, need)| need > 0 && have >= need) {
             hit.push(id);
         }
@@ -493,15 +531,43 @@ mod tests {
         assert!(check_records(&mut save, &bal, &maps, "2026-01-02").is_empty());
     }
 
+    /// Old saves know their enemies from the waves they cleared; the Bestiary achievement needs
+    /// every one defeated.
+    #[test]
+    fn enemies_met_and_defeated() {
+        let (bal, _) = Balance::load();
+        let mut save = Save::default();
+        meet_from_records(&mut save, &bal);
+        assert!(save.trophies.met.is_empty());
+        save.records.insert("Crossroads / Normal".into(), Record { runs: 1, best_cleared: 12, ..Default::default() });
+        meet_from_records(&mut save, &bal);
+        let met = |s: &Save, n: &str| s.trophies.met.contains(n);
+        // Twelve waves: up to the Broodmothers and what bursts out of them, but not the Wraith.
+        assert!(met(&save, "Grunts") && met(&save, "Broodmothers") && met(&save, "Hydralings") && !met(&save, "Wraith") && !met(&save, "Slimes"));
+        save.records.insert("Crossroads / Normal · 50 waves".into(), Record { runs: 1, best_cleared: 50, ..Default::default() });
+        meet_from_records(&mut save, &bal);
+        for k in &bal.waves.kinds {
+            assert!(met(&save, &k.name), "{} never comes in the longest run", k.name);
+            assert!(!k.tip.is_empty(), "{} has no hint", k.name);
+        }
+        assert_eq!(progress("bestiary", &save, &bal, &[]), Some((0, bal.waves.kinds.len() as u32)));
+        for k in &bal.waves.kinds {
+            assert!(check_records(&mut save, &bal, &[], "2026-01-01").iter().all(|a| a.id != "bestiary"));
+            save.trophies.slain.insert(k.name.clone(), 1);
+        }
+        assert!(check_records(&mut save, &bal, &[], "2026-01-01").iter().any(|a| a.id == "bestiary"));
+    }
+
     #[test]
     fn lifetime_counts_and_tiers() {
         let (bal, _) = Balance::load();
         let mut save = Save::default();
         let death = |boss| Event::Death { pos: crate::game::GVec2::ZERO, color: crate::color::GOLD, boss, kind: 0 };
-        assert!(!tally(&mut save, &[death(false), death(true)]));
-        assert!(tally(&mut save, &[Event::WaveClear]));
+        assert!(!tally(&mut save, &bal, &[death(false), death(true)]));
+        assert!(tally(&mut save, &bal, &[Event::WaveClear]));
         assert_eq!(save.trophies.counts[COUNT_KILLS], 2);
         assert_eq!(save.trophies.counts[COUNT_BOSSES], 1);
+        assert_eq!(save.trophies.slain[&bal.waves.kinds[0].name], 2);
         assert_eq!(progress("giant_slayer", &save, &bal, &[]), Some((1, 25)));
         save.trophies.counts.insert(COUNT_BOSSES.into(), 30);
         let new: Vec<&str> = check_records(&mut save, &bal, &[], "2026-01-01").iter().map(|a| a.id).collect();

@@ -248,6 +248,9 @@ pub struct WaveKind {
     /// Short description of special abilities, shown in the wave preview.
     #[serde(default)]
     pub desc: String,
+    /// What works against it, for the Bestiary and the card when it first comes.
+    #[serde(default)]
+    pub tip: String,
     #[serde(default)]
     pub unslowable: bool,
     /// Fraction of max HP regenerated per second.
@@ -547,6 +550,31 @@ impl Balance {
         let (w, length) = (w as usize, length as usize);
         let from = self.wave_kinds.len() + self.long_kinds.len();
         (w >= from && w < length).then(|| self.late_kinds.get(w - from)).flatten().map(|v| v.as_slice())
+    }
+
+    /// Every enemy kind that shows up in 0-based wave `w`, with what splits off them or is
+    /// called up by them.
+    pub fn kinds_in_wave(&self, w: u32, length: u32) -> Vec<usize> {
+        let mut all = match self.mix_for_wave(w, length) {
+            Some(mix) => mix.iter().map(|m| m.0).collect(),
+            None => vec![self.kind_for_wave(w, length)],
+        };
+        self.add_young(&mut all);
+        all
+    }
+
+    /// Adds what splits off these kinds or is called up by them.
+    pub fn add_young(&self, kinds: &mut Vec<usize>) {
+        let mut i = 0;
+        while i < kinds.len() {
+            let k = &self.waves.kinds[kinds[i]];
+            for young in [k.split_kind, k.summon_kind].into_iter().flatten() {
+                if !kinds.contains(&young) {
+                    kinds.push(young);
+                }
+            }
+            i += 1;
+        }
     }
 
     fn single_kind(&self, w: u32, length: u32) -> usize {

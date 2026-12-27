@@ -1642,6 +1642,11 @@ impl Game {
         }
     }
 
+    /// The enemy kinds of 0-based wave `w` in this run, the leading one first.
+    pub fn kinds_of_wave(&self, w: u32) -> Vec<usize> {
+        self.wave_parts(w).into_iter().map(|p| p.0).collect()
+    }
+
     /// Stats for an enemy of `kind` appearing in wave `w`.
     pub fn kind_info(&self, kind: usize, w: u32) -> WaveInfo {
         self.kind_info_n(kind, w, None)

@@ -417,3 +417,7 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
 - [x] Two new maps with looks, weather, music and surroundings of their own: Red Canyon (desert) and
       Four Chambers (a cave with glowing crystals). They join the daily rotation on 1 January 2027 and
       count for the achievements about every map
+- [x] Bestiary (Trophies page and pause menu): all 33 enemies with pictures, what they do, what works
+      against them and how many you've defeated; unknown until met (old records count). A card
+      introduces each new enemy before its first wave, the Next Wave panel shows its picture, and one
+      achievement is for defeating every kind. Pictures: `scripts/portraits.py`
