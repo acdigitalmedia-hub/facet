@@ -589,6 +589,7 @@ pub fn forge_menu(ctx: &egui::Context, view: Rect, g: &Game, at: usize, opts: &[
                             });
                             continue;
                         }
+                        ForgeOpt::Gamble => ("Gamble".to_string(), RECIPE, "Half the time it gains a quality. Otherwise it cracks.".to_string()),
                         ForgeOpt::Keep => ("Keep".to_string(), GOLD, "The other new gems turn into rocks, and the wave starts.".to_string()),
                         ForgeOpt::Forge(r) => {
                             let def = &g.bal.specials[r];

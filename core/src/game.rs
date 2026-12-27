@@ -19,6 +19,7 @@ pub mod journey;
 use journey::{Battle, Journal};
 use expedition::{Encounter, Expedition, Relic};
 pub mod album;
+mod gamble;
 mod draft;
 mod forecast;
 mod powers;
@@ -75,10 +76,12 @@ pub enum Mutator {
     Bedrock,
     /// Half the lives, 30% more gold.
     Fragile,
+    /// Tougher enemies, and one new gem a round can be gambled.
+    HighStakes,
 }
 
 impl Mutator {
-    pub const ALL: [Mutator; 6] = [Mutator::DoubleFlyers, Mutator::Horde, Mutator::Fortified, Mutator::Haste, Mutator::Bedrock, Mutator::Fragile];
+    pub const ALL: [Mutator; 7] = [Mutator::DoubleFlyers, Mutator::Horde, Mutator::Fortified, Mutator::Haste, Mutator::Bedrock, Mutator::Fragile, Mutator::HighStakes];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -88,6 +91,7 @@ impl Mutator {
             Mutator::Haste => "Haste",
             Mutator::Bedrock => "Bedrock",
             Mutator::Fragile => "Fragile",
+            Mutator::HighStakes => "High Stakes",
         }
     }
 
@@ -99,6 +103,7 @@ impl Mutator {
             Mutator::Haste => "Enemies move 20% faster.",
             Mutator::Bedrock => "Rocks can't be removed.",
             Mutator::Fragile => "Half the lives, but 30% more gold.",
+            Mutator::HighStakes => "Gamble one new gem a round. Enemies have 15% more HP.",
         }
     }
 }
@@ -516,6 +521,9 @@ pub struct Game {
     /// The board round by round, for the time-lapse at the end.
     #[serde(default)]
     album: Vec<album::Page>,
+    /// This round's gamble has been taken (High Stakes).
+    #[serde(default)]
+    pub gambled: bool,
     /// Build phase only: no empty cell can take a gem (see [`Game::skip_round`]).
     #[serde(default)]
     pub no_room: bool,
@@ -673,6 +681,7 @@ impl Game {
             length,
             gold: bal.start_gold + if length == crate::data::BLITZ { 40 } else { bal.rush(length).map_or(0, |r| r.gold) },
             album: Vec::new(),
+            gambled: false,
             quiet: bal.rush(length).map_or(0, |r| r.prelude),
             luck: usize::from(length == crate::data::BLITZ && !bal.luck_costs.is_empty()),
             wave: 0,
@@ -1687,7 +1696,7 @@ impl Game {
         WaveInfo {
             name: k.name.clone(),
             count,
-            hp: hp.round(),
+            hp: (hp * if self.has(Mutator::HighStakes) { 1.15 } else { 1.0 }).round(),
             speed: wd.base_speed * k.speed_mult * (1.0 + pressure.min(5.0) * 0.02) * if self.has(Mutator::Haste) { 1.2 } else { 1.0 },
             armor: k.armor + (w / wd.armor_per_waves.max(1)) as f32 + if self.has(Mutator::Fortified) { 3.0 } else { 0.0 },
             gold: (gold * if horde { 0.7 } else { 1.0 }).round().max(1.0) as u32,
@@ -1715,6 +1724,7 @@ impl Game {
     /// this one.
     fn end_round(&mut self) {
         self.keep_page();
+        self.gambled = false;
         if self.quiet == 0 {
             return self.start_wave();
         }

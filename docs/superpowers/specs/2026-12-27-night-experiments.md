@@ -10,6 +10,7 @@ them can be left out. Nobody has approved these designs yet.
 | Bestiary and new-enemy card | 33 enemies with tricks, explained only by one line in the side panel | Pictures taken by the game itself. Unknown until met; old records count as met. Defeats are counted from now on. The card lets clicks through and shows once per enemy |
 | Boss Rush | On the roadmap since the arcade update | Solo only. A run of length 7 with rounds to build in first. Strengths tuned with bots |
 | Maze time-lapse | The maze is what the player makes, and it vanished with the run | The game keeps what changed each round, so it also works for saved runs |
+| High Stakes | A gamble the player chooses to take, on top of the luck of the rolls | A mutator, so the standard game is untouched. The seed decides the outcome, so reloading can't change it. 15% more enemy HP keeps it about as hard as the normal game |
 
 Tried and dropped: four other map layouts (too easy, or impossible for weaker bots); violet crystals
 in the cave (they looked like Amethyst towers); mist in the cave (brown over the glow).

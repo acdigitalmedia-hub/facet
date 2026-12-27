@@ -149,7 +149,7 @@ impl Forecaster {
                 for action in all_options(&copy, i) {
                     if cancel.load(Ordering::Relaxed) { return; }
                     // Keep already has a result. Target is a submenu, not a single action.
-                    if matches!(action, ForgeOpt::Keep | ForgeOpt::Target(_)) || !option_ok(&copy, i, action) {
+                    if matches!(action, ForgeOpt::Keep | ForgeOpt::Target(_) | ForgeOpt::Gamble) || !option_ok(&copy, i, action) {
                         continue;
                     }
                     let mut branch = copy.sim_copy();

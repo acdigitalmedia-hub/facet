@@ -427,4 +427,8 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
       Nightmare by one game in 60. Numbers under `rush` in `data/balance.json`. Two achievements
 - [x] Time-lapse of your maze on the results screen: the board round by round with the path's length
       as a chart, also for resumed runs. Not for puzzles and expeditions
+- [x] High Stakes, a seventh mutator: gamble one new gem a round, which gains a quality or cracks into
+      a rock; enemies have 15% more HP. Bots use it too. 60 bot games each, without and with it: Normal
+      Amateur 29 and 28, Proficient 47 and 54, Mazer 60 and 60; Hard 8 and 4, 21 and 27, 47 and 43. Not
+      in the Daily Challenge, so its days stay as they were
 - [x] Fixed: challenge codes and replays didn't know the two new maps

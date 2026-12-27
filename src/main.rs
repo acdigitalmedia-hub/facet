@@ -476,7 +476,8 @@ impl Daily {
         };
         let map = pool[(mix(1) % pool.len() as u64) as usize];
         let diff = 1.min(diffs - 1);
-        let all = Mutator::ALL;
+        // (Only the first six, so that a new mutator doesn't change any day's challenge.)
+        let all = &Mutator::ALL[..6];
         let a = (mix(2) % all.len() as u64) as usize;
         let mut b = (mix(3) % (all.len() as u64 - 1)) as usize;
         if b >= a {
@@ -1055,7 +1056,10 @@ fn main() {
         };
         let draft = std::env::var_os("FACET3D_DRAFT").is_some();
         let seed = std::env::var("FACET3D_SEED").ok().and_then(|s| s.parse().ok());
-        sim.start(challenge::Rules { map, diff: d, length, draft, mutators: Vec::new(), lineup, contest }, seed);
+        // FACET3D_MUT=highstakes,horde turns those mutators on.
+        let named = std::env::var("FACET3D_MUT").unwrap_or_default().to_lowercase();
+        let mutators = Mutator::ALL.into_iter().filter(|m| named.split(',').any(|n| n == m.name().replace(' ', "").to_lowercase())).collect();
+        sim.start(challenge::Rules { map, diff: d, length, draft, mutators, lineup, contest }, seed);
         if let Some(p) = std::env::var("FACET3D_PUZZLE").ok().and_then(|s| s.parse::<usize>().ok())
             .and_then(|i| facet_core::game::Puzzle::SET.get(i).copied()) {
             let _ = sim.puzzle(p);
@@ -1381,6 +1385,9 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         }
         if input.just_pressed(KeyCode::KeyC) {
             g.keep(true);
+        }
+        if input.just_pressed(KeyCode::KeyG) && let Some(i) = g.selected {
+            g.gamble(i);
         }
     }
     if g.phase == Phase::Victory && input.just_pressed(KeyCode::KeyE) {

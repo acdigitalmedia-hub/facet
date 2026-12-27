@@ -1208,6 +1208,8 @@ pub fn interface(
 /// Something to make of a tower: forge a recipe, or (a new gem while choosing) combine it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum ForgeOpt {
+    /// High Stakes: risk this new gem for a higher quality.
+    Gamble,
     Forge(usize),
     /// Combine, this many qualities up.
     Combine(usize),
@@ -1240,6 +1242,9 @@ pub(crate) fn all_options(g: &Game, at: usize) -> Vec<ForgeOpt> {
         if g.phase == Phase::Choose {
             v.push(ForgeOpt::Keep);
             v.extend(forge_options(g, at));
+            if g.can_gamble(at) {
+                v.push(ForgeOpt::Gamble);
+            }
         }
         return v;
     }
@@ -1257,6 +1262,7 @@ pub(crate) fn option_ok(g: &Game, at: usize, o: ForgeOpt) -> bool {
         ForgeOpt::Refine(c) | ForgeOpt::Recut(c) | ForgeOpt::Upgrade(c) => g.gold >= c,
         ForgeOpt::RemoveRock(_) => g.can_remove_rock(at),
         ForgeOpt::Keep => g.phase == Phase::Choose,
+        ForgeOpt::Gamble => g.can_gamble(at),
         _ => true,
     }
 }
@@ -1312,6 +1318,7 @@ pub(crate) fn apply_forge_option(g: &mut Game, at: usize, o: ForgeOpt) {
         ForgeOpt::Upgrade(_) => g.upgrade_special(at),
         ForgeOpt::RemoveRock(_) => g.remove_rock(at),
         ForgeOpt::Target(t) => g.set_target(at, t),
+        ForgeOpt::Gamble => g.gamble(at),
     }
 }
 
@@ -2539,6 +2546,9 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                             let label = if next { "Next".to_string() } else { format!("#{}", k + 1) };
                             p.text(Pos2::new(r.center().x, r.max.y - 10.0), Align2::CENTER_CENTER, label, FontId::new(13.0, bold()), if next { GOLD } else { DIM });
                         }
+                        None if g.gambled && k == g.placed.len() => {
+                            p.text(r.center(), Align2::CENTER_CENTER, "Cracked", FontId::proportional(13.0), DIM);
+                        }
                         None => {
                             p.text(r.center(), Align2::CENTER_CENTER, "?", FontId::new(20.0, heading()), DIM);
                         }
@@ -2589,6 +2599,13 @@ fn tray(ctx: &egui::Context, g: &mut Game, st: &mut UiState, view: Rect, t: f32,
                         };
                         if button_tip(ui, &label, steps > 0, GOLD, clicked, "Two matching new gems (same type and quality) make one gem a quality higher. Four of a kind jumps two.") {
                             g.keep(true);
+                        }
+                        if g.has(facet_core::game::Mutator::HighStakes) {
+                            let ok = sel_fresh.is_some_and(|i| g.can_gamble(i));
+                            let label = if g.gambled { "Gambled this round" } else { "Gamble  {G|X}" };
+                            if button_tip(ui, label, ok, RECIPE, clicked, "Once a round: half the time the selected gem gains a quality, otherwise it cracks and becomes a rock.") && let Some(i) = sel_fresh {
+                                g.gamble(i);
+                            }
                         }
                     });
                 } else if g.no_room && g.placed.is_empty() {

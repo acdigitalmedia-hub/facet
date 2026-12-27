@@ -5,6 +5,7 @@ use super::*;
 pub enum Decision {
     Place(usize, usize), Keep(usize, bool), Forge(usize, usize), Target(usize, Target),
     Skip, Luck, Refine(usize), Recut(usize), Upgrade(usize), Remove(usize), Cast(Power),
+    Gamble(usize),
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -137,6 +138,7 @@ impl Game {
                     Upgrade(i) => self.upgrade_special(i),
                     Remove(i) => self.remove_rock(i),
                     Cast(p) => { self.use_power(p); }
+                    Gamble(i) => self.gamble(i),
                 }
                 if self.tape.take().is_none_or(|t| t.0.as_slice() != [(tick, action)]) {
                     player.failed = true;

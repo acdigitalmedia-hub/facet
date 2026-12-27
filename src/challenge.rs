@@ -113,7 +113,7 @@ mod tests {
             contest: Contest::Race, lineup: vec![Skill::Mazer,Skill::Expert,Skill::Expert] };
         assert_eq!(parse(&r.encode(u64::MAX), &bal, &maps), Ok((u64::MAX,Some(r))));
         assert_eq!(parse(" 123 ", &bal, &maps), Ok((123,None)));
-        for bad in ["", "F1-1-2", "F2-1-0-0-20-0-0-0-0","F1-1-0-0-20-64-0-0-0","F1-1-10-0-20-0-0-0-0",
+        for bad in ["", "F1-1-2", "F2-1-0-0-20-0-0-0-0","F1-1-0-0-20-128-0-0-0","F1-1-10-0-20-0-0-0-0",
                     "F1-1-0-0-10-0-0-1-1","F1-1-0-0-20-0-1-0-5","F1-1-0-0-20-0-1-0-111111", "F1-1-0-0-20-0-1-2-0", "F1-1-0-0-7-0-0-0-1"] {
             assert!(parse(bad,&bal,&maps).is_err(),"{bad}");
         }

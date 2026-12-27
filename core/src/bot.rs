@@ -90,6 +90,17 @@ pub fn act_as(g: &mut Game, skill: Skill, seed: u64) -> bool {
             true
         }
         Phase::Choose => {
+            // High Stakes: risk the second best new gem, unless it's needed for something.
+            if g.has(crate::game::Mutator::HighStakes) && !g.gambled {
+                let ready = g.available_recipes();
+                let mut fresh: Vec<usize> = g.placed.iter().copied().filter(|&i| g.tower(i).is_some_and(|t| t.fresh)).collect();
+                fresh.sort_by_key(|&i| (std::cmp::Reverse(g.tower(i).unwrap().rank), i));
+                let spare = |i: usize| g.can_gamble(i) && g.combine_steps(i) == 0 && !ready.iter().any(|(_, ings)| ings.contains(&i));
+                if let Some(i) = fresh.into_iter().skip(1).find(|&i| spare(i)) {
+                    g.gamble(i);
+                    return true;
+                }
+            }
             match skill {
                 Skill::Amateur => amateur_choose(g, seed),
                 Skill::Proficient => proficient_choose(g),
