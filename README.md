@@ -44,7 +44,18 @@ Start with 40 extra gold and a free gem quality level. Quality upgrades cost hal
 rounded up. Fight the Juggernaut on wave 5 and the Hydra on wave 10. Blitz supports solo,
 Showdown and Race, with its own records and medals.
 
-**Draft** is optional on New Run. Pick one of three gems for each of your five
+**Ways to play:** choose one under **Play**. A new player gets a **Start Here** card on top.
+
+- **Solo:** clear every wave on your own.
+- **Versus:** up to five bots on the same map and gems. Pick how to win: Showdown, Last One Standing or Race.
+- **Expedition:** four maps in a row, carrying lives, gold and relics over.
+- **Daily Challenge:** one set run a day, the same for everyone.
+- **Puzzles:** one wave and five set gems.
+
+Solo and Versus each remember their last map and settings. Everything optional (Draft, mutators,
+a fixed seed) is under **More Options**, whose row always says what is on.
+
+**Draft** is under More Options. Pick one of three gems for each of your five
 placements with a click, `Tab` / `Shift+Tab` or `LB` / `RB`. Place the highlighted gem
 to reveal the next three. After the last placement, keep, combine or forge as usual.
 Each board sees the same gem types and quality rolls for a given wave and placement.
@@ -56,7 +67,7 @@ or `Select`, then pin one special. The side panel marks each ingredient as owned
 this round or still needed. Rings mark the matching towers and the Draft tray calls out
 useful picks. A placed gem counts toward a recipe only if you use it before it turns to rock.
 
-**Seeds and challenges** are available from New Run → Seed / Challenge. Use the keypad,
+**Seeds and challenges** are entered under Play → Enter a Code, or More Options. Use the keypad,
 type or paste a number to play your current setup with that seed. A complete F1 code
 also sets the built-in map, difficulty, length, mutators, Draft, contest and rival lineup.
 Try `F1-9427-0-0-10-0-1-0-1234` for a Normal Blitz Showdown on Crossroads with Draft and four
@@ -68,7 +79,7 @@ seed. Daily challenges retain their own rules. Codes reproduce starting conditio
 with the same game rules and balance files. They contain no player moves or saves.
 
 **Rivals** play the same map and gem rolls on their own boards. Add up to five on the
-New Run page. Click each name to change its skill. Clearing the final wave earns personal
+Versus page. Click each name to change its skill. Clearing the final wave earns personal
 credit. In solo it also wins the run. Against rivals, only outright first place wins the
 match. Equal scores share a place. If everyone falls in a finite match, nobody wins.
 
@@ -87,7 +98,7 @@ watch it in under two seconds at 32×. No one waits for you. On each round,
 the bots take human-like time to build (pausing stops the clock, but you can't build while
 paused). Your place shows on the HUD, rivals' forges
 and knockouts pop up on the right, and each wave ends with everyone's results.
-New Run shows your clears, match wins and podiums. The head-to-head totals count each
+The Versus page shows your clears, match wins and podiums. The head-to-head totals count each
 opposing board you finished ahead of, even in a second-place finish. Each contest has
 separate standings records for the selected map, difficulty, length and mutators.
 
@@ -132,7 +143,7 @@ you place another gem.
 places the gem there.
 
 Difficulties: Normal, Hard, Nightmare; Endless after a win; a daily challenge (same gem rolls for
-everyone that day) and run mutators on the title screen.
+everyone that day) and run mutators under More Options.
 
 Controls: click to place / select · `Tab`/`Shift+Tab` next / previous tower · `T` targeting · `K` keep · `C` combine · `F` forge a ready recipe · `U` quality · `X` remove rock ·
 `L` upgrade special · `B` recipe book · `1`/`2`/`3`/`4` speed (1×–8×) · `9`/`0` fast-forward (16×/32×) · `Space` pause · `M`/`N` music/sound ·
@@ -152,7 +163,7 @@ switches the on-screen hints back to keyboard and mouse.
 
 ## Expedition
 
-Select **Expedition** on the title screen for a solo run through four maps. Each
+Select **Play → Expedition** for a solo run through four maps. Each
 battle lasts five waves on Normal difficulty. Choose a path on the route screen.
 Entering the first battle replaces any suspended run.
 
@@ -214,10 +225,11 @@ relic, shop purchases and spending. The final board also lists individual tower
 performance. On a controller, switch report tabs with `LB` and `RB` and scroll
 with the right stick.
 
-## Puzzles & Replays
+## Puzzles and replays
 
-Open **Puzzles & Replays** on the title screen. **Weekly** rotates through eight
-one-wave puzzles on Mondays at 00:00 UTC. Pick any of them under **All puzzles**.
+Puzzles are under **Play**, their editor under **Create** and replays under **Trophies**.
+**This Week's** rotates through eight
+one-wave puzzles on Mondays at 00:00 UTC. Pick any of them under **All Puzzles**.
 You start with two towers, three rocks, an ordered hand of five gems and one life.
 Place all five, then keep, combine or forge. Spend carefully. Kills pay no gold.
 **Retry** restores the exact starting board. Your best clear keeps the most gold.
@@ -303,8 +315,8 @@ runs the rules tests and a headless bot through 6 games as a balance check
 
 Debug helpers (debug runs never write records): `FACET3D_MAP=n`, `FACET3D_PLAY=difficulty`
 (skip the title), `FACET3D_WAVE=n` (bot fast-forwards to wave n; `FACET3D_INTO=1` stops mid-wave, `FACET3D_PLACE=n` places n gems; `FACET3D_BOT=s` lets the bot play on in front of you, one decision every s seconds),
-`FACET3D_DRAFT=1`, `FACET3D_SEED=9427`, `FACET3D_PIN=0` (zero-based recipe), `FACET3D_SEEDMENU=1` (open the code entry screen),
-`FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_NEWRUN=1` (open the New Run page), `FACET3D_FOCUS=diff|length|contest` (focus that New Run row; use with `FACET3D_NEWRUN=1 FACET3D_PAD=1`), `FACET3D_XMENU=1` (open the controller's X menu),
+`FACET3D_DRAFT=1`, `FACET3D_SEED=9427`, `FACET3D_PIN=0` (zero-based recipe), 
+`FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_MENU=play|solo|versus|options|code|create` (open that title page), `FACET3D_FOCUS=diff|length|contest` (focus that setup row; use with `FACET3D_MENU=versus FACET3D_PAD=1`), `FACET3D_XMENU=1` (open the controller's X menu),
 `FACET3D_RACE=expert,mazer` (race those rivals; `FACET3D_MODE=last|race` for Last One Standing or a timed Race), `FACET3D_TOAST=id,id` (preview achievement notices), `FACET3D_EDITOR=1`, `FACET_ASSETS=path` (assets folder),
 `FACET3D_SIZE=1280x800` (window size), `FACET3D_DECK=1` (imitate the Steam Deck: 1280x800 at one pixel per point, windowed, handheld layout), `FACET3D_SELECT=gem|special` (select the strongest built tower of that kind), `FACET3D_SETTINGS=1` (open Settings), `FACET3D_UISCALE=1.3`, `FACET3D_QUALITY=low|medium|high` (graphics quality), `FACET3D_PADLOG=1` (print controller buttons), `FACET3D_FAKE_VERSION=0.0.1` (pretend to be old, to test
 updating; `FACET3D_UPDATE=1` also installs without asking), `FACET3D_NOUPDATE=1` (skip the check), `FACET3D_RUNSAVE=1` (debug runs normally leave the saved
@@ -316,7 +328,7 @@ screenshot of the game window after `FACET3D_SHOT_AT` seconds, default 6, then q
 
 ## Map editor
 
-Title screen → **Map Editor**. Paint walls (cliffs or water), place and reorder checkpoints, pick
+Title screen → **Create → Map Editor**. Paint walls (cliffs or water), place and reorder checkpoints, pick
 the setting and size, and watch the enemy route update live. **Playtest** plays it without saving.
 **Save** stores your maps in the user folder (`maps.json`, previous version kept as `maps.json.bak`).
 Your maps never appear in the daily challenge.

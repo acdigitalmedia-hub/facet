@@ -70,6 +70,67 @@ pub enum Layout {
     Handheld,
 }
 
+/// The choices for one kind of run, remembered between sessions.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct Setup {
+    /// The map's name (empty or unknown: the first map). Custom maps come and go, so not a number.
+    pub map: String,
+    pub diff: usize,
+    /// 0 = the default length.
+    pub length: u32,
+    pub draft: bool,
+    pub mutators: Vec<crate::game::Mutator>,
+    /// Bot opponents, as skill names.
+    pub rivals: Vec<String>,
+    pub contest: crate::game::Contest,
+}
+
+impl Setup {
+    /// A first match: one easy opponent.
+    pub fn versus() -> Setup {
+        Setup { rivals: vec![crate::bot::Skill::Amateur.name().into()], ..Setup::default() }
+    }
+
+    /// The optional rules that are on, in a fixed order.
+    pub fn extras(&self) -> Vec<&'static str> {
+        let draft = self.draft.then_some("Draft");
+        draft.into_iter().chain(crate::game::Mutator::ALL.iter().filter(|m| self.mutators.contains(m)).map(|m| m.name())).collect()
+    }
+}
+
+/// The single setup every kind of run shared up to 0.3.0.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct OldSetup {
+    run_diff: usize,
+    run_length: u32,
+    run_draft: bool,
+    run_mutators: Vec<crate::game::Mutator>,
+    /// From before lineups: 1 to 3 is one rival of that skill, 4 one of each.
+    run_race: usize,
+    run_rivals: Vec<String>,
+    run_contest: crate::game::Contest,
+}
+
+impl OldSetup {
+    /// (solo, versus)
+    fn split(self) -> (Setup, Setup) {
+        let first = Setup::versus().rivals;
+        let rivals = match (self.run_rivals.is_empty(), self.run_race) {
+            (false, _) => self.run_rivals,
+            (true, 0) => first,
+            (true, n) => {
+                let all = ["Amateur", "Proficient", "Expert"];
+                all.iter().enumerate().filter(|(i, _)| n > 3 || i + 1 == n).map(|(_, s)| s.to_string()).collect()
+            }
+        };
+        let solo = Setup { map: String::new(), diff: self.run_diff, length: self.run_length, draft: self.run_draft, mutators: self.run_mutators, ..Setup::default() };
+        let versus = Setup { rivals, contest: self.run_contest, ..solo.clone() };
+        (solo, versus)
+    }
+}
+
 /// Player preferences (all optional in the file, so older saves still load).
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -104,17 +165,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// Mouse: the first click marks a cell, a second click on it places the gem (no misclicks).
     pub confirm_place: bool,
-    /// The last New Run choices: difficulty, run length (0 = default) and mutators.
-    pub run_diff: usize,
-    pub run_length: u32,
-    pub run_draft: bool,
-    pub run_mutators: Vec<crate::game::Mutator>,
-    /// Race opponents from before lineups (1–3: one of that skill, 4: one of each). Moved
-    /// into `run_rivals` when the save loads.
-    pub run_race: usize,
-    /// Race rivals, as skill names (empty: no race).
-    pub run_rivals: Vec<String>,
-    pub run_contest: crate::game::Contest,
+    /// The last choices for a solo run (never has rivals).
+    pub solo: Setup,
+    /// The last choices for a run against bots.
+    pub versus: Setup,
 }
 
 impl Default for Settings {
@@ -138,13 +192,8 @@ impl Default for Settings {
             layout: Layout::Auto,
             check_updates: true,
             confirm_place: false,
-            run_diff: 0,
-            run_length: 0,
-            run_draft: false,
-            run_mutators: Vec::new(),
-            run_race: 0,
-            run_rivals: Vec::new(),
-            run_contest: crate::game::Contest::Showdown,
+            solo: Setup::default(),
+            versus: Setup::versus(),
         }
     }
 }
@@ -163,11 +212,15 @@ pub struct Save {
     /// Achievements (medals come from the records).
     #[serde(default)]
     pub trophies: crate::trophy::Trophies,
+    /// Written to the player's file by [`Save::store`]. Only [`Save::load`] turns this on, so a
+    /// save made any other way (every test) can never replace the real one.
+    #[serde(skip)]
+    pub live: bool,
 }
 
 impl Default for Save {
     fn default() -> Save {
-        Save { music: true, sfx: true, records: HashMap::new(), puzzles: HashMap::new(), settings: Settings::default(), trophies: Default::default() }
+        Save { music: true, sfx: true, records: HashMap::new(), puzzles: HashMap::new(), settings: Settings::default(), trophies: Default::default(), live: false }
     }
 }
 
@@ -223,6 +276,7 @@ impl Save {
             }),
             None => Save::default(),
         };
+        save.live = true;
         // A hand-edited volume can't be out of range (sfx is boosted 1.25x where played).
         let st = &mut save.settings;
         st.music_volume = if st.music_volume.is_finite() { st.music_volume.clamp(0.0, 1.0) } else { 0.8 };
@@ -239,6 +293,7 @@ impl Save {
             m.remove(k).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
         }
         let d = Save::default();
+        let old = m.get("settings").filter(|v| v.is_object() && v.get("solo").is_none()).and_then(|v| serde_json::from_value::<OldSetup>(v.clone()).ok());
         let mut save = Save {
             music: m.remove("music").and_then(|v| v.as_bool()).unwrap_or(d.music),
             sfx: m.remove("sfx").and_then(|v| v.as_bool()).unwrap_or(d.sfx),
@@ -246,7 +301,11 @@ impl Save {
             puzzles: field(&mut m, "puzzles"),
             settings: field(&mut m, "settings"),
             trophies: field(&mut m, "trophies"),
+            live: false,
         };
+        if let Some(old) = old {
+            (save.settings.solo, save.settings.versus) = old.split();
+        }
         save.migrate_records();
         Some(save)
     }
@@ -277,6 +336,9 @@ impl Save {
     }
 
     pub fn store(&self) {
+        if !self.live {
+            return;
+        }
         let Some(p) = path() else { return };
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -289,6 +351,11 @@ impl Save {
                 let _ = std::fs::rename(&tmp, &p);
             }
         }
+    }
+
+    /// No run on record yet: a new player.
+    pub fn is_new(&self) -> bool {
+        self.records.values().all(|r| r.runs == 0)
     }
 
     pub fn record(&self, difficulty: &str) -> Record {
@@ -410,6 +477,54 @@ mod tests {
             assert_eq!(save.record("Crossroads / Hard").wins, 1);
             assert_eq!(save.records.len(), 3);
         }
+    }
+
+    /// Up to 0.3.0 every kind of run shared one setup: it fills both modes.
+    #[test]
+    fn old_setup_fills_both_modes() {
+        use crate::game::{Contest, Mutator};
+        let s = Save::parse(r#"{"settings":{"run_diff":1,"run_length":30,"run_draft":true,"run_mutators":["Horde"],"run_rivals":["Expert","Mazer"],"run_contest":"Race","tips":false}}"#).unwrap().settings;
+        assert_eq!(s.versus, Setup { map: String::new(), diff: 1, length: 30, draft: true, mutators: vec![Mutator::Horde], rivals: vec!["Expert".into(), "Mazer".into()], contest: Contest::Race });
+        assert_eq!(s.solo, Setup { rivals: vec![], contest: Contest::Showdown, ..s.versus.clone() });
+        assert!(!s.tips);
+        // Solo players get an opponent for their first match.
+        let s = Save::parse(r#"{"settings":{"run_diff":2}}"#).unwrap().settings;
+        assert_eq!((s.solo.diff, s.versus.diff, s.versus.rivals), (2, 2, vec!["Amateur".to_string()]));
+    }
+
+    #[test]
+    fn old_race_choice_becomes_rivals() {
+        let rivals = |n: usize| Save::parse(&format!(r#"{{"settings":{{"run_race":{n}}}}}"#)).unwrap().settings.versus.rivals;
+        assert_eq!(rivals(2), ["Proficient"]);
+        assert_eq!(rivals(4), ["Amateur", "Proficient", "Expert"]);
+    }
+
+    #[test]
+    fn setups_round_trip() {
+        let mut save = Save::default();
+        assert_eq!(save.settings.versus.rivals, ["Amateur"]);
+        save.settings.solo = Setup { map: "The Coil".into(), diff: 2, draft: true, mutators: vec![crate::game::Mutator::Haste, crate::game::Mutator::DoubleFlyers], ..Setup::default() };
+        let back = Save::parse(&serde_json::to_string(&save).unwrap()).unwrap().settings;
+        assert_eq!((&back.solo, &back.versus), (&save.settings.solo, &save.settings.versus));
+        assert_eq!(back.solo.extras(), ["Draft", "Double Flyers", "Haste"]);
+    }
+
+    /// Tests of the client use this crate as the game does, so nothing but this stops them
+    /// from writing the player's file.
+    #[test]
+    fn only_a_loaded_save_is_written() {
+        assert!(!Save::default().live);
+        assert!(!Save::parse(r#"{"live":true}"#).unwrap().live);
+        assert!(!serde_json::to_string(&Save::load()).unwrap().contains("live"));
+        assert!(Save::load().live);
+    }
+
+    #[test]
+    fn new_until_a_run_is_recorded() {
+        let mut save = Save::default();
+        assert!(save.is_new());
+        save.record_end("Crossroads / Normal", 3, false);
+        assert!(!save.is_new());
     }
 
     /// Every non-default length gets its own records key.

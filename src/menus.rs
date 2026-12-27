@@ -280,6 +280,10 @@ pub fn settings(ctx: &egui::Context, area: Rect, s: &mut Settings, music: &mut b
 
 const HELP: &[(&str, &str)] = &[
     (
+        "Ways to play",
+        "Solo: build a maze and clear every wave. Versus: the same against bots. Expedition: four short battles on different maps, where lives, gold and relics carry over. Daily Challenge: one set run a day, the same for everyone. Puzzles: one wave and five set gems. New here? Play, then Start Here.",
+    ),
+    (
         "The goal",
         "Enemies walk from the Start portal through every numbered checkpoint in order, then to the Exit. Each one that gets through costs a life (bosses cost more). Survive every wave to clear the run.",
     ),
@@ -309,19 +313,19 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Run length",
-        "Draft lets you choose among three gems before each placement. Click a card or use {Tab|LB} {|RB} to pick, then place as usual. Pin a recipe in the Recipe Book to highlight missing gems. Draft keeps separate records. Enter a number or a challenge code on New Run. Same Seed repeats your starting setup. Blitz lasts 10 waves with 40 extra gold, a free quality level, half-price quality upgrades and bosses on waves 5 and 10. Classic lasts 20 waves. Longer runs last 30, 40 or 50 waves. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
+        "Draft lets you choose among three gems before each placement. Click a card or use {Tab|LB} {|RB} to pick, then place as usual. Pin a recipe in the Recipe Book to highlight missing gems. Draft keeps separate records. Draft and seeds are under More Options when you set up a run, and a challenge code goes in at Play, Enter a Code. Same Seed repeats your starting setup. Blitz lasts 10 waves with 40 extra gold, a free quality level, half-price quality upgrades and bosses on waves 5 and 10. Classic lasts 20 waves. Longer runs last 30, 40 or 50 waves. Enemies toughen quickly until wave 20, then more gently, so a long run gives your maze time to grow. Each length keeps its own records. After the last wave you can carry on in endless mode.",
     ),
     (
         "The long game",
         "Waves 21 to 40 bring new enemies. Slimes split in two. Revenants rise once more after their first death. Ninjas vanish when struck and reappear further along. Gremlins are armored flyers, and Phantoms are invisible ones. Elites (marked ELITE, with a glowing crown) are familiar enemies with two traits at once. New bosses: the Mushroom King bursts out Sporelings as it loses HP, the Elder Dragon splits into Drakes, and the Warlord hurries nearby enemies along and raises Revenants as it's hurt. A 50-wave run goes on: from wave 41 the waves mix enemies, fast flyers beside slow armored ground units, with bosses at waves 45 and 50.",
     ),
     (
-        "Racing",
-        "Add rivals on the New Run page: up to five, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick a Mode: Showdown (clear all waves with the most lives, then fewest powers, then shortest combat time), Last One Standing (endless, stronger enemies and escorts every five waves starting on wave 25, last board left wins) or Race (lowest time wins. Building runs at 1×, fast-forward speeds up all boards, and each lost life adds 5 seconds). Your place shows on the HUD; click a name, press {O|L3} (or the D-pad left / right, except in the handheld layout) to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
+        "Versus",
+        "Play against up to five bots, each Amateur, Proficient, Expert or Mazer. Each gets its own copy of the map and the very same gems as you. Pick how to win: Showdown (clear all waves with the most lives, then fewest powers, then shortest combat time), Last One Standing (endless, stronger enemies and escorts every five waves starting on wave 25, last board left wins) or Race (lowest time wins. Building runs at 1×, fast-forward speeds up all boards, and each lost life adds 5 seconds). Your place shows on the HUD; click a name, press {O|L3} (or the D-pad left / right, except in the handheld layout) to watch a rival's board ({Esc|B} returns to yours). After your run ends, Watch on the results follows a rival to the end.",
     ),
     (
         "Daily challenge and mutators",
-        "Mutators on the New Run page add optional rules to a run (their records are kept separately). The Daily Challenge picks the map, difficulty and mutators for the day, and everyone gets the same gem rolls.",
+        "Mutators, under More Options when you set up a run, change its rules (their records are kept separately). The Daily Challenge picks the map, difficulty and mutators for the day, and everyone gets the same gem rolls.",
     ),
     (
         "Targeting",
@@ -415,13 +419,19 @@ pub fn help(ctx: &egui::Context, area: Rect, clicked: &mut bool) -> bool {
     close
 }
 
+/// A way out of the Trophies page.
+pub enum TrophiesOut {
+    Close,
+    Replays,
+}
+
 /// The Trophies page: medals per map, difficulty and length, then the achievements.
 /// Returns true when closed.
-pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, bal: &facet_core::data::Balance, maps: &[facet_core::data::MapDef], clicked: &mut bool) -> bool {
+pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, bal: &facet_core::data::Balance, maps: &[facet_core::data::MapDef], clicked: &mut bool) -> Option<TrophiesOut> {
     use facet_core::trophy::{self, Medal};
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, area, "trophies_dim");
-    let mut close = false;
+    let mut out = None;
     let builtin: Vec<&str> = maps.iter().filter(|m| !m.custom).map(|m| m.name.as_str()).collect();
     egui::Area::new("trophies".into()).order(egui::Order::Foreground).pivot(Align2::CENTER_CENTER).fixed_pos(area.center()).show(ctx, |ui| {
         frame().show(ui, |ui| {
@@ -496,14 +506,19 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
                 }
             });
             ui.add_space(12.0);
-            ui.vertical_centered(|ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(150.0);
                 if big_button(ui, "Back", 200.0, clicked) {
-                    close = true;
+                    out = Some(TrophiesOut::Close);
+                }
+                ui.add_space(12.0);
+                if big_button(ui, "Replays", 200.0, clicked) {
+                    out = Some(TrophiesOut::Replays);
                 }
             });
         });
     });
-    close
+    out
 }
 
 /// What to make of a tower when there's a choice: each ready recipe, or combining. Returns

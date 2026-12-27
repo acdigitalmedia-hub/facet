@@ -428,28 +428,20 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
     let playing = sim.screen == Screen::Playing;
     if st.journey.is_some() || sim.game.in_camp() {
         if pressed(B::East) {
-            if st.journey.is_some() { st.journey = None; }
+            if st.journey.is_some() { st.back(); }
             else { crate::ui::handle_request(sim, st, crate::menus::Request::Quit); }
         }
         return;
     }
-    if !playing && st.arcade.open {
-        if pressed(B::East) { st.arcade.open = false; }
-        return;
-    }
-    if !playing && st.seed_open {
+    if !playing && (st.arcade.open || st.seed_open || st.options_open) {
         if pressed(B::East) {
-            st.seed_open = false;
+            st.back();
         }
         return;
     }
     if pressed(B::East) {
         if !playing {
-            if st.page.is_some() {
-                st.page = None;
-            } else {
-                st.new_run = false;
-            }
+            st.back();
         } else if st.confirm_rock.is_some() {
             st.confirm_rock = None;
         } else if st.forge_menu.is_some() {
@@ -472,7 +464,7 @@ fn menus(sim: &mut Sim, st: &mut UiState, pad: &mut Pad, pressed: impl Fn(B) -> 
     if playing && pressed(B::Select) && st.page.is_none() {
         st.book = !st.book;
     }
-    if !playing && st.page.is_none() && st.new_run {
+    if !playing && st.page.is_none() && st.menu == crate::title::Menu::Setup {
         if pressed(B::Start) {
             st.start_run = true;
         }

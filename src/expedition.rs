@@ -7,6 +7,7 @@ use crate::{Screen, Sim, menus::Request, nav::{self, Group, NavExt}};
 use crate::ui::{self, UiState, BAD, DIM, GOLD, GOOD, INFO, RECIPE, TEXT, alpha, bold, heading, small};
 
 pub fn open(st: &mut UiState) {
+    st.menu = crate::title::Menu::Play;
     st.journey = Some(Expedition::new(facet_core::rng::gen_range(10_000_000u64, 100_000_000)));
 }
 
@@ -217,7 +218,7 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
     let Some(action) = action else { return };
     *clicked = true;
     match action {
-        Action::Leave if initial => { st.journey = None; return; }
+        Action::Leave if initial => { st.back(); return; }
         Action::Leave => { ui::handle_request(sim,st,Request::Quit); return; }
         Action::Fight(kind) => {
             if let Err(msg) = sim.enter_battle(&e,kind) { sim.data_err = Some(msg.into()); return; }

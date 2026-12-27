@@ -33,6 +33,7 @@ mod glyph;
 mod pad;
 mod run;
 mod terrain;
+mod title;
 mod theme;
 mod ui;
 mod update;
@@ -56,7 +57,7 @@ use facet_core::data::{Balance, MapDef};
 use facet_core::game::{Event, Game, Mutator, Occ, Phase, STEP};
 use facet_core::game::Contest;
 use facet_core::race::{self, Rival};
-use facet_core::save::Save;
+use facet_core::save::{Save, Setup};
 use facet_core::{bot, rng, trophy};
 
 use audio::Audio;
@@ -65,11 +66,20 @@ use view::{Board, Gfx, SceneState};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
-    /// Map and difficulty selection, with the bot playing the selected map behind it.
+    /// The title's pages (`title.rs`), with the bot playing the selected map behind them.
     Title,
     Playing,
     /// The map editor (drawn entirely by the interface).
     Editor,
+}
+
+/// The kinds of run with a setup page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode {
+    #[default]
+    Solo,
+    /// Against bots on the same map and gems.
+    Versus,
 }
 
 /// The running game plus its scene bookkeeping.
@@ -85,6 +95,8 @@ pub struct Sim {
     pub data_err: Option<String>,
     /// Selected map (title) or the map being played.
     pub map: usize,
+    /// Which setup page is open (or was last).
+    pub mode: Mode,
     /// Set to rebuild the scene for the current game.
     pending: bool,
     /// Fractional simulation ticks carried to the next frame.
@@ -156,7 +168,9 @@ impl Sim {
         self.watch = (next < n).then_some(next as usize);
     }
 
+    /// Picks a map on the setup page, which remembers it.
     pub fn select_map(&mut self, m: usize) {
+        self.setup_mut().map = self.maps[m].name.clone();
         if m != self.map {
             self.map = m;
             self.demo();
@@ -200,31 +214,86 @@ impl Sim {
         self.demo();
     }
 
-    /// The run length chosen on the New Run page (falls back to the default if the balance
-    /// no longer offers it).
+    /// The remembered choices of the open mode.
+    pub fn setup(&self) -> &Setup {
+        match self.mode {
+            Mode::Solo => &self.save.settings.solo,
+            Mode::Versus => &self.save.settings.versus,
+        }
+    }
+
+    pub fn setup_mut(&mut self) -> &mut Setup {
+        match self.mode {
+            Mode::Solo => &mut self.save.settings.solo,
+            Mode::Versus => &mut self.save.settings.versus,
+        }
+    }
+
+    /// Opens a mode with what was chosen there last time.
+    pub fn open_setup(&mut self, mode: Mode) {
+        self.mode = mode;
+        let s = self.setup_mut();
+        match mode {
+            Mode::Solo => s.rivals.clear(),
+            Mode::Versus if race::parse_lineup(&s.rivals).is_empty() => s.rivals = Setup::versus().rivals,
+            Mode::Versus => {}
+        }
+        // A custom map may be gone by now.
+        let at = self.maps.iter().position(|m| m.name == self.setup().map).unwrap_or(0);
+        // Debug: FACET3D_MAP picks the map here too.
+        self.select_map(if std::env::var_os("FACET3D_MAP").is_some() { self.map } else { at });
+    }
+
+    /// Fills in the mode a challenge code is for, and opens it.
+    pub fn apply_rules(&mut self, r: challenge::Rules) {
+        self.mode = if r.lineup.is_empty() { Mode::Solo } else { Mode::Versus };
+        *self.setup_mut() = Setup {
+            map: String::new(),
+            diff: r.diff,
+            length: r.length,
+            draft: r.draft,
+            mutators: r.mutators,
+            rivals: r.lineup.iter().map(|k| k.name().into()).collect(),
+            contest: r.contest,
+        };
+        self.select_map(r.map);
+    }
+
+    /// The open setup's run length (falls back to the default if the balance no longer offers it).
     pub fn run_length(&self) -> u32 {
         // Last One Standing is endless: no length to pick, so the default (20, where the
         // enemy curve eases).
         if self.last_standing_picked() {
             return self.bal.wave_count();
         }
-        let l = self.save.settings.run_length;
+        let l = self.setup().length;
         if self.bal.waves.lengths.contains(&l) { l } else { self.bal.wave_count() }
     }
 
-    /// The New Run page has Last One Standing chosen, with a rival lineup to play it against.
+    /// The open setup is for Last One Standing.
     pub fn last_standing_picked(&self) -> bool {
-        let s = &self.save.settings;
-        s.run_contest == Contest::LastStanding && !race::parse_lineup(&s.run_rivals).is_empty()
+        self.mode == Mode::Versus && self.setup().contest == Contest::LastStanding
     }
 
-    /// A new run on the selected map with the New Run page's choices.
+    /// A new run on the selected map with the open setup.
     pub fn start_new(&mut self, seed: Option<u64>) {
-        let s = &self.save.settings;
-        let (diff, muts) = (s.run_diff.min(self.bal.difficulties.len() - 1), s.run_mutators.clone());
-        let (lineup, contest) = (race::parse_lineup(&s.run_rivals), s.run_contest);
-        let rules = challenge::Rules { map: self.map, diff, length: self.run_length(), draft: s.run_draft, mutators: muts, lineup, contest };
+        let s = self.setup();
+        let rules = challenge::Rules {
+            map: self.map,
+            diff: s.diff.min(self.bal.difficulties.len() - 1),
+            length: self.run_length(),
+            draft: s.draft,
+            mutators: s.mutators.clone(),
+            lineup: race::parse_lineup(&s.rivals),
+            contest: s.contest,
+        };
         self.start(rules, seed);
+    }
+
+    /// A new player's first game: the first map with nothing extra.
+    pub fn first_run(&mut self) {
+        let length = self.bal.wave_count();
+        self.start(challenge::Rules { map: 0, diff: 0, length, draft: false, mutators: Vec::new(), lineup: Vec::new(), contest: Contest::Showdown }, None);
     }
 
     /// The race rivals' skills in the run in progress.
@@ -888,13 +957,6 @@ fn main() {
     if save.settings.ui_auto.is_none() {
         save.settings.ui_auto = Some((save.settings.ui_scale - 1.0).abs() < 0.01);
     }
-    // Lineups replaced the fixed race fields: move an old choice over.
-    if save.settings.run_race > 0 && save.settings.run_rivals.is_empty() {
-        use bot::Skill::*;
-        let skills: &[bot::Skill] = match save.settings.run_race { 1 => &[Amateur], 2 => &[Proficient], 3 => &[Expert], _ => &[Amateur, Proficient, Expert] };
-        save.settings.run_rivals = skills.iter().map(|s| s.name().to_string()).collect();
-    }
-    save.settings.run_race = 0;
     let map = std::env::var("FACET3D_MAP").ok().and_then(|v| v.parse().ok()).unwrap_or(0usize).min(maps.len() - 1);
     let game = Game::new(bal.clone(), maps[map].clone(), 0);
     let mut sim = Sim {
@@ -907,6 +969,7 @@ fn main() {
         save,
         data_err,
         map,
+        mode: Mode::Solo,
         pending: true,
         acc: 0.0,
         think: 0.6,
@@ -935,6 +998,10 @@ fn main() {
     {
         sim.saved = Some(run::summary(&s.game, &s.daily, &s.rivals));
         sim.resume_prompt = true;
+    }
+    // Debug runs leave the player's file alone, whatever they change.
+    if sim.debug && !run::enabled(sim.debug) {
+        sim.save.live = false;
     }
     sim.demo();
     // Steam sets SteamDeck=1 on the Deck: start fullscreen there.
@@ -1087,7 +1154,6 @@ fn main() {
                 _ => None,
             };
             st.report_tab = std::env::var("FACET3D_REPORT").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
-            st.new_run = std::env::var("FACET3D_PAGE").as_deref() == Ok("newrun");
             if std::env::var("FACET3D_TOP").is_ok() {
                 st.cam_request = Some(true);
             }
@@ -1152,18 +1218,14 @@ fn setup(
 fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<UiState>) {
     if st.journey.is_some() || sim.game.in_camp() {
         if input.just_pressed(KeyCode::Escape) {
-            if st.journey.is_some() { st.journey = None; }
+            if st.journey.is_some() { st.back(); }
             else { ui::handle_request(&mut sim, &mut st, menus::Request::Quit); }
         }
         return;
     }
-    if st.arcade.open {
-        if input.just_pressed(KeyCode::Escape) { st.arcade.open = false; }
-        return;
-    }
-    if st.seed_open {
+    if st.arcade.open || st.seed_open || st.options_open {
         if input.just_pressed(KeyCode::Escape) {
-            st.seed_open = false;
+            st.back();
         }
         return;
     }
@@ -1184,12 +1246,9 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     }
     let esc = input.just_pressed(KeyCode::Escape);
     if sim.screen != Screen::Playing {
-        if esc {
-            if st.page.is_some() {
-                st.page = None;
-            } else {
-                st.new_run = false;
-            }
+        // (The question about a saved run answers Escape itself.)
+        if esc && !sim.resume_prompt {
+            st.back();
         }
         return;
     }
@@ -2064,5 +2123,64 @@ mod speed_tests {
             advance_play(&mut g, &mut [], &mut acc, 0.2, speed, true);
             assert_eq!(g.stats.clock, (12 * speed + 12) as f64 * STEP as f64);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arcade::tests::fixture;
+
+    #[test]
+    fn each_mode_keeps_its_own_setup() {
+        let mut sim = fixture();
+        sim.open_setup(Mode::Versus);
+        sim.select_map(3);
+        sim.setup_mut().diff = 2;
+        sim.setup_mut().contest = Contest::LastStanding;
+        assert!(sim.last_standing_picked());
+        sim.open_setup(Mode::Solo);
+        assert_eq!((sim.map, sim.setup().diff, sim.last_standing_picked()), (0, 0, false));
+        sim.start_new(Some(5));
+        assert!(sim.rivals.is_empty());
+        sim.open_setup(Mode::Versus);
+        assert_eq!((sim.map, sim.setup().diff, sim.setup().rivals.len()), (3, 2, 1));
+        sim.start_new(Some(5));
+        assert_eq!((sim.rivals.len(), sim.game.contest), (1, Contest::LastStanding));
+    }
+
+    /// A custom map deleted since the last run, or no rivals left in a hand-edited save.
+    #[test]
+    fn missing_map_opens_the_first() {
+        let mut sim = fixture();
+        sim.save.settings.versus = Setup { map: "Deleted".into(), ..Setup::default() };
+        sim.map = 4;
+        sim.open_setup(Mode::Versus);
+        assert_eq!((sim.map, sim.setup().rivals.len()), (0, 1));
+    }
+
+    #[test]
+    fn codes_open_their_mode() {
+        let mut sim = fixture();
+        let mut enter = |code: &str| {
+            let (_, rules) = challenge::parse(code, &sim.bal, &sim.maps).unwrap();
+            sim.apply_rules(rules.unwrap());
+            (sim.mode, sim.map, sim.setup().clone())
+        };
+        let (mode, map, s) = enter("F1-9427-2-1-10-1-1-2-34");
+        assert_eq!((mode, map, s.diff, s.draft, s.contest), (Mode::Versus, 2, 1, true, Contest::Race));
+        assert_eq!((s.rivals.as_slice(), s.extras()), (["Expert".to_string(), "Mazer".into()].as_slice(), vec!["Draft", "Double Flyers"]));
+        let (mode, map, s) = enter("F1-9427-5-0-30-0-0-0-0");
+        assert_eq!((mode, map, s.length, s.rivals.len(), s.extras().len()), (Mode::Solo, 5, 30, 0, 0));
+    }
+
+    #[test]
+    fn first_run_has_no_extras() {
+        let mut sim = fixture();
+        sim.save.settings.solo = Setup { diff: 2, draft: true, mutators: vec![Mutator::Haste], ..Setup::default() };
+        sim.first_run();
+        let g = &sim.game;
+        assert_eq!((g.map.name.as_str(), g.diff, g.length, g.draft, g.mutators.len()), ("Crossroads", 0, 20, false, 0));
+        assert!(sim.rivals.is_empty());
     }
 }

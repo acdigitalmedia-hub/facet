@@ -99,7 +99,7 @@ pub enum News {
 /// The most rivals in one race.
 pub const MAX_RIVALS: usize = 5;
 
-/// Skills offered as rivals, in the order the New Run page cycles through them.
+/// Skills offered as rivals, in the order the setup page cycles through them.
 pub const RIVAL_SKILLS: [Skill; 4] = [Skill::Amateur, Skill::Proficient, Skill::Expert, Skill::Mazer];
 
 /// Rival names (gems), dealt out per race.

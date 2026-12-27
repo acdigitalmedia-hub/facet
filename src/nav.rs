@@ -259,6 +259,17 @@ pub fn focus(ctx: &egui::Context, id: Id) {
     with(ctx, |n| n.want = Some(id));
 }
 
+/// Tests: the focused widget, and every widget the controller could be sent to last frame.
+#[cfg(test)]
+pub fn current(ctx: &egui::Context) -> Option<Id> {
+    with(ctx, |n| n.focus)
+}
+
+#[cfg(test)]
+pub fn places(ctx: &egui::Context) -> Vec<(Id, Rect)> {
+    with(ctx, |n| n.items.iter().map(|i| (i.id, i.rect)).collect())
+}
+
 /// Consume a shoulder-button step once, even when egui lays a menu out twice.
 pub fn tab_step(ctx: &egui::Context) -> i32 {
     with(ctx, |n| std::mem::take(&mut n.tab_step))
@@ -281,7 +292,7 @@ mod tests {
         Item { id: Id::new(n), rect: Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)), group: Group::Title, kind: Kind::Button }
     }
 
-    /// The New Run page: a wide row, a row of small chips at its left, another wide row.
+    /// The Versus setup page: a wide row, a row of small chips at its left, another wide row.
     /// Down from the first row lands on the chips, not past them, and back up again.
     #[test]
     fn chips_under_a_wide_row_are_reachable() {

@@ -392,3 +392,13 @@ Parts 2 to 5 (designs in docs/superpowers/specs).
 - [ ] Playtest v0.3.0 on the PC and the Deck: enemies in motion, sound over a long run, frame rate in
       late waves
 - v0.3.0: new look and sound.
+
+## 30. Clearer menus (2026-12-26)
+Pick a mode first, then only its settings (design in docs/superpowers/specs/2026-12-26-menus-design.md).
+- [x] Title down to Play, Trophies, Create, Settings, How to Play and Quit
+- [x] Play: a card per mode with what it is and where you stand; Start Here for a new player
+- [x] Solo and Versus each remember map, difficulty, length and options; old saves carry over
+- [x] Draft, mutators and seed under More Options, explained, with what is on always shown
+- [x] A test walks every page with the controller at the Deck's largest menu size
+- [x] Only a save loaded by the game can be written (a client test had overwritten the real one)
+- [ ] Playtest on the PC and the Deck

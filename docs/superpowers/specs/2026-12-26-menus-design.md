@@ -1,6 +1,6 @@
 # Menus: pick how to play first, then only the settings that matter
 
-Status: approved by Austin on 2026-12-26 (in conversation).
+Status: approved on 2026-12-26 and built. Waits for a playtest.
 
 ## Why
 

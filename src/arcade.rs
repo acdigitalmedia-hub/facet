@@ -4,6 +4,7 @@ use bevy_egui::egui::{self, Align2, Color32, CornerRadius, Margin, RichText, Str
 use facet_core::game::{Contest, Game, Puzzle, Replay, Split, TICKS_PER_SECOND};
 use crate::{challenge, Screen, Sim, ui::{self, UiState, DIM, GOLD, GOOD, INFO, TEXT, heading, small}};
 use crate::nav::{self, Group, NavExt};
+use crate::title::Menu;
 
 pub type Library = BTreeMap<String, Replay>;
 const LIMIT: usize = 512 * 1024;
@@ -124,9 +125,47 @@ impl Sim {
     }
 }
 
+/// What the window shows. Each belongs to its own page of the title screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Section {
+    Puzzles,
+    Editor,
+    Replays,
+}
+
+impl Section {
+    /// The title page underneath (replays are opened from Trophies, over the main one).
+    pub fn menu(self) -> Menu {
+        match self {
+            Section::Puzzles => Menu::Play,
+            Section::Editor => Menu::Create,
+            Section::Replays => Menu::Main,
+        }
+    }
+}
+
+impl Arcade {
+    pub fn show(&mut self, s: Section) {
+        self.open = true;
+        self.fresh = true;
+        self.message.clear();
+        // Keep the tab when there is a choice of them.
+        if self.section() != s {
+            self.tab = match s { Section::Puzzles => 0, Section::Editor => 2, Section::Replays => 3 };
+        }
+    }
+
+    pub fn section(&self) -> Section {
+        match self.tab { 0 | 1 => Section::Puzzles, 2 => Section::Editor, _ => Section::Replays }
+    }
+}
+
 #[derive(Default)]
 pub struct Arcade {
     pub open: bool,
+    /// Just opened: the controller starts on the main button.
+    fresh: bool,
+    /// Weekly puzzle, all puzzles, puzzle editor, replays.
     pub tab: usize,
     index: usize,
     best: usize,
@@ -141,6 +180,16 @@ fn button(ui: &mut egui::Ui, name: &str, active: bool) -> bool {
     let b = egui::Button::new(RichText::new(name).size(16.0).color(if active { Color32::BLACK } else { TEXT }))
         .min_size(Vec2::new(30.0, 29.0));
     ui.add(if active { b.fill(GOLD) } else { b }).nav_clicked()
+}
+
+/// The main button of a section, which takes the controller focus when that opens.
+fn main_button(ui: &mut egui::Ui, name: &str, fresh: &mut bool) -> bool {
+    let b = egui::Button::new(RichText::new(name).size(16.0).color(Color32::BLACK)).min_size(Vec2::new(30.0, 29.0)).fill(GOLD);
+    let r = ui.add(b);
+    if std::mem::take(fresh) {
+        nav::focus(ui.ctx(), r.id);
+    }
+    r.nav_clicked()
 }
 
 fn cycle(ui: &mut egui::Ui, label: &str, value: &str, count: usize, i: &mut usize) {
@@ -214,7 +263,7 @@ fn puzzles(ui: &mut egui::Ui, sim: &mut Sim, state: &mut Arcade) {
         small(ui, format!("Solved  ·  Best finish with {best} gold left"), GOOD);
     } else if state.tab == 2 { small(ui, "Playtest before sharing. A valid layout can still be impossible.", GOLD); }
     ui.horizontal(|ui| {
-        if button(ui, if state.tab == 2 { "Playtest" } else { "Play puzzle" }, true) {
+        if main_button(ui, if state.tab == 2 { "Playtest" } else { "Play puzzle" }, &mut state.fresh) {
             if let Err(msg) = sim.puzzle(p) { state.message = msg.into(); }
         }
         if state.tab != 2 && button(ui, "Edit copy", false) { state.custom = Some(p); state.tab = 2; }
@@ -251,7 +300,7 @@ fn replays(ui: &mut egui::Ui, sim: &mut Sim, state: &mut Arcade) {
     ui.add_space(12.0);
     let mut play = None;
     ui.horizontal(|ui| {
-        if button(ui, "Watch", true) { play = Some(false); }
+        if main_button(ui, "Watch", &mut state.fresh) { play = Some(false); }
         if button(ui, "Challenge ghost", false) { play = Some(true); }
         if button(ui, "Copy replay", false) {
             ui.ctx().copy_text(encode(replay));
@@ -265,6 +314,7 @@ fn replays(ui: &mut egui::Ui, sim: &mut Sim, state: &mut Arcade) {
 pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut bool) {
     nav::group(ctx, Group::Modal);
     let state = &mut st.arcade;
+    let mut back = false;
     ctx.layer_painter(egui::LayerId::new(egui::Order::Background, "arcade_bg".into()))
         .rect_filled(ctx.content_rect(), CornerRadius::ZERO, Color32::from_black_alpha(155));
     egui::Area::new("arcade".into()).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
@@ -272,16 +322,19 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
             .stroke(Stroke::new(1.5, GOLD)).corner_radius(CornerRadius::same(6)).show(ui, |ui| {
             ui.set_width(540.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Puzzles & Replays").family(heading()).size(25.0).color(GOLD));
+                let title = match state.section() { Section::Puzzles => "Puzzles", Section::Editor => "Puzzle Editor", Section::Replays => "Replays" };
+                ui.label(RichText::new(title).family(heading()).size(25.0).color(GOLD));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, "Back", false) { state.open = false; *clicked = true; }
+                    if button(ui, "Back", false) { back = true; *clicked = true; }
                 });
             });
-            ui.horizontal(|ui| {
-                for (i, label) in ["Weekly", "All puzzles", "Editor", "Replays"].iter().enumerate() {
-                    if button(ui, label, state.tab == i) { state.tab = i; state.message.clear(); *clicked = true; }
-                }
-            });
+            if state.section() == Section::Puzzles {
+                ui.horizontal(|ui| {
+                    for (i, label) in ["This Week's", "All Puzzles"].iter().enumerate() {
+                        if button(ui, label, state.tab == i) { state.tab = i; state.message.clear(); *clicked = true; }
+                    }
+                });
+            }
             ui.separator();
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 211.0).max(125.0)).show(ui, |ui| {
                 nav::scroll(ui);
@@ -289,7 +342,8 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
             });
             ui.separator();
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut state.text).hint_text("Paste a P1 puzzle or R1 replay").char_limit(LIMIT+1).desired_width(393.0));
+                let hint = if state.section() == Section::Replays { "Paste a friend's replay (starts with R1)" } else { "Paste a puzzle code (starts with P1)" };
+                ui.add(egui::TextEdit::singleline(&mut state.text).hint_text(hint).char_limit(LIMIT+1).desired_width(393.0));
                 if button(ui, "Import", false) {
                     let result = if state.text.trim().starts_with("P1-") {
                         Puzzle::parse(&state.text, &sim.bal, &sim.maps).map(|p| { state.custom = Some(p); state.tab = 2; })
@@ -311,21 +365,23 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
             if !state.message.is_empty() { small(ui, &state.message, INFO); }
         });
     });
+    if back { st.back(); }
     if sim.screen == Screen::Playing { st.reset_run(); *clicked = true; }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use facet_core::{data::{Balance, MapDef}, game::{Phase, Tape}, save::Save};
 
-    fn fixture() -> Sim {
+    /// A title screen with the built-in maps and an empty save.
+    pub fn fixture() -> Sim {
         let bal = Balance::load().0;
         let maps = MapDef::load_all().0;
         let game = Game::with_options(bal.clone(), maps[0].clone(), 0, 10, vec![], Some(9427));
         Sim {
             game, bal, maps, scene: Default::default(), best: Library::new(), screen: Screen::Title,
-            save: Save::default(), data_err: None, map: 0, pending: false, acc: 0.0,
+            save: Save::default(), data_err: None, map: 0, mode: crate::Mode::Solo, pending: false, acc: 0.0,
             think: 0.0, ended: 0.0, time: 0.0, debug: true, daily: None, editor: None,
             test_map: None, rivals: Vec::new(), watch: None, quit: false, resume_prompt: false,
             saved: Some(crate::run::Summary { title: "Suspended".into(), detail: String::new() }),
