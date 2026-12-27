@@ -686,6 +686,91 @@ pub(crate) fn minimap(p: &egui::Painter, m: &MapDef, route: &[Cell], r: Rect, ti
     }
 }
 
+/// The run's maze growing round by round, over and over: the board on the left, and what it
+/// came to on the right. `t` is a running clock.
+pub(crate) fn timelapse(ui: &mut egui::Ui, g: &Game, t: f32) {
+    use facet_core::game::album::{Scene, Thing};
+    let ctx = ui.ctx().clone();
+    // Finding the way through every one of them takes a moment, so it's done once.
+    let id = egui::Id::new(("timelapse", g.run_seed, g.wave, g.history.len()));
+    let (scenes, since) = ctx.data(|d| d.get_temp::<(Arc<Vec<Scene>>, f32)>(id)).unwrap_or_else(|| {
+        let all = (Arc::new(g.timelapse()), t);
+        ctx.data_mut(|d| d.insert_temp(id, all.clone()));
+        all
+    });
+    if scenes.len() < 2 {
+        return;
+    }
+    // Long runs go by faster. The finished maze stays a while before it starts again.
+    let n = scenes.len();
+    let step = (9.0 / n as f32).clamp(0.16, 0.7);
+    let at = (t - since).rem_euclid(step * n as f32 + 4.0) / step;
+    let k = (at as usize).min(n - 1);
+    let fresh = if at as usize >= n { 1.0 } else { (at.fract() * step / 0.22).min(1.0) };
+    let s = &scenes[k];
+    let cells = (g.map.w * g.map.h) as usize;
+    if s.board.len() != cells {
+        return;
+    }
+    let (r, _) = ui.allocate_exact_size(V2::new(ui.available_width().min(456.0), 206.0), Sense::hover());
+    let p = ui.painter();
+    let pic = Rect::from_min_size(r.min, V2::new(232.0, r.height()));
+    let cs = (pic.width() / g.map.w as f32).min(pic.height() / g.map.h as f32);
+    let size = V2::new(cs * g.map.w as f32, cs * g.map.h as f32);
+    let o = pic.min + V2::new(0.0, (pic.height() - size.y) / 2.0);
+    let board = Rect::from_min_size(o, size);
+    minimap(p, &g.map, &[], board, t, false);
+    let mid = |c: Cell| o + V2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5) * cs;
+    let ground = map_ground(&g.map.theme);
+    let road = lerp32(ground, Color32::from_rgb(255, 214, 120), 0.75);
+    p.add(Shape::line(s.route.iter().map(|&c| mid(c)).collect(), Stroke::new((cs * 0.34).max(1.0), road)));
+    let was = k.checked_sub(1).map(|j| &scenes[j].board);
+    let (mut towers, mut rocks) = (0, 0);
+    for (i, &thing) in s.board.iter().enumerate() {
+        let col = match thing {
+            Thing::Nothing => continue,
+            Thing::Rock => { rocks += 1; lerp32(ground, Color32::from_rgb(196, 186, 172), 0.8) }
+            Thing::Tower(kind) => { towers += 1; c32(g.color(kind)) }
+        };
+        let new = was.is_none_or(|w| w[i] != thing);
+        // New ones drop in a little too big and settle.
+        let grow = if new { fresh * (1.0 + 0.9 * (1.0 - fresh)) } else { 1.0 };
+        let c = mid(g.cell_of(i));
+        if thing == Thing::Rock {
+            p.rect_filled(Rect::from_center_size(c, V2::splat(cs * 0.86 * grow)), CornerRadius::same((cs * 0.25) as u8), col);
+        } else {
+            let h = cs * 0.78 * grow;
+            let special = matches!(thing, Thing::Tower(Kind::Special(_)));
+            let rim = if special { GOLD } else { lerp32(col, Color32::WHITE, 0.6) };
+            p.add(Shape::convex_polygon(vec![c + V2::new(0.0, -h), c + V2::new(h, 0.0), c + V2::new(0.0, h), c + V2::new(-h, 0.0)], col, Stroke::new(if special { 1.6 } else { 0.8 }, rim)));
+        }
+    }
+    p.rect_stroke(board, CornerRadius::same(3), Stroke::new(1.0, alpha(GOLD, 0.35)), egui::StrokeKind::Outside);
+
+    let x = board.max.x + 18.0;
+    let mut y = r.min.y + 2.0;
+    let mut line = |text: String, font: FontId, col: Color32, gap: f32| {
+        let at = p.text(Pos2::new(x, y), Align2::LEFT_TOP, text, font, col);
+        y = at.max.y + gap;
+    };
+    let bare = scenes.iter().map(|s| s.route.len()).min().unwrap_or(1).min(g.bare_route_len().max(1)).max(1) as f32;
+    let what = if g.bal.rush(g.length).is_some() && s.wave < g.length { "Boss" } else { "Wave" };
+    line("Your Maze".into(), FontId::new(20.0, heading()), GOLD, 6.0);
+    line(format!("{what} {}", s.wave + 1), FontId::new(16.0, bold()), TEXT, 4.0);
+    line(format!("Path {:.1}× as long", s.route.len() as f32 / bare), FontId::proportional(14.0), TEXT, 3.0);
+    line(format!("{towers} tower{} · {rocks} rocks", if towers == 1 { "" } else { "s" }), FontId::proportional(14.0), DIM, 10.0);
+    // The path's length round by round.
+    let chart = Rect::from_min_max(Pos2::new(x, y), Pos2::new(r.max.x - 6.0, r.max.y - 4.0));
+    let most = scenes.iter().map(|s| s.route.len()).max().unwrap_or(1).max(1) as f32;
+    let bar = chart.width() / n as f32;
+    for (j, s) in scenes.iter().enumerate() {
+        let h = chart.height() * s.route.len() as f32 / most;
+        let b = Rect::from_min_max(Pos2::new(chart.min.x + bar * j as f32, chart.max.y - h), Pos2::new(chart.min.x + bar * (j + 1) as f32 - (bar * 0.2).min(2.0), chart.max.y));
+        p.rect_filled(b, CornerRadius::same(1), if j <= k { alpha(GOLD, if j == k { 1.0 } else { 0.55 }) } else { alpha(DIM, 0.18) });
+    }
+    ctx.request_repaint();
+}
+
 // ---------------------------------------------------------------------------------------------
 // The interface system
 

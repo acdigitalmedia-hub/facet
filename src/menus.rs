@@ -1188,6 +1188,10 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         crate::expedition::report(ui,g,j,*report_tab);
                         if *report_tab != j.battles.len() || *report_tab == 0 { return; }
                     } else {
+                        if g.expedition.is_none() && g.puzzle.is_none() {
+                            crate::ui::timelapse(ui, g, t);
+                            ui.add_space(6.0);
+                        }
                         if let Some(e) = &g.expedition {
                             small(ui, format!("{} of 20 waves cleared  ·  {} gold  ·  Seed {}", g.waves_cleared(),g.gold,e.seed), GOLD);
                             small(ui, e.path.iter().map(|k| k.name()).collect::<Vec<_>>().join(" → "), INFO);

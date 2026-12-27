@@ -18,6 +18,7 @@ pub mod expedition;
 pub mod journey;
 use journey::{Battle, Journal};
 use expedition::{Encounter, Expedition, Relic};
+pub mod album;
 mod draft;
 mod forecast;
 mod powers;
@@ -512,6 +513,9 @@ pub struct Game {
     /// Rounds still to come before the next wave, on top of its own (Boss Rush).
     #[serde(default)]
     pub quiet: u32,
+    /// The board round by round, for the time-lapse at the end.
+    #[serde(default)]
+    album: Vec<album::Page>,
     /// Build phase only: no empty cell can take a gem (see [`Game::skip_round`]).
     #[serde(default)]
     pub no_room: bool,
@@ -668,6 +672,7 @@ impl Game {
             endless: false,
             length,
             gold: bal.start_gold + if length == crate::data::BLITZ { 40 } else { bal.rush(length).map_or(0, |r| r.gold) },
+            album: Vec::new(),
             quiet: bal.rush(length).map_or(0, |r| r.prelude),
             luck: usize::from(length == crate::data::BLITZ && !bal.luck_costs.is_empty()),
             wave: 0,
@@ -1023,7 +1028,7 @@ impl Game {
             self.no_room = false;
             // (With no room now there's none in the rounds before the wave either.)
             self.quiet = 0;
-            self.start_wave();
+            self.end_round();
         }
     }
 
@@ -1709,6 +1714,7 @@ impl Game {
     /// The round's gem is kept: on to the wave, or to the next round if there's no wave after
     /// this one.
     fn end_round(&mut self) {
+        self.keep_page();
         if self.quiet == 0 {
             return self.start_wave();
         }
