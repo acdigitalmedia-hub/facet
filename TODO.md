@@ -410,3 +410,4 @@ Design in docs/superpowers/specs/2026-12-26-orchestral-music-design.md.
 - [x] Checks on paper and on the result: bars, reach, clashes, tuning, timing, loudness, seams, tune over the rest
 - [x] The soundtrack before it is Classic now; the oldest one (Junkala) is gone
 - [ ] Listen through all 16 in the game, on headphones and on the Deck's speakers
+- v0.3.2: orchestral soundtrack.
