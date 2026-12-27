@@ -455,6 +455,9 @@ impl Daily {
         let pool: Vec<usize> = (0..all_maps.len()).filter(|&i| !all_maps[i].custom).collect();
         let pool = if pool.is_empty() { (0..all_maps.len()).collect() } else { pool };
         let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+        // The desert and the cave join with the new year, so that no day's challenge changes under way.
+        const TEN_MAPS: u64 = 20_819;
+        let pool = if days < TEN_MAPS && pool.len() > 8 { pool[..8].to_vec() } else { pool };
         let mix = |k: u64| {
             let mut x = days.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
             x ^= x >> 31;

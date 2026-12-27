@@ -73,6 +73,9 @@ pub struct Gfx {
     /// The soft dark patch under rocks and towers, so they sit on the ground.
     contact: Handle<StandardMaterial>,
     grass: Handle<StandardMaterial>,
+    /// Vertex-colored and lit by itself (the cave's crystals), and the light it casts on the ground.
+    glow: Handle<StandardMaterial>,
+    pool: Handle<StandardMaterial>,
     waves: Handle<Image>,
     /// Painted surfaces, each made the first time a map needs it.
     paints: HashMap<Paint, Handle<Image>>,
@@ -138,6 +141,14 @@ impl Gfx {
                 ..default()
             }),
             grass: mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, reflectance: 0.15, cull_mode: None, ..default() }),
+            glow: mats.add(StandardMaterial { base_color: Color::linear_rgb(1.9, 1.9, 1.9), unlit: true, ..default() }),
+            pool: mats.add(StandardMaterial {
+                base_color: Color::linear_rgb(0.05, 0.17, 0.21),
+                base_color_texture: Some(images.add(paint::contact())),
+                alpha_mode: AlphaMode::Add,
+                unlit: true,
+                ..default()
+            }),
             waves: images.add(paint::ripples()),
             standing_stone: meshes.add(mesh::standing_stone(4)),
             swirl: meshes.add(mesh::annulus(0.12, 0.42, 18, true)),
@@ -441,13 +452,20 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
             let yaw = rnd(xi, zi, seed + 4) * TAU;
             let scale = 0.8 + 0.6 * rnd(xi, zi, seed + 5);
             if out > 1.2 && r < density * 0.55 {
-                let (m, _) = &tree_meshes[(hash_u(xi, zi) % tree_meshes.len() as u32) as usize];
-                commands.spawn((
+                let (m, kind) = &tree_meshes[(hash_u(xi, zi) % tree_meshes.len() as u32) as usize];
+                let mut tree = commands.spawn((
                     Mesh3d(m.clone()),
-                    MeshMaterial3d(gfx.matte.clone()),
+                    MeshMaterial3d(if kind.glows() { gfx.glow.clone() } else { gfx.matte.clone() }),
                     Transform::from_xyz(jx, y - 0.05, jz).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(scale)),
                     Board,
                 ));
+                if kind.glows() {
+                    // Lying along the slope it stands on.
+                    let at = |dx: f32, dz: f32| terrain.height(jx + dx, jz + dz);
+                    let up = Vec3::new(at(-0.5, 0.0) - at(0.5, 0.0), 1.0, at(0.0, -0.5) - at(0.0, 0.5)).normalize();
+                    let lean = Quat::from_rotation_arc(Vec3::Y, Quat::from_rotation_y(-yaw) * up);
+                    tree.insert((NotShadowCaster, children![(Mesh3d(gfx.sheet.clone()), MeshMaterial3d(gfx.pool.clone()), Transform::from_xyz(0.0, 0.14, 0.0).with_rotation(lean).with_scale(Vec3::new(2.6, 1.0, 2.6)), NotShadowCaster)]));
+                }
             } else if out > 0.6 && r > 0.93 {
                 let m = &rock_meshes[(hash_u(xi, zi) % 4) as usize];
                 commands.spawn((
@@ -498,14 +516,16 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
             if out < MARGIN - 0.5 || r(3) > (0.75 * groves * (1.0 - 0.6 * deep)).max(0.55 * edge) {
                 continue;
             }
+            let which = (hash_u(xi, zi) % 6) as usize;
+            let glows = th.trees[which % th.trees.len()].glows();
             let mut tree = commands.spawn((
-                Mesh3d(far_trees[(hash_u(xi, zi) % 6) as usize].clone()),
-                MeshMaterial3d(gfx.matte.clone()),
+                Mesh3d(far_trees[which].clone()),
+                MeshMaterial3d(if glows { gfx.glow.clone() } else { gfx.matte.clone() }),
                 Transform::from_xyz(x, terrain.ground(x, z) - 0.1, z).with_rotation(Quat::from_rotation_y(r(4) * TAU)).with_scale(Vec3::splat(0.9 + 0.5 * r(5))),
                 FarTree,
                 Board,
             ));
-            if deep > 0.35 {
+            if deep > 0.35 || glows {
                 tree.insert(NotShadowCaster);
             }
         }
@@ -514,7 +534,10 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
     // Boulders along rock walls, reeds in the shallows (rocks round frozen ponds).
     let water = g.map.wall_style == "water";
     let shore = Shore::new(&g.map);
-    let reeds: Vec<Handle<Mesh>> = if water && !th.ice { (0..3).map(|i| meshes.add(mesh::tree(TreeKind::Reeds, i * 29 + 4))).collect() } else { Vec::new() };
+    let reeds: Vec<Handle<Mesh>> = if water && !th.ice {
+        let kind = if th.cave { TreeKind::Crystal([0.20, 0.72, 0.78]) } else { TreeKind::Reeds };
+        (0..3).map(|i| meshes.add(mesh::tree(kind, i * 29 + 4))).collect()
+    } else { Vec::new() };
     for (i, wall) in g.map.walls.iter().enumerate() {
         let [wx, wy, ww, wh] = *wall;
         for cy in wy..wy + wh {
@@ -531,12 +554,12 @@ fn scenery(commands: &mut Commands, g: &Game, th: &Theme, terrain: &Terrain, gfx
                             continue;
                         }
                         let (m, scale) = match reeds.get((hash_u(px as i32, pz as i32) % 3) as usize) {
-                            Some(m) => (m, 0.5 + 0.3 * r(4)),
+                            Some(m) => (m, if th.cave { 0.18 + 0.2 * r(4) } else { 0.5 + 0.3 * r(4) }),
                             None => (&rock_meshes[(hash_u(cx, cy) % 4) as usize], 0.35 + 0.35 * r(4)),
                         };
                         commands.spawn((
                             Mesh3d(m.clone()),
-                            MeshMaterial3d(gfx.matte.clone()),
+                            MeshMaterial3d(if th.cave { gfx.glow.clone() } else { gfx.matte.clone() }),
                             Transform::from_xyz(px, terrain.height(px, pz).max(WATER_Y - 0.12), pz).with_rotation(Quat::from_rotation_y(r(5) * TAU)).with_scale(Vec3::splat(scale)),
                             Board,
                         ));

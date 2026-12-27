@@ -590,6 +590,7 @@ fn setup_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSt
     let card_h = (card_w * 0.8 + 34.0).min(card_limit.max(68.0));
     let drop = settle(screen, my - screen.min.y + card_h + row_space + info_space + bh);
     let (ty, my) = (ty + drop, my + drop);
+    p.text(Pos2::new(cx + 2.0, ty + 2.0), Align2::CENTER_CENTER, title, FontId::new(pick(40.0, 32.0), heading()), Color32::from_black_alpha(190));
     p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, title, FontId::new(pick(40.0, 32.0), heading()), if versus { INFO } else { GOLD });
     let total = n * card_w + (n - 1.0) * 14.0;
     let strip = Rect::from_min_size(Pos2::new(cx - total / 2.0, my), V2::new(total, card_h));
@@ -642,7 +643,11 @@ fn setup_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSt
         }
     }
     let map_name = sim.maps[sim.map].name.clone();
-    p.text(Pos2::new(cx, my + card_h + pick(20.0, 15.0)), Align2::CENTER_CENTER, &sim.maps[sim.map].desc, FontId::proportional(15.0), TEXT);
+    // (On a dark strip: sand and snow behind it are as bright as the text.)
+    let about = p.layout_no_wrap(sim.maps[sim.map].desc.clone(), FontId::proportional(15.0), TEXT);
+    let at = Rect::from_center_size(Pos2::new(cx, my + card_h + pick(20.0, 15.0)), about.size());
+    p.rect_filled(at.expand2(V2::new(12.0, 3.0)), CornerRadius::same(4), Color32::from_black_alpha(120));
+    p.galley(at.min, about, TEXT);
 
     // Option rows: each is one controller stop (left/right changes it) with every choice shown.
     let w = 1000.0f32.min(screen.width() - 60.0);

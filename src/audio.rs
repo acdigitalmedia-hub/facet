@@ -96,7 +96,15 @@ impl Mood {
         let name = match self {
             Mood::Title => "title",
             Mood::Editor => "editor",
-            Mood::Build(theme) => return track_file(&format!("build_{theme}"), classic),
+            // (The classic soundtrack is older than two of the places.)
+            Mood::Build(theme) => {
+                let theme = match theme.as_str() {
+                    "desert" if classic => "ash",
+                    "cavern" if classic => "snow",
+                    t => t,
+                };
+                return track_file(&format!("build_{theme}"), classic);
+            }
             // Long runs: from wave 21 the late theme takes every other wave.
             Mood::Wave(n) if *n >= 20 && n % 2 == 0 => "wave_late",
             Mood::Wave(n) if n % 2 == 0 => "wave1",
@@ -257,7 +265,7 @@ const BURST: f32 = 3.0;
 const USUAL: f32 = 32.0;
 /// The music under a warning or a big moment (4 dB down).
 const DIP: f32 = 0.63;
-pub const THEMES: [&str; 5] = ["meadow", "autumn", "ash", "marsh", "snow"];
+pub const THEMES: [&str; 7] = ["meadow", "autumn", "ash", "marsh", "snow", "desert", "cavern"];
 
 /// The gems, by name: each has its shot and hit in `sfx/cut/`.
 const GEMS: [&str; 6] = ["ruby", "sapphire", "emerald", "topaz", "amethyst", "diamond"];

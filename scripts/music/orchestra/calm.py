@@ -1,4 +1,4 @@
-"""The editor and the five kinds of map: music to think by. Each quotes the title's leap (up a
+"""The editor and the seven kinds of map: music to think by. Each quotes the title's leap (up a
 fifth, then down by step) in its own key and colour."""
 from kit import *
 
@@ -139,4 +139,61 @@ def snow():
     ], lufs=-15.5, hall=1.15, bar=3)
 
 
-PIECES = [editor, meadow, autumn, ash, marsh, snow]
+def desert():
+    i = prog("D Eb D Cm"); a = prog("D Eb D Cm D Gm Eb D"); b = prog("Gm Cm F Bb Gm Eb A7 D"); o = prog("D Eb D D")
+    all_ = i + a + b + a + o
+    T = "D4:2 A4:1.5 G4:.5 | G4:1 F#4:.5 G4:.5 Eb4:2 | D4:1 F#4:1 A4:1.5 Bb4:.5 | G4:1 Eb4:1 C4:2 | A4:2 D5:1.5 C5:.5 | Bb4:1 A4:.5 Bb4:.5 G4:2 | Bb4:1 A4:.5 G4:.5 F#4:.5 G4:.5 Eb4:1 | D4:4"
+    M = "D5:1.5 C5:.5 Bb4:1 G4:1 | Eb5:3 D5:.5 C5:.5 | C5:1.5 Bb4:.5 A4:1 F4:1 | D5:4 | G5:1.5 F5:.5 D5:1 Bb4:1 | Bb4:1 Eb5:1 G5:2 | E5:1 C#5:1 A4:1 G4:1 | F#4:3 r:1"
+    walk = "b!:1 2:.5 2:.5 b:1 2:1"
+    return Piece("build_desert", 128, [(0, 90), (44, 92), (48, 94), (78, 90), (80, 92), (112, 90), (128, 84)], [
+        Part("oboe", 16, T, [(0, .55), (16, .7), (32, .5)], gain=-1.5, attack=.05, lead=True),
+        Part("violins", 48, M, [(0, .55), (16, .75), (32, .5)], gain=2, attack=.09, desks=2, swell=.12, lead=True),
+        Part("clarinet", 48, "Bb3:2 D4:2 | G4:2 Eb4:2 | A3:2 C4:2 | F4:2 D4:2 | Bb3:2 D4:2 | G4:4 | E4:2 G4:2 | A4:3 r:1", .42, gain=0, attack=.08),
+        Part("flute", 80, T, [(0, .55), (18, .72), (32, .45)], gain=1, attack=.05, shift=12, lead=True),
+        Part("bassoon", 80, T, [(0, .5), (18, .62), (32, .4)], gain=0, attack=.07, shift=-12),
+        Part("oboe", 112, "r:2 A4:1.5 G4:.5 | G4:1 F#4:.5 G4:.5 Eb4:2 | D4:4 | r:4", [(0, .45), (12, .3)], gain=1, attack=.06, lead=True),
+        Part("clarinet", 0, "r:4 | r:2 G4:1 Eb4:1 | r:4 | r:1 G4:1 Eb4:1 C4:1", .4, gain=1, lead=True),
+        Part("cellos_pizz", 0, fig(all_, "C2", walk), [(0, .42), (16, .5), (80, .58), (112, .4)], gain=1),
+        Part("bass_pizz", 0, fig(all_, "E1", "b:3 b:1"), .52),
+        Part("violas_pizz", 16, fig(a + b + a, "D4", "r:1 1+2:.5 r:1 1+2:.5 r:.5 1+2:.5"), .42),
+        Part("harp", 48, fig(b, "G2", "0:.5 1:.5 2:.5 3:.5 4:.5 3:.5 2:.5 1:.5"), .42),
+        Part("harp", 0, "D3+A3:4 | r:4 | D3+A3:4 | r:4", .42), Part("harp", 112, "D3+A3:4 | r:4 | D3+A3:4 | D3:4", .38),
+        Part("violas", 0, "A3:8 | A3:4 | G3:4", [(0, .15), (16, .28)], attack=.6, release=.6),
+        *strings(48, b, [(0, .28), (20, .42), (32, .28)], "A3", top=False),
+        *strings(80, a, [(0, .26), (18, .38), (32, .22)], "A3"),
+        Part("horn", 80, "D4:4 | Eb4:4 | F#4:4 | Eb4:4 | F#4:4 | G4:4 | G4:4 | F#4:4", [(0, .3), (18, .42), (32, .25)], gain=-3, attack=.18, desks=2),
+        *drum(TOM, 8, "x.oox.o.", 26, gain=-8, pan=.25), *drum(SOFT, 0, "x...o...", 32, gain=0),
+        *[Hit(TRI[k % 2], b, -14, .4) for k, b in enumerate((14, 30, 46, 62, 78, 94, 110))],
+        *drum([SWELL_SOFT], 78, "x", 1, gain=-13, pan=.3),
+    ], lufs=-15.5)
+
+
+def cavern():
+    i = prog("F#m D F#m D"); a = prog("F#m A D Bm F#m A E C#m"); b = prog("D A/C# Bm F#m G D/F# E E"); o = prog("F#m D F#m D")
+    all_ = i + a + b + a + o
+    T = "F#3:2 C#4:1.5 B3:.5 | A3:3 E3:1 | F#3:1 A3:1 D4:2 | B3:3 C#4:.5 B3:.5 | A3:1.5 B3:.5 C#4:1 F#4:1 | E4:2 C#4:1 A3:1 | B3:1 G#3:1 E3:2 | G#3:4"
+    M = "F#5:1 A5:1.5 G5:.5 F#5:1 | E5:3 C#5:1 | D5:1 F#5:1.5 E5:.5 D5:1 | C#5:4 | B4:1 D5:1 G5:1.5 F#5:.5 | A5:2 F#5:2 | G#5:1.5 F#5:.5 E5:1 B4:1 | E5:4"
+    drops = "r:1.5 C#6:.5 r:1 F#5:1 | r:3 A5:1 | r:2.5 E6:.5 r:1 | r:1 F#5:1 r:2"
+    return Piece("build_cavern", 128, [(0, 74), (16, 76), (44, 74), (48, 78), (76, 74), (80, 76), (112, 74), (128, 68)], [
+        Part("cellos", 16, T, [(0, .55), (17, .7), (32, .5)], gain=3, attack=.12, desks=2, swell=.12, lead=True),
+        Part("flute", 48, M, [(0, .5), (20, .68), (32, .45)], gain=2, attack=.08, lead=True),
+        Part("violin", 80, T, [(0, .55), (17, .7), (32, .45)], gain=3, attack=.11, shift=12, release=.4, swell=.12, lead=True),
+        Part("clarinet", 80, "r:4 | r:2 C#4:1 E4:1 | F#4:4 | r:2 D4:1 F#4:1 | r:4 | r:2 E4:1 A4:1 | G#4:4 | E4:4", .4, gain=0, attack=.09),
+        Part("horn", 48, "D4:4 | C#4:4 | D4:4 | C#4:4 | D4:4 | F#4:4 | E4:4 | G#4:4", [(0, .28), (22, .42), (32, .25)], gain=-2, attack=.2, desks=2),
+        Part("harp", 0, fig(all_, "F#2", "0:.5 2:.5 3:.5 4:.5 5:.5 4:.5 3:.5 2:.5"), [(0, .34), (48, .46), (80, .42), (112, .32)], gain=1),
+        Part("glock", 0, drops, .36), Part("glock", 112, drops, .32),
+        Part("glock", 48, "r:3 A5:1 | r:4 | r:3 F#5:1 | r:4 | r:3 D6:1 | r:4 | r:3 B5:1 | r:4", .34),
+        Part("marimba", 80, fig(a, "F#3", "r:1 2:.5 3:.5 r:1 4:.5 2:.5"), .34, gain=-1),
+        Part("violins_trem", 0, voice(voices(i + a, "F#5", 3), 1), [(0, .1), (16, .22), (48, .12)], gain=-3, attack=.7, release=.7),
+        Part("violins_trem", 80, voice(voices(a + o, "F#5", 3), 1), [(0, .12), (32, .2), (48, .1)], gain=-4, attack=.7, release=.7),
+        Part("bass", 0, fig(all_, "E1", "b:4"), [(0, .25), (48, .38), (80, .32), (128, .2)], gain=1, attack=.35, release=.5),
+        Part("violas", 0, voice(voices(i + a, "C#4", 3), 1), [(0, .18), (48, .26)], attack=.5, release=.6),
+        *strings(48, b, [(0, .28), (22, .42), (32, .28)], "A3", top=False),
+        Part("violas", 80, voice(voices(a + o, "C#4", 3), 1), [(0, .3), (48, .15)], attack=.4, release=.6),
+        Part("cellos", 80, voice(voices(a + o, "C#3", 3), 0), [(0, .3), (48, .15)], attack=.4, release=.6),
+        *[Hit(TRI[k % 2], b, -15, .4) for k, b in enumerate((8, 24, 40, 64, 72, 88, 104, 120))],
+        *drum([SWELL_SOFT], 46, "x", 1, gain=-14, pan=.3), *drum(SOFT, 0, "o.......", 32, gain=-3),
+    ], lufs=-15.5, hall=1.45)
+
+
+PIECES = [editor, meadow, autumn, ash, marsh, snow, desert, cavern]

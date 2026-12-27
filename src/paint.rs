@@ -24,6 +24,10 @@ pub enum Paint {
     Snow,
     Dirt,
     Stone,
+    /// Desert: sand combed by the wind.
+    Sand,
+    /// The floor of a cave: worn stone.
+    Cave,
 }
 
 const N: usize = 1024;
@@ -63,6 +67,8 @@ pub fn image(kind: Paint) -> Image {
         Paint::Snow => (2_600, 110.0, 32.0, 0.15, -0.05),
         Paint::Dirt => (6_000, 42.0, 15.0, 0.36, 0.12),
         Paint::Stone => (3_600, 74.0, 21.0, 0.34, 0.08),
+        Paint::Sand => (5_000, 90.0, 15.0, 0.20, 0.06),
+        Paint::Cave => (4_200, 66.0, 26.0, 0.42, -0.05),
     };
     let mid = if kind == Paint::Snow { 0.86 } else { 0.78 };
     let mut cv = Canvas(vec![Vec3::splat(mid); N * N]);
@@ -75,6 +81,7 @@ pub fn image(kind: Paint) -> Image {
             // Blades lean mostly one way; snow lies in wind-blown sweeps.
             Paint::Grass | Paint::Litter => 1.57 + (r(5) - 0.5) * 1.3,
             Paint::Snow => 0.35 + (r(5) - 0.5) * 0.7,
+            Paint::Sand => 0.25 + (r(5) - 0.5) * 0.5,
             _ => r(5) * TAU,
         };
         let s = 0.3 + 0.4 * r(6);
@@ -105,6 +112,24 @@ pub fn image(kind: Paint) -> Image {
                     cv.dab(p + Vec2::new(0.0, w + 1.0), a, 8.0, w, Vec3::splat(0.95), 0.35);
                     cv.dab(p, a, 8.0, w, Vec3::splat(0.30), 0.9);
                     at += step;
+                }
+            }
+        }
+        Paint::Sand => {
+            // Ripples: long wavering crests, each with its shaded side.
+            const ROWS: i32 = 30;
+            for k in 0..ROWS {
+                for j in 0..64 {
+                    let u = j as f32 / 64.0;
+                    // Whole waves only, so the rows meet at the edge of the tile.
+                    let bend = 9.0 * (u * TAU * 2.0 + k as f32 * 0.7).sin() + 5.0 * (u * TAU * 5.0 + k as f32 * 1.9).sin();
+                    let gone = fbm(u * 6.0 + 3.0 * (k % 5) as f32, k as f32 * 0.35, seed + 70);
+                    if gone < 0.42 || !(0.04..0.96).contains(&u) && rnd(k, 9, seed) < 0.5 {
+                        continue;
+                    }
+                    let at = Vec2::new(u, (k as f32 + 0.5) / ROWS as f32) * N as f32 + Vec2::new(0.0, bend);
+                    cv.dab(at + Vec2::new(0.0, 5.0), 0.0, 13.0, 4.5, Vec3::new(0.62, 0.58, 0.56), 0.30);
+                    cv.dab(at, 0.0, 13.0, 3.5, Vec3::new(0.97, 0.95, 0.90), 0.34);
                 }
             }
         }

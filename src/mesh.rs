@@ -359,6 +359,36 @@ pub enum TreeKind {
     Pine { snowy: bool },
     Dead,
     Reeds,
+    /// The desert's: a ribbed trunk with arms.
+    Cactus,
+    Palm,
+    /// A pillar of rock.
+    Spire([f32; 3]),
+    /// The cave's: crystals that give light (see `TreeKind::glows`), and giant mushrooms.
+    Crystal([f32; 3]),
+    Mushroom([f32; 3]),
+}
+
+impl TreeKind {
+    /// Drawn with its own light rather than the sun's.
+    pub fn glows(self) -> bool {
+        matches!(self, TreeKind::Crystal(_))
+    }
+}
+
+/// A ribbed length of cactus from `a` to `b`, rounded off at the end.
+fn cactus_limb(mb: &mut Mb, a: Vec3, b: Vec3, r: f32, seed: u32) {
+    let green = lin([0.33, 0.47, 0.27]);
+    mb.prism(a, b, r, r * 0.92, 7, r * 0.55, green, seed);
+    // Pale ribs along it.
+    let axis = (b - a).normalize_or(Vec3::Y);
+    let side = if axis.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+    let (u, v) = (axis.cross(side).normalize(), axis.cross(axis.cross(side).normalize()));
+    for i in 0..7 {
+        let t = i as f32 / 7.0 * TAU;
+        let out = (u * t.cos() + v * t.sin()) * r;
+        mb.prism(a + out, b + out * 0.92, r * 0.13, r * 0.11, 3, 0.0, lin([0.52, 0.62, 0.38]), seed + 9);
+    }
 }
 
 pub fn tree(kind: TreeKind, seed: u32) -> Mesh {
@@ -428,6 +458,97 @@ pub fn tree(kind: TreeKind, seed: u32) -> Mesh {
                 }
             }
         }
+        TreeKind::Cactus => {
+            let h = 1.25 * s;
+            let r = 0.17 * s;
+            cactus_limb(&mut mb, Vec3::NEG_Y * 0.05, Vec3::Y * h, r, seed);
+            let turn = rnd(0, 6, seed) * TAU;
+            for i in 0..1 + (rnd(1, 6, seed) * 2.6) as i32 {
+                let a = turn + i as f32 * (2.3 + rnd(i, 7, seed));
+                let out = Vec3::new(a.cos(), 0.0, a.sin());
+                let from = Vec3::Y * h * (0.38 + 0.2 * rnd(i, 8, seed));
+                let elbow = from + out * 0.42 * s;
+                cactus_limb(&mut mb, from, elbow, r * 0.62, seed + 20 + i as u32);
+                cactus_limb(&mut mb, elbow - Vec3::Y * r * 0.4, elbow + Vec3::Y * (0.35 + 0.25 * rnd(i, 9, seed)) * s, r * 0.66, seed + 30 + i as u32);
+            }
+        }
+        TreeKind::Palm => {
+            // A leaning trunk in rings, then a crown of drooping fronds.
+            let bark = lin([0.47, 0.35, 0.23]);
+            let lean = Vec3::new(0.32 * s, 0.0, 0.12 * s);
+            let on = |t: f32| lean * t * t + Vec3::Y * 1.9 * s * t;
+            for k in 0..6 {
+                let (t0, t1) = (k as f32 / 6.0, (k + 1) as f32 / 6.0);
+                mb.prism(on(t0), on(t1), (0.12 - 0.045 * t0) * s, (0.10 - 0.045 * t0) * s, 6, 0.0, shade(bark, 0.9 + 0.2 * rnd(k, 3, seed)), seed + k as u32);
+            }
+            let top = on(1.0);
+            let green = lin([0.36, 0.50, 0.20]);
+            for k in 0..9 {
+                let a = (k as f32 + 0.5 * rnd(k, 4, seed)) / 9.0 * TAU;
+                let (out, side) = (Vec3::new(a.cos(), 0.0, a.sin()), Vec3::new(-a.sin(), 0.0, a.cos()));
+                let long = (0.85 + 0.3 * rnd(k, 5, seed)) * s;
+                let rib = |t: f32| top + out * long * t + Vec3::Y * long * (0.42 * t - 0.85 * t * t);
+                let wide = |t: f32| 0.17 * s * (t * 3.0).min(1.0) * (1.05 - t);
+                for j in 0..4 {
+                    let (t0, t1) = (j as f32 / 4.0, (j + 1) as f32 / 4.0);
+                    let c = shade(green, 0.72 + 0.12 * j as f32 + 0.16 * rnd(k, 6, seed));
+                    for d in [-1.0, 1.0] {
+                        let edge = |t: f32| rib(t) + side * d * wide(t) - Vec3::Y * wide(t) * 0.55;
+                        // Both faces: from below it is a dark leaf.
+                        for (dir, k) in [(Vec3::Y, 1.0), (Vec3::NEG_Y, 0.55)] {
+                            mb.tri_facing(rib(t0), rib(t1), edge(t1), dir, shade(c, k));
+                            mb.tri_facing(rib(t0), edge(t1), edge(t0), dir, shade(c, k));
+                        }
+                    }
+                }
+            }
+        }
+        TreeKind::Spire(rock) => {
+            // Stacked, narrowing stones.
+            let (c, cap) = (lin(rock), shade(lin(rock), 1.35));
+            let mut y = 0.0;
+            let mut r = 0.46 * s;
+            for k in 0..3 {
+                let h = r * (1.7 + 0.8 * rnd(k, 2, seed));
+                let off = Vec3::new(rnd(k, 3, seed) - 0.5, 0.0, rnd(k, 4, seed) - 0.5) * r * 0.35;
+                solid::rock(&mut mb, off + Vec3::Y * (y + h * 0.4), Vec3::new(r, h * 0.75, r * 0.9), shade(c, 0.9 + 0.12 * k as f32), cap, 0.5, seed * 5 + k as u32);
+                y += h * 0.78;
+                r *= 0.66;
+            }
+        }
+        TreeKind::Crystal(col) => {
+            // Shards leaning out of one foot. Lit by themselves: brighter towards the tip.
+            let c = lin(col);
+            for k in 0..5 {
+                let a = (k as f32 + rnd(k, 1, seed)) / 4.0 * TAU;
+                let tilt = if k == 0 { 0.1 } else { 0.3 + 0.35 * rnd(k, 2, seed) };
+                let dir = Vec3::new(a.cos() * tilt, 1.0, a.sin() * tilt).normalize();
+                let (long, r) = if k == 0 { (1.25 * s, 0.17 * s) } else { ((0.45 + 0.4 * rnd(k, 3, seed)) * s, 0.11 * s) };
+                let foot = Vec3::new(a.cos(), 0.0, a.sin()) * if k == 0 { 0.0 } else { 0.15 * s } - Vec3::Y * 0.05;
+                let mid = foot + dir * long * 0.55;
+                mb.prism(foot, mid, r * 0.75, r, 6, 0.0, shade(c, 0.42), seed + k as u32);
+                mb.prism(mid, foot + dir * long * 0.8, r, r * 0.92, 6, r * 1.6, shade(c, 0.95), seed + 10 + k as u32);
+            }
+        }
+        TreeKind::Mushroom(cap) => {
+            let c = lin(cap);
+            for k in 0..3 {
+                let a = rnd(k, 1, seed) * TAU;
+                let size = if k == 0 { s } else { (0.3 + 0.25 * rnd(k, 2, seed)) * s };
+                let foot = Vec3::new(a.cos(), 0.0, a.sin()) * if k == 0 { 0.0 } else { 0.42 * s };
+                let top = foot + Vec3::Y * 0.95 * size + Vec3::new(a.cos(), 0.0, a.sin()) * 0.08 * size;
+                mb.prism(foot, top, 0.12 * size, 0.08 * size, 6, 0.0, lin([0.62, 0.62, 0.68]), seed + k as u32);
+                // The cap: a low dome over a pale underside.
+                let ring = |r: f32, y: f32, i: usize| { let t = i as f32 / 9.0 * TAU; top + Vec3::new(t.cos() * r, y, t.sin() * r) * size };
+                for i in 0..9 {
+                    let j = i + 1;
+                    let k = 0.85 + 0.25 * rnd(i as i32, 3, seed);
+                    mb.tri_out(ring(0.52, -0.05, i), ring(0.52, -0.05, j), top + Vec3::Y * 0.02 * size, top + Vec3::Y * 0.1 * size, shade(lin([0.50, 0.62, 0.66]), k));
+                    mb.quad_out(ring(0.52, -0.05, i), ring(0.52, -0.05, j), ring(0.36, 0.20, j), ring(0.36, 0.20, i), top, shade(c, k * 0.85));
+                    mb.tri_out(ring(0.36, 0.20, i), ring(0.36, 0.20, j), top + Vec3::Y * 0.32 * size, top, shade(c, k * 1.15));
+                }
+            }
+        }
     }
     mb.build()
 }
@@ -449,6 +570,21 @@ pub fn far_tree(kind: TreeKind, seed: u32) -> Mesh {
             mb.prism(Vec3::Y * 1.0 * s, Vec3::Y * 1.01 * s, 0.56 * s, 0.56 * s, 6, 1.0 * s, top, seed + 1);
         }
         TreeKind::Dead | TreeKind::Reeds => return tree(TreeKind::Dead, seed),
+        TreeKind::Cactus => {
+            let col = lin([0.33, 0.47, 0.27]);
+            mb.prism(Vec3::ZERO, Vec3::Y * 1.25 * s, 0.17 * s, 0.16 * s, 5, 0.1 * s, col, seed);
+            let elbow = Vec3::new(0.40, 0.6, 0.0) * s;
+            mb.prism(Vec3::Y * 0.6 * s, elbow, 0.10 * s, 0.10 * s, 4, 0.0, col, seed + 1);
+            mb.prism(elbow, elbow + Vec3::Y * 0.45 * s, 0.11 * s, 0.10 * s, 4, 0.07 * s, col, seed + 2);
+        }
+        // (The far desert has no water for palms.)
+        TreeKind::Palm => return far_tree(TreeKind::Cactus, seed),
+        TreeKind::Spire(rock) => {
+            let c = lin(rock);
+            solid::rock(&mut mb, Vec3::Y * 0.55 * s, Vec3::new(0.75, 1.0, 0.65) * s, c, shade(c, 1.35), 0.4, seed);
+            solid::rock(&mut mb, Vec3::Y * 1.65 * s, Vec3::new(0.42, 0.85, 0.40) * s, shade(c, 1.08), shade(c, 1.35), 0.4, seed + 1);
+        }
+        TreeKind::Crystal(_) | TreeKind::Mushroom(_) => return tree(kind, seed),
     }
     mb.build()
 }
@@ -527,7 +663,8 @@ mod tests {
     /// Trees, bushes and rocks: every corner is a real place with a real direction.
     #[test]
     fn every_prop_is_finite() {
-        let kinds = [TreeKind::Broadleaf([0.3, 0.5, 0.2]), TreeKind::Pine { snowy: true }, TreeKind::Pine { snowy: false }, TreeKind::Dead, TreeKind::Reeds];
+        let kinds = [TreeKind::Broadleaf([0.3, 0.5, 0.2]), TreeKind::Pine { snowy: true }, TreeKind::Pine { snowy: false }, TreeKind::Dead, TreeKind::Reeds,
+            TreeKind::Cactus, TreeKind::Palm, TreeKind::Spire([0.6, 0.3, 0.2]), TreeKind::Crystal([0.2, 0.7, 0.8]), TreeKind::Mushroom([0.3, 0.5, 0.6])];
         for seed in 0..60 {
             let mut all = vec![bush([0.3, 0.45, 0.2], seed), boulder(seed, [0.5; 3], [0.3, 0.4, 0.1])];
             all.extend(kinds.iter().flat_map(|&k| [tree(k, seed), far_tree(k, seed)]));

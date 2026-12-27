@@ -23,6 +23,8 @@ pub enum Kind {
     Fog,
     Firefly,
     Mote,
+    /// Sand on the wind.
+    Sand,
 }
 
 /// One drifting weather particle.
@@ -48,6 +50,8 @@ pub struct SunBase {
     pub fog: Vec3,
     pub ambient: f32,
     pub center: Vec3,
+    /// Under the earth, where no evening comes.
+    pub cave: bool,
     /// Current blend towards evening (0..1), eased.
     pub t: f32,
 }
@@ -62,6 +66,7 @@ impl SunBase {
             fog: Vec3::from(th.fog),
             ambient: th.ambient_brightness,
             center,
+            cave: th.cave,
             t: 0.0,
         }
     }
@@ -78,6 +83,7 @@ pub struct Evening {
 /// Midday turning to a golden evening: lower, warmer, a touch dimmer, but never so dark or so
 /// far round that enemies on the last wave are harder to see than on the first.
 pub fn evening(base: &SunBase, t: f32) -> Evening {
+    let t = if base.cave { 0.0 } else { t };
     let elev = (base.elev * (1.0 - 0.3 * t)).max(25f32.to_radians());
     // Drift towards the camera's side, away from the back of the board.
     let azim = base.azim + 0.3 * t * if base.azim > PI { 1.0 } else { -1.0 };
@@ -108,7 +114,7 @@ pub fn spawn(commands: &mut Commands, theme: &str, w: f32, h: f32, quality: Qual
     let mut add = |commands: &mut Commands, kind: Kind, count: usize, col: CColor, style: u8, glow: f32, size: f32, y: (f32, f32)| {
         let m = if kind == Kind::Fog { gfx.mist.clone() } else { gfx.mat(mats, col, style, glow) };
         let mesh = match kind {
-            Kind::Leaf => gfx.cube.clone(),
+            Kind::Leaf | Kind::Sand => gfx.cube.clone(),
             Kind::Fog => gfx.sheet.clone(),
             _ => gfx.sphere.clone(),
         };
@@ -140,6 +146,10 @@ pub fn spawn(commands: &mut Commands, theme: &str, w: f32, h: f32, quality: Qual
         "marsh" => {
             add(commands, Kind::Fog, n(40.0).max(if scale > 0.0 { 8 } else { 0 }), CColor::new(0.85, 0.95, 0.9, 1.0), 5, 0.0, 1.0, (0.15, 0.5));
             add(commands, Kind::Firefly, n(70.0), CColor::new(0.75, 1.0, 0.35, 1.0), 2, 9.0, 0.035, (0.4, 1.8));
+        }
+        "desert" => add(commands, Kind::Sand, n(190.0), CColor::new(0.98, 0.84, 0.62, 1.0), 5, 0.0, 1.0, (0.05, 2.6)),
+        "cavern" => {
+            add(commands, Kind::Firefly, n(80.0), CColor::new(0.45, 0.95, 1.0, 1.0), 2, 7.0, 0.03, (0.4, 3.6));
         }
         _ => add(commands, Kind::Mote, n(120.0), CColor::new(1.0, 0.95, 0.7, 1.0), 2, 2.5, 0.025, (0.4, 4.0)),
     }
@@ -202,6 +212,16 @@ pub fn update(time: Res<Time>, bounds: Res<WeatherBounds>, mut q: Query<(&Weathe
                 let blink = ((t * 1.5 * sp + ph).sin() * 0.5 + 0.5).powf(3.0);
                 tf.scale = Vec3::splat(w.size * (0.2 + blink));
             }
+            Kind::Sand => {
+                // Gusts: all of it quickens and slackens together, a wave crossing the board.
+                let gust = 0.5 + 0.5 * (t * 0.45 - p.x * 0.12 + 0.4 * (p.z * 0.2).sin()).sin();
+                p.x += (0.8 + 4.2 * gust * gust) * sp * dt;
+                p.z += 0.35 * (t * 0.7 + ph).sin() * dt;
+                p.y += 0.25 * (t * 1.3 * sp + ph).sin() * dt;
+                p.y = p.y.clamp(0.04, 2.8);
+                let s = w.size * (0.25 + 0.75 * gust);
+                tf.scale = Vec3::new(0.34 * s, 0.012, 0.014);
+            }
             Kind::Mote => {
                 p.x += 0.15 * (t * 0.3 * sp + ph).sin() * dt;
                 p.z += 0.15 * (t * 0.25 * sp + ph).cos() * dt;
@@ -248,6 +268,7 @@ pub fn light_shift(
         *tf = Transform::from_translation(base.center + to_sun * 60.0).looking_at(base.center, Vec3::Y);
     }
     ambient.brightness = e.ambient;
+    let t = if base.cave { 0.0 } else { t };
     let dusk = base.fog.lerp(Vec3::new(1.0, 0.76, 0.58) * base.fog.length().max(0.6) / 1.35, 0.5 * t);
     let fc = Color::srgb(dusk.x, dusk.y, dusk.z);
     clear.0 = fc;
@@ -264,7 +285,7 @@ mod tests {
     use crate::terrain::FAR;
 
     fn bases() -> impl Iterator<Item = (&'static str, SunBase)> {
-        ["meadow", "autumn", "ash", "marsh", "snow"].into_iter().map(|n| (n, SunBase::new(&crate::theme::theme(n), Vec3::ZERO)))
+        ["meadow", "autumn", "ash", "marsh", "snow", "desert", "cavern"].into_iter().map(|n| (n, SunBase::new(&crate::theme::theme(n), Vec3::ZERO)))
     }
 
     /// The camera looks from +Z: light from the side and slightly from its own side shows the

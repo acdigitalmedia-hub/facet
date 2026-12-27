@@ -13,7 +13,7 @@ const DEV_MAPS: &str = "data/maps.json";
 pub struct MapDef {
     pub name: String,
     pub desc: String,
-    /// Ground palette: meadow, autumn, ash, marsh or snow.
+    /// Ground palette: meadow, autumn, ash, marsh, snow, desert or cavern.
     pub theme: String,
     pub w: i32,
     pub h: i32,

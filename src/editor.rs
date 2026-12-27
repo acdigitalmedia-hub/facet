@@ -8,7 +8,7 @@ use facet_core::path::{full_route, Cell};
 
 use crate::ui::{alpha, heading, small, BAD, DIM, GOLD, GOOD, INFO, PANEL_BG, PANEL_W, TEXT};
 
-const THEMES: [(&str, &str); 5] = [("meadow", "Meadow"), ("autumn", "Autumn"), ("ash", "Ash"), ("marsh", "Marsh"), ("snow", "Snow")];
+const THEMES: [(&str, &str); 7] = [("meadow", "Meadow"), ("autumn", "Autumn"), ("ash", "Ash"), ("marsh", "Marsh"), ("snow", "Snow"), ("desert", "Desert"), ("cavern", "Cavern")];
 const MIN_SIZE: i32 = 15;
 const MAX_SIZE: i32 = 51;
 
@@ -227,6 +227,8 @@ fn ground(theme: &str) -> Color32 {
         "ash" => Color32::from_rgb(58, 50, 50),
         "marsh" => Color32::from_rgb(55, 78, 50),
         "snow" => Color32::from_rgb(205, 212, 225),
+        "desert" => Color32::from_rgb(188, 142, 92),
+        "cavern" => Color32::from_rgb(52, 54, 78),
         _ => Color32::from_rgb(70, 100, 45),
     }
 }

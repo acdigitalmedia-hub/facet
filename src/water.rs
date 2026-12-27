@@ -68,10 +68,9 @@ pub fn mesh(map: &MapDef, th: &Theme) -> Option<Mesh> {
 
 /// The lake material; `ripple` keeps its waves moving.
 pub fn material(waves: Handle<Image>, th: &Theme) -> StandardMaterial {
-    let lava = if th.embers { LinearRgba::rgb(2.2, 0.5, 0.06) } else { LinearRgba::BLACK };
     StandardMaterial {
         base_color: Color::WHITE,
-        emissive: lava,
+        emissive: LinearRgba::rgb(th.shine[0], th.shine[1], th.shine[2]),
         perceptual_roughness: if th.ice { 0.22 } else { 0.10 },
         reflectance: 0.6,
         normal_map_texture: Some(waves),

@@ -411,3 +411,9 @@ Design in docs/superpowers/specs/2026-12-26-orchestral-music-design.md.
 - [x] The soundtrack before it is Classic now; the oldest one (Junkala) is gone
 - [ ] Listen through all 16 in the game, on headphones and on the Deck's speakers
 - v0.3.2: orchestral soundtrack.
+
+## 32. Night experiments (2026-12-27, branch `night-experiments`, nothing on main)
+Things tried while the user slept. Each is its own commit, so any can be dropped.
+- [x] Two new maps with looks, weather, music and surroundings of their own: Red Canyon (desert) and
+      Four Chambers (a cave with glowing crystals). They join the daily rotation on 1 January 2027 and
+      count for the achievements about every map

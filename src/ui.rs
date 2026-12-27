@@ -639,6 +639,8 @@ fn map_ground(theme: &str) -> Color32 {
         "ash" => Color32::from_rgb(52, 46, 46),
         "marsh" => Color32::from_rgb(55, 78, 50),
         "snow" => Color32::from_rgb(205, 212, 225),
+        "desert" => Color32::from_rgb(188, 142, 92),
+        "cavern" => Color32::from_rgb(52, 54, 78),
         _ => Color32::from_rgb(70, 100, 45),
     }
 }

@@ -452,6 +452,10 @@ SOUNDS = {
     "world_ash": (-21, [[layer("crackle", "fire-1.wav", a, t, low=300, fade=0.5)] for a, t in [(0.24, 0.35), (0.42, 0.5), (1.10, 0.3), (2.28, 0.3)]] + [[layer("fall", f"bfh1_rock_falling_0{n}.ogg", 0.0, 1.0, pitch=0.8, high=3000, fade=0.7, trim=True)] for n in (2, 5, 7)] + [[layer("rpg", f"stones_0{n}.ogg", 0.0, 0.7, pitch=0.75, high=3500, fade=0.7, trim=True)] for n in (2, 3)]),
     "world_marsh": (-21, [[layer("nature", f"{WILD}/09_Night_River_Crickets_Frogs.mp3", a, 0.6, low=1000, high=2000, swell=0.1, fade=0.4)] for a in (20.05, 35.15, 41.65, 47.35, 51.3, 60.55)] + [[layer("wet", f"bubble_0{n}.ogg", 0.0, 0.8, high=3000, pitch=0.8, fade=0.5, trim=True)] for n in (1, 2, 3)] + [[layer("wet", f"splash_{n}.ogg", 0.0, 0.7, high=4000, pitch=0.9, fade=0.7, trim=True)] for n in ("02", "09")]),
     "world_snow": (-22, [[layer("storm", "storm_arwen_2022.flac", a, t, low=300, high=1600, pitch=p, swell=0.4, fade=0.6)] for a, t, p in [(50.2, 3.0, 0.8), (59.0, 2.2, 0.8), (72.0, 3.2, 0.75), (81.2, 3.0, 0.85)]] + [[layer("shatter", f"IceShatters/LedasLuzta{n}.ogg", a, 0.7, low=200, high=3500, pitch=0.5, fade=0.7)] for n, a in [(33, 0.05), (4, 0.05), (5, 0.28)]]),
+    # A gust, a stone that rolls, and dry wood.
+    "world_desert": (-22, [[layer("storm", "storm_arwen_2022.flac", a, t, low=500, high=4000, pitch=p, swell=0.5, fade=0.7)] for a, t, p in [(50.2, 2.8, 1.15), (72.0, 3.0, 1.1), (81.2, 2.6, 1.2)]] + [[layer("rpg", f"stones_0{n}.ogg", 0.0, 0.7, pitch=0.9, high=4500, fade=0.6, trim=True)] for n in (2, 3)] + [[layer("leaves", f"rustle/rustle{n}.flac", 0.0, t, low=900, high=9000, pitch=1.2, fade=0.6, trim=True)] for n, t in [("04", 1.2), ("08", 1.1)]]),
+    # Drops falling into still water, and a crystal that rings.
+    "world_cavern": (-21, [[layer("wet", f"bubble_0{n}.ogg", 0.0, 0.7, low=300, pitch=p, fade=0.5, trim=True)] for n, p in ((1, 1.3), (2, 1.15), (3, 1.4))] + [[ring(n, db=-4, secs=2.0)] for n in (90, 85, 93)] + [[layer("fall", f"bfh1_rock_falling_0{n}.ogg", 0.0, 1.0, pitch=0.8, high=2500, fade=0.8, trim=True)] for n in (2, 5)]),
 }
 
 
@@ -469,6 +473,10 @@ WORLDS = {
     "marsh": [layer("nature", f"{WILD}/09_Night_River_Crickets_Frogs.mp3", 41.0, 46.0, low=1100, high=3900), layer("park", "park_ambience_river.wav", 5.0, 46.0, low=180, high=900, db=-3)],
     # A cold, hollow wind, never quite the same.
     "snow": [layer("storm", "storm_arwen_2022.flac", 62.0, 23.0, low=250, high=1100), layer("storm", "storm_arwen_2022.flac", 28.0, 21.5, low=500, high=2600, pitch=0.8, db=-7)],
+    # A dry, steady wind with sand in it.
+    "desert": [layer("storm", "storm_arwen_2022.flac", 14.6, 35.0, low=180, high=1500, pitch=1.1, db=-1), layer("storm", "storm_arwen_2022.flac", 62.0, 23.0, low=2500, high=7500, pitch=1.2, db=-9)],
+    # Water running somewhere below, and the breath of a great hollow space.
+    "cavern": [layer("park", "park_ambience_river.wav", 5.0, 46.0, low=250, high=1700, pitch=0.8, db=-1), layer("storm", "storm_arwen_2022.flac", 62.0, 23.0, low=70, high=260, pitch=0.6, db=1)],
 }
 
 
@@ -596,7 +604,7 @@ def world(folder, name):
     e = np.convolve(np.pad(e, 2, mode="wrap"), np.ones(5) / 5, "valid")
     curve = np.interp(np.arange(len(x)), np.arange(len(e) + 2) * n - n / 2, np.pad(e, 1, mode="wrap"))
     x *= (np.sqrt((x**2).mean()) / curve[:, None]) ** 0.5
-    # All five as loud as one another to the ear (-23 LUFS).
+    # All as loud as one another to the ear (-23 LUFS).
     ff = ["ffmpeg", "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", "-", "-af", "ebur128", "-f", "null", "-"]
     heard = subprocess.run(ff, input=(x * 0.05 / np.sqrt((x**2).mean())).astype(np.float32).tobytes(), capture_output=True, check=True).stderr.decode()
     x *= 0.05 / np.sqrt((x**2).mean()) * 10 ** ((-23 - float(heard.rsplit("I:", 1)[1].split()[0])) / 20)

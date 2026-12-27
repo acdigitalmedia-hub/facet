@@ -78,5 +78,25 @@
     "waypoints": [[1, 1], [31, 1], [1, 31], [31, 31]],
     "walls": [[6, 6, 2, 2], [6, 13, 2, 2], [6, 20, 2, 2], [6, 27, 2, 2], [13, 6, 2, 2], [13, 13, 2, 2], [13, 20, 2, 2], [13, 27, 2, 2], [20, 6, 2, 2], [20, 13, 2, 2], [20, 20, 2, 2], [20, 27, 2, 2], [27, 6, 2, 2], [27, 13, 2, 2], [27, 20, 2, 2], [27, 27, 2, 2]],
     "wall_style": "water"
+  },
+  {
+    "name": "Red Canyon",
+    "desc": "A desert canyon between six red mesas. The road crosses it again and again, and every gap is yours to close.",
+    "theme": "desert",
+    "w": 35,
+    "h": 27,
+    "waypoints": [[1, 13], [19, 2], [12, 24], [33, 13], [12, 2], [22, 24]],
+    "walls": [[6, 5, 5, 5], [14, 5, 5, 5], [23, 5, 5, 5], [6, 17, 5, 5], [15, 17, 5, 5], [24, 17, 5, 5]],
+    "wall_style": "rock"
+  },
+  {
+    "name": "Four Chambers",
+    "desc": "A glowing river parts a cavern into four rooms. Every road leads through the middle, unless you close it.",
+    "theme": "cavern",
+    "w": 31,
+    "h": 31,
+    "waypoints": [[7, 7], [23, 23], [23, 7], [7, 23], [15, 15]],
+    "walls": [[14, 3, 3, 9], [14, 19, 3, 9], [3, 14, 9, 3], [19, 14, 9, 3]],
+    "wall_style": "water"
   }
 ]
