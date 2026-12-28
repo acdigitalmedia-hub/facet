@@ -230,8 +230,23 @@ pub fn gamepad(
 
     // Planning: A draws (held, with the stick), X clears, B or L3 closes. Only the camera,
     // pause and menus work beside it.
-    let planning = st.plan.open;
-    if planning {
+    let trial = g.trial.is_some();
+    let planning = st.plan.open || trial;
+    let mut turn = 0;
+    if trial {
+        if pressed(B::South) {
+            st.trial.press(g, cur);
+        } else if pads.iter().any(|p| p.pressed(B::South)) {
+            st.trial.drag(g, cur);
+        } else {
+            st.trial.release();
+        }
+        if pressed(B::West) {
+            st.trial.clear_or_undo(g);
+        }
+        st.trial_keys = (pressed(B::North), pressed(B::LeftThumb));
+        turn = pressed(B::RightTrigger) as i32 - pressed(B::LeftTrigger) as i32;
+    } else if planning {
         if pressed(B::South) {
             st.plan.press(g, cur, false);
         } else if pads.iter().any(|p| p.pressed(B::South)) {
@@ -333,7 +348,7 @@ pub fn gamepad(
     if pressed(B::Start) {
         st.page = Some(Page::Pause);
     }
-    if pressed(B::Select) {
+    if pressed(B::Select) && !trial {
         st.book = true;
     }
     // R3: normal view ↔ top-down (each centred on the board).
@@ -353,6 +368,11 @@ pub fn gamepad(
     }
     pad.cursor = Some(cur);
 
+    if turn != 0 {
+        crate::trials::step(&mut sim, turn);
+        pad.cursor = None;
+        return;
+    }
     // Camera: the right stick turns (left / right) and zooms (up / down); the view follows
     // the cursor.
     let _ = trig;

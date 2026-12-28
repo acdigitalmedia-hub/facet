@@ -6,6 +6,9 @@ use crate::{challenge, Screen, Sim, ui::{self, UiState, DIM, GOLD, GOOD, INFO, T
 use crate::nav::{self, Group, NavExt};
 use crate::title::Menu;
 
+/// The tab with the Maze Trials.
+pub const TRIALS: usize = 4;
+
 pub type Library = BTreeMap<String, Replay>;
 const LIMIT: usize = 512 * 1024;
 
@@ -84,7 +87,7 @@ impl Sim {
         }
     }
 
-    fn exhibit(&mut self, game: Game, map: usize) {
+    pub(crate) fn exhibit(&mut self, game: Game, map: usize) {
         self.game = game;
         self.map = map;
         self.watch = None;
@@ -156,7 +159,7 @@ impl Arcade {
     }
 
     pub fn section(&self) -> Section {
-        match self.tab { 0 | 1 => Section::Puzzles, 2 => Section::Editor, _ => Section::Replays }
+        match self.tab { 0 | 1 | TRIALS => Section::Puzzles, 2 => Section::Editor, _ => Section::Replays }
     }
 }
 
@@ -165,7 +168,7 @@ pub struct Arcade {
     pub open: bool,
     /// Just opened: the controller starts on the main button.
     fresh: bool,
-    /// Weekly puzzle, all puzzles, puzzle editor, replays.
+    /// Weekly puzzle, all puzzles, puzzle editor, replays, Maze Trials.
     pub tab: usize,
     index: usize,
     best: usize,
@@ -330,18 +333,18 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
             });
             if state.section() == Section::Puzzles {
                 ui.horizontal(|ui| {
-                    for (i, label) in ["This Week's", "All Puzzles"].iter().enumerate() {
-                        if button(ui, label, state.tab == i) { state.tab = i; state.message.clear(); *clicked = true; }
+                    for (i, label) in [(0, "This Week's"), (1, "All Puzzles"), (TRIALS, "Maze Trials")] {
+                        if button(ui, label, state.tab == i) { state.tab = i; state.fresh = false; state.message.clear(); *clicked = true; }
                     }
                 });
             }
             ui.separator();
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 211.0).max(125.0)).show(ui, |ui| {
                 nav::scroll(ui);
-                if state.tab == 3 { replays(ui, sim, state); } else { puzzles(ui, sim, state); }
+                if state.tab == 3 { replays(ui, sim, state); } else if state.tab == TRIALS { crate::trials::page(ui, sim, &mut state.fresh, clicked); } else { puzzles(ui, sim, state); }
             });
             ui.separator();
-            ui.horizontal(|ui| {
+            if state.tab != TRIALS { ui.horizontal(|ui| {
                 let hint = if state.section() == Section::Replays { "Paste a friend's replay (starts with R1)" } else { "Paste a puzzle code (starts with P1)" };
                 ui.add(egui::TextEdit::singleline(&mut state.text).hint_text(hint).char_limit(LIMIT+1).desired_width(393.0));
                 if button(ui, "Import", false) {
@@ -361,7 +364,7 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, clicked: &mut 
                         Err(e) => e.into(),
                     };
                 }
-            });
+            }); }
             if !state.message.is_empty() { small(ui, &state.message, INFO); }
         });
     });

@@ -78,6 +78,7 @@ impl Game {
             draft: self.draft,
             draft_pick: self.draft_pick,
             expedition: self.expedition.clone(),
+            trial: None,
             puzzle: self.puzzle, tape: None, history: Vec::new(), ghost: Vec::new(), playback: None,
             pinned: self.pinned,
             sim_state: self.sim_state,

@@ -397,7 +397,7 @@ fn play_page(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
     cards.push(("rush", "Boss Rush", what, last(sim, &sim.save.settings.rush), BAD, Art::Beast(first)));
     cards.push(("expedition", "Expedition", "Four maps in a row. Your lives, gold and relics carry over.".into(), journey_status, RECIPE, Art::Road));
     cards.push(("daily", "Daily Challenge", "One set challenge a day, the same for everyone. Starts right away.".into(), daily_status, INFO, Art::Calendar(&day)));
-    cards.push(("puzzles", "Puzzles", "One wave and five set gems. Find the layout that stops every enemy.".into(), format!("{solved} of {} solved\nA new one every week", facet_core::game::Puzzle::SET.len()), GOOD, Art::Tiles));
+    cards.push(("puzzles", "Puzzles", "Stop one wave with five gems, or build the longest maze.".into(), format!("{solved} of {} solved\nA new maze trial every day", facet_core::game::Puzzle::SET.len()), GOOD, Art::Tiles));
     for (key, name, what, status, tint, a) in cards {
         if !card(ui, p, next(), key, name, &what, &status, tint, a, sim, st, 0.0) {
             continue;

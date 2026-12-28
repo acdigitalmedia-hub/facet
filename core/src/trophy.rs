@@ -132,6 +132,9 @@ pub const ALL: &[Achievement] = &[
     e("winding", "Winding Road", "Stretch the enemies' path to 3× its shortest length."),
     m("labyrinth", "Labyrinth", "Stretch the enemies' path to 4× its shortest length."),
     m("to_the_letter", "To the Letter", "Plan a maze of 40 cells or more, then build every one of them."),
+    m("trial_gold", "Pathfinder", "Earn a gold medal in a Maze Trial."),
+    h("trial_set", "Twelve of Twelve", "Earn gold in all twelve standing Maze Trials."),
+    h("trial_beat", "Outbuilt", "Match or beat the builder's own path in a Maze Trial."),
     e("clutch", "Clutch", "Defeat an enemy a single step from your gate."),
     // Waves
     m("dragon", "Dragonslayer", "Clear the Elder Dragon's wave without losing a life."),
@@ -269,6 +272,11 @@ pub fn grant(save: &mut Save, ids: &[&str], today: &str) -> Vec<&'static Achieve
     unlock(save, ids.to_vec(), today)
 }
 
+/// Gold medals in the trials that are always there.
+pub fn trial_golds(save: &Save) -> u32 {
+    crate::game::trial::SET.iter().filter(|s| save.trials.get(&s.0).and_then(|b| b.medal()) == Some(Medal::Gold)).count() as u32
+}
+
 fn daily_wins(save: &Save) -> u32 {
     save.records.iter().filter(|(k, r)| k.starts_with("Daily ") && r.wins > 0).count() as u32
 }
@@ -280,6 +288,7 @@ pub fn progress(id: &str, save: &Save, bal: &Balance, builtin_maps: &[&str]) -> 
         "cartographer" => Some((builtin_maps.iter().filter(|m| best_medal(save, bal, m).is_some() || won_with_mutators(save, m)).count() as u32, builtin_maps.len() as u32)),
         "golden_atlas" => Some((builtin_maps.iter().filter(|m| best_medal(save, bal, m) == Some(Medal::Gold)).count() as u32, builtin_maps.len() as u32)),
         "bestiary" => Some((bal.waves.kinds.iter().filter(|k| save.trophies.slain.contains_key(&k.name)).count() as u32, bal.waves.kinds.len() as u32)),
+        "trial_set" => Some((trial_golds(save), crate::game::trial::SET.len() as u32)),
         "devotee" => Some((daily_wins(save).min(7), 7)),
         _ => LIFETIME.iter().find(|l| l.0 == id).map(|&(_, key, goal)| (save.trophies.counts.get(key).copied().unwrap_or(0).min(goal) as u32, goal as u32)),
     }

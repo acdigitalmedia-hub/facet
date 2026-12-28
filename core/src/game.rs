@@ -11,6 +11,7 @@ use crate::data::{Balance, Ing, MapDef, TowerDef};
 use crate::path::{full_route, Cell};
 
 mod puzzle;
+pub mod trial;
 mod replay;
 pub use puzzle::Puzzle;
 pub use replay::{Decision, Tape, Split, Replay, Playback};
@@ -498,6 +499,9 @@ pub struct Game {
     pub draft_pick: usize,
     #[serde(default)]
     pub puzzle: Option<Puzzle>,
+    /// A Maze Trial: rocks only, no waves.
+    #[serde(skip)]
+    pub trial: Option<trial::Trial>,
     #[serde(default)]
     pub expedition: Option<Expedition>,
     #[serde(default)]
@@ -699,6 +703,7 @@ impl Game {
             draft: false,
             draft_pick: 0,
             expedition: None,
+            trial: None,
             puzzle: None, tape: None, history: Vec::new(), ghost: Vec::new(), playback: None,
             pinned: None,
             roll_state: Some(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),

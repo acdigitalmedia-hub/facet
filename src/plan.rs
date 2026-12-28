@@ -71,6 +71,15 @@ pub fn bot_board(bal: &Balance, map: &MapDef, waves: u32) -> Game {
     g
 }
 
+/// The cells on the way from one to another, without the first.
+pub fn between(from: Cell, to: Cell) -> impl Iterator<Item = Cell> {
+    let n = (to.0 - from.0).abs().max((to.1 - from.1).abs());
+    (1..=n).map(move |k| {
+        let step = |a: i32, b: i32| a + ((b - a) as f32 * k as f32 / n as f32).round() as i32;
+        (step(from.0, to.0), step(from.1, to.1))
+    })
+}
+
 impl Planner {
     /// Follows the game: loads the map's plan, finds the planned path, saves changes on closing.
     pub fn update(&mut self, sim: &mut Sim) {
@@ -193,10 +202,8 @@ impl Planner {
     /// Goes on with the stroke, without gaps when the pointer is quick.
     pub fn drag(&mut self, g: &mut Game, c: Cell) {
         let Some((on, from)) = self.brush else { return };
-        let n = (c.0 - from.0).abs().max((c.1 - from.1).abs());
-        for k in 1..=n {
-            let step = |a: i32, b: i32| a + ((b - a) as f32 * k as f32 / n as f32).round() as i32;
-            self.set(g, (step(from.0, c.0), step(from.1, c.1)), on);
+        for c in between(from, c) {
+            self.set(g, c, on);
         }
         self.brush = Some((on, c));
     }

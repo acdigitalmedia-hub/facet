@@ -26,6 +26,7 @@ mod shots;
 mod solid;
 mod surroundings;
 mod towers;
+mod trials;
 mod water;
 mod nav;
 mod forecast;
@@ -349,7 +350,9 @@ impl Sim {
 
     /// Restart whatever kind of run is in progress.
     pub fn restart(&mut self, replay: bool) {
-        if let Some(p) = self.game.puzzle {
+        if let Some(t) = self.game.trial.clone() {
+            self.trial(t);
+        } else if let Some(p) = self.game.puzzle {
             let _ = self.puzzle(p);
         } else if let Some(player) = &self.game.playback {
             let _ = self.replay(player.replay.clone(), false);
@@ -1044,6 +1047,14 @@ fn main() {
     if std::env::var("FACET3D_EDITOR").is_ok() {
         sim.open_editor();
     }
+    // Debug: FACET3D_TRIAL=n plays that Maze Trial (0: today's), FACET3D_TRIAL_FILL=1 with a maze.
+    if let Some(n) = std::env::var("FACET3D_TRIAL").ok().and_then(|v| v.parse::<usize>().ok()) {
+        use facet_core::game::trial::{SET, Trial};
+        let t = n.checked_sub(1).and_then(|k| SET.get(k)).map_or_else(|| Trial::daily(trials::day()), |s| Trial::new(s.0));
+        let rocks = std::env::var_os("FACET3D_TRIAL_FILL").map(|_| t.solve().1);
+        sim.trial(t);
+        if let Some(r) = rocks { sim.game.trial_fill(&r); }
+    }
     // Debug: FACET3D_MAZES=n opens the page of longest mazes, with a bot's maze on the first n maps.
     if let Some(n) = std::env::var("FACET3D_MAZES").ok().and_then(|v| v.parse::<usize>().ok()) {
         for m in sim.maps.iter().take(n) {
@@ -1281,6 +1292,20 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         // (The question about a saved run answers Escape itself.)
         if esc && !sim.resume_prompt {
             st.back();
+        }
+        return;
+    }
+    if trials::on(&sim) && !esc {
+        if st.page.is_some() {
+            return;
+        }
+        if input.just_pressed(KeyCode::KeyC) {
+            st.trial.clear_or_undo(&mut sim.game);
+        }
+        st.trial_keys = (input.just_pressed(KeyCode::KeyB), input.just_pressed(KeyCode::KeyH));
+        let dir = input.just_pressed(KeyCode::BracketRight) as i32 - input.just_pressed(KeyCode::BracketLeft) as i32;
+        if dir != 0 {
+            trials::step(&mut sim, dir);
         }
         return;
     }
@@ -2019,6 +2044,29 @@ fn hover(
     // With a controller, the hovered cell is its cursor.
     if pad::active() && pad::board_mode(&sim, &st) {
         st.hover = pad.cursor.filter(|&c| sim.game.in_bounds(c));
+    }
+
+    // A Maze Trial: the same strokes, with rocks.
+    if trials::on(&sim) {
+        let (at, st, g) = (st.hover, &mut *st, &mut sim.game);
+        if !pad::active() {
+            if let Some(c) = at {
+                if mouse.just_pressed(MouseButton::Left) {
+                    st.trial.press(g, c);
+                } else if mouse.pressed(MouseButton::Left) {
+                    st.trial.drag(g, c);
+                }
+            }
+            if !mouse.pressed(MouseButton::Left) {
+                st.trial.release();
+            }
+        }
+        if let Some(m) = st.trial.update(&mut sim, &mut st.toasts) {
+            audio.event(if m == facet_core::trophy::Medal::Gold { &Event::Victory } else { &Event::WaveClear }, &sim.game);
+        }
+        st.marked = None;
+        st.preview = None;
+        return;
     }
 
     // Planning: strokes over the board instead of clicks.

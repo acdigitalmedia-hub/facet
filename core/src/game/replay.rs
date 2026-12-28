@@ -85,7 +85,7 @@ impl Replay {
 }
 
 impl Game {
-    pub fn exhibition(&self) -> bool { self.puzzle.is_some() || self.playback.is_some() }
+    pub fn exhibition(&self) -> bool { self.puzzle.is_some() || self.trial.is_some() || self.playback.is_some() }
 
     fn tick(&self) -> u64 { (self.stats.clock / STEP as f64).round() as u64 }
 

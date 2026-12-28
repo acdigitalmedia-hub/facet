@@ -51,7 +51,7 @@ Showdown and Race, with its own records and medals.
 - **Versus:** up to five bots on the same map and gems. Pick how to win: Showdown, Last One Standing or Race.
 - **Expedition:** four maps in a row, carrying lives, gold and relics over.
 - **Daily Challenge:** one set run a day, the same for everyone.
-- **Puzzles:** one wave and five set gems.
+- **Puzzles:** one wave and five set gems, and Maze Trials.
 
 Solo and Versus each remember their last map and settings. Everything optional (Draft, mutators,
 a fixed seed) is under **More Options**, whose row always says what is on.
@@ -109,7 +109,7 @@ and can use it as your plan.
 **Trophies** include medals for clearing a standard run without mutators at each map, difficulty and run
 length. Bronze requires a clear, silver requires at least half your lives and gold requires
 a flawless defense. There are
-58 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
+61 achievements too, in three tiers (bronze, silver and rare gold, each with its own unlock
 sound), some counted across all your runs. Both are on the title screen under **Trophies**.
 
 The **Bestiary**, on the Trophies page and in the pause menu, shows every enemy you've met: what
@@ -239,6 +239,18 @@ relic, shop purchases and spending. The final board also lists individual tower
 performance. On a controller, switch report tabs with `LB` and `RB` and scroll
 with the right stick.
 
+## Maze Trials
+
+Under **Play**, **Puzzles**, **Maze Trials**: a small board, 12 to 21 rocks and no enemies. Build the
+longest path you can. There is a new board every day at 00:00 UTC, the same for everyone, and twelve
+that are always there. The game searches for a very good maze itself ("the builder's path"); bronze,
+silver and gold need 45%, 70% and 88% of what it gained. The builder can be beaten. Once you have
+gold you can look at its maze.
+
+Click or drag to build, and start on a rock to take rocks back. **C** clears (and undoes that), **B**
+brings back your best maze, **H** shows the builder's, **[** and **]** change the trial. On a
+controller: hold **A** and move, **X**, **Y**, **L3**, **LB** and **RB**.
+
 ## Puzzles and replays
 
 Puzzles are under **Play**, their editor under **Create** and replays under **Trophies**.
@@ -330,7 +342,7 @@ runs the rules tests and a headless bot through 6 games as a balance check
 Debug helpers (debug runs never write records): `FACET3D_MAP=n`, `FACET3D_PLAY=difficulty`
 (skip the title), `FACET3D_WAVE=n` (bot fast-forwards to wave n; `FACET3D_INTO=1` stops mid-wave, `FACET3D_PLACE=n` places n gems; `FACET3D_BOT=s` lets the bot play on in front of you, one decision every s seconds),
 `FACET3D_DRAFT=1`, `FACET3D_SEED=9427`, `FACET3D_PIN=0` (zero-based recipe), 
-`FACET3D_MUT=highstakes,horde` (turn mutators on), `FACET3D_PLAN=1` (with `FACET3D_WAVE`: this map gets a bot's maze as its plan; `2` also opens the planner), `FACET3D_MAZES=n` (open Longest Mazes, with a bot's maze on the first n maps), `FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_BESTIARY=n` (open the Bestiary on enemy n), `FACET3D_PORTRAITS=folder` (photograph every enemy; `scripts/portraits.py` uses it), `FACET3D_MENU=play|solo|versus|rush|options|code|create` (open that title page), `FACET3D_FOCUS=diff|length|contest` (focus that setup row; use with `FACET3D_MENU=versus FACET3D_PAD=1`), `FACET3D_XMENU=1` (open the controller's X menu),
+`FACET3D_MUT=highstakes,horde` (turn mutators on), `FACET3D_PLAN=1` (with `FACET3D_WAVE`: this map gets a bot's maze as its plan; `2` also opens the planner), `FACET3D_MAZES=n` (open Longest Mazes, with a bot's maze on the first n maps), `FACET3D_TRIAL=n` (play Maze Trial n, 0 is today's; with `FACET3D_TRIAL_FILL=1` the builder's maze is on it), `FACET3D_BOOK=1`, `FACET3D_TROPHIES=1` (open the Trophies page), `FACET3D_BESTIARY=n` (open the Bestiary on enemy n), `FACET3D_PORTRAITS=folder` (photograph every enemy; `scripts/portraits.py` uses it), `FACET3D_MENU=play|solo|versus|rush|options|code|create` (open that title page), `FACET3D_FOCUS=diff|length|contest` (focus that setup row; use with `FACET3D_MENU=versus FACET3D_PAD=1`), `FACET3D_XMENU=1` (open the controller's X menu),
 `FACET3D_RACE=expert,mazer` (race those rivals; `FACET3D_MODE=last|race` for Last One Standing or a timed Race), `FACET3D_TOAST=id,id` (preview achievement notices), `FACET3D_EDITOR=1`, `FACET_ASSETS=path` (assets folder),
 `FACET3D_SIZE=1280x800` (window size), `FACET3D_DECK=1` (imitate the Steam Deck: 1280x800 at one pixel per point, windowed, handheld layout), `FACET3D_SELECT=gem|special` (select the strongest built tower of that kind), `FACET3D_SETTINGS=1` (open Settings), `FACET3D_UISCALE=1.3`, `FACET3D_QUALITY=low|medium|high` (graphics quality), `FACET3D_PADLOG=1` (print controller buttons), `FACET3D_FAKE_VERSION=0.0.1` (pretend to be old, to test
 updating; `FACET3D_UPDATE=1` also installs without asking), `FACET3D_NOUPDATE=1` (skip the check), `FACET3D_RUNSAVE=1` (debug runs normally leave the saved

@@ -202,6 +202,9 @@ pub struct UiState {
     pub preview: Option<(Cell, u64, Option<Vec<Cell>>)>,
     pub run_won: bool,
     pub run_ended: bool,
+    /// The Maze Trial on screen, and its keys pressed this frame (best maze, builder's maze).
+    pub trial: crate::trials::State,
+    pub trial_keys: (bool, bool),
     /// The maze planner.
     pub plan: crate::plan::Planner,
     /// A camera preset requested from the panel (false: angled, true: top-down).
@@ -289,6 +292,8 @@ impl Default for UiState {
             preview: None,
             run_won: false,
             run_ended: false,
+            trial: default(),
+            trial_keys: (false, false),
             plan: default(),
             cam_request: None,
             page: None,
@@ -923,7 +928,7 @@ pub fn interface(
             }
             if t < 3.0 && let Some(tab) = std::env::var("FACET3D_ARCADE").ok().and_then(|s| s.parse::<usize>().ok()) {
                 st.arcade.open = true;
-                st.arcade.tab = tab.min(3);
+                st.arcade.tab = tab.min(crate::arcade::TRIALS);
             }
             let out = title::show(ctx, &mut sim, &mut st, (audio.music_on, audio.sfx_on), screen, t, &mut clicked);
             if let Some(m) = out.select_map {
@@ -1021,6 +1026,25 @@ pub fn interface(
         Screen::Editor => {}
         Screen::Playing if sim.game.in_camp() => {
             crate::expedition::show(ctx, &mut sim, &mut st, &mut clicked);
+        }
+        Screen::Playing if sim.game.trial.is_some() => {
+            crate::trials::show(ctx, &mut sim, &mut st, screen, &mut clicked);
+            let view = Rect::from_min_max(screen.min, Pos2::new(screen.max.x - panel_w(&sim.save.settings), screen.max.y));
+            st.tray_top = None;
+            if let Ok((cam, ct)) = cams.single() {
+                overlay(ctx, &sim.game, &st, view, t, cam, ct, &|x, z| sim.scene.ground(x, z), false, false, true, handheld(&sim.save.settings));
+            }
+            let mut req = None;
+            match st.page {
+                Some(Page::Pause) => req = menus::pause(ctx, view, &mut st.page, false, false, false, &mut clicked),
+                Some(Page::Settings) => if settings_page(ctx, view, &mut sim, &mut st, &mut clicked) { st.page = Some(Page::Pause) },
+                Some(Page::Help) => if menus::help(ctx, view, &mut clicked) { st.page = Some(Page::Pause) },
+                Some(Page::Bestiary) => if crate::bestiary::page(ctx, screen, &sim.bal, &sim.save, &mut st.beast, &mut clicked) { st.page = Some(Page::Pause) },
+                _ => st.page = None,
+            }
+            if let Some(r) = req {
+                handle_request(&mut sim, &mut st, r);
+            }
         }
         Screen::Playing => {
             let menu = st.forge_menu.map(|(i, _)| i);

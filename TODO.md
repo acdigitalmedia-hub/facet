@@ -440,3 +440,8 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
       plan per map, in the save. The results screen can keep the finished maze as the plan
 - [x] Longest Mazes on the Trophies page: the longest path built on each map, with its picture, usable
       as a plan. Counts from now on; a maze has to hold for a whole wave
+- [x] Random clumsy games as a test (2,500 played without a fault), and a check on replay codes: one
+      with an impossible gamble could have crashed the game
+- [x] A test that a controller reaches every button on every page over a run
+- [x] Maze Trials (`core/src/game/trial.rs`, `src/trials.rs`): build the longest path from a few rocks.
+      One a day and twelve standing ones, medals, three achievements (61 now)
