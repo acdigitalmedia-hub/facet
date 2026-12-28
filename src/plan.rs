@@ -275,15 +275,20 @@ impl Planner {
             return;
         }
         let glow = if self.open { 0.85 + 0.15 * (t * 3.0).sin() } else { 0.5 };
-        let col = LinearRgba::rgb(0.25, 0.75, 1.6).with_alpha(glow);
+        // Light blue doesn't show on snow or sand: ink there, and stronger.
+        let pale = matches!(g.map.theme.as_str(), "snow" | "desert");
+        let (col, glow) = if pale { (LinearRgba::rgb(0.0, 0.04, 0.45), (glow + 0.3).min(1.0)) } else { (LinearRgba::rgb(0.25, 0.75, 1.6), glow) };
+        let col = col.with_alpha(glow);
         for i in self.open_cells(g) {
             let c = g.cell_of(i);
             let (x, z) = (c.0 as f32, c.1 as f32);
             let y = ground(x + 0.5, z + 0.5) + 0.1;
-            let (a, b) = (0.14, 0.86);
-            let p = [Vec3::new(x + a, y, z + a), Vec3::new(x + b, y, z + a), Vec3::new(x + b, y, z + b), Vec3::new(x + a, y, z + b)];
-            for k in 0..4 {
-                gizmos.line(p[k], p[(k + 1) % 4], col);
+            let square = |a: f32, b: f32| [Vec3::new(x + a, y, z + a), Vec3::new(x + b, y, z + a), Vec3::new(x + b, y, z + b), Vec3::new(x + a, y, z + b)];
+            let p = square(0.14, 0.86);
+            for p in [p, square(0.19, 0.81)].iter().take(1 + pale as usize) {
+                for k in 0..4 {
+                    gizmos.line(p[k], p[(k + 1) % 4], col);
+                }
             }
             if self.open {
                 gizmos.line(p[0], p[2], col.with_alpha(glow * 0.6));

@@ -2746,7 +2746,9 @@ fn power_bar(ctx: &egui::Context, g: &mut Game, view: Rect, clicked: &mut bool) 
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if padded {
-                        glyph::rich(ui, "{p:Y} Powers", 14.0, DIM);
+                        // As tall as the buttons beside it, so that it stands on their middle.
+                        let (r, _) = ui.allocate_exact_size(V2::new(80.0, 30.0), Sense::hover());
+                        glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, "{p:Y} Powers", FontId::proportional(14.0), DIM);
                     }
                     for (k, p) in Power::ALL.into_iter().enumerate() {
                         let blocked = g.power_blocked(p);

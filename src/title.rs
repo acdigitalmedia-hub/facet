@@ -99,7 +99,7 @@ pub fn show(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, sound: (bool, 
             (_, true) => "{p:LS} Move     {p:A} Choose     {p:B} Back".to_string(),
             (_, false) => "{k:Esc} Back".to_string(),
         };
-        if page != Menu::Main {
+        {
             let h = if compact { 36.0 } else { 48.0 };
             p.rect_filled(Rect::from_min_size(Pos2::new(screen.min.x, screen.max.y - h), V2::new(screen.width(), h)), 0, Color32::from_black_alpha(175));
         }
@@ -201,7 +201,12 @@ fn main_menu(ui: &mut egui::Ui, p: &egui::Painter, sim: &mut Sim, st: &mut UiSta
     let big = pick(96.0, 66.0);
     p.text(Pos2::new(cx + 3.0, ty + 4.0), Align2::CENTER_CENTER, "FACET", FontId::new(big, heading()), alpha(Color32::BLACK, 0.6));
     p.text(Pos2::new(cx, ty), Align2::CENTER_CENTER, "FACET", FontId::new(big, heading()), GOLD);
-    p.text(Pos2::new(cx, ty + pick(66.0, 46.0)), Align2::CENTER_CENTER, "a gem maze defense", FontId::new(pick(20.0, 17.0), heading()), TEXT);
+    // (A shadow all round: the snow maps are as pale as the letters.)
+    let (at, font) = (Pos2::new(cx, ty + pick(66.0, 46.0)), FontId::new(pick(20.0, 17.0), heading()));
+    for d in [(1.5, 1.5), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        p.text(at + V2::new(d.0, d.1), Align2::CENTER_CENTER, "a gem maze defense", font.clone(), alpha(Color32::BLACK, 0.55));
+    }
+    p.text(at, Align2::CENTER_CENTER, "a gem maze defense", font, TEXT);
 
     let have = facet_core::trophy::ALL.iter().filter(|a| sim.save.trophies.unlocked.contains_key(a.id)).count();
     let trophies = format!("Medals, replays and achievements · {have} of {}", facet_core::trophy::ALL.len());
