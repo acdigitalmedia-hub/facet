@@ -20,6 +20,8 @@ use journey::{Battle, Journal};
 use expedition::{Encounter, Expedition, Relic};
 pub mod album;
 mod gamble;
+#[cfg(test)]
+mod mischief;
 mod draft;
 mod forecast;
 mod powers;

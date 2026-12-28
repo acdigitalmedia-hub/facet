@@ -65,8 +65,8 @@ impl Replay {
             let valid = match action {
                 Place(i, pick) => i < g.grid.len() && pick < 3 && (g.draft || pick == 0),
                 Forge(r, i) => r < g.bal.recipes.len() && i < g.grid.len(),
-                Keep(i, _) | Target(i, _) | Refine(i) | Recut(i) | Upgrade(i) | Remove(i) => i < g.grid.len(),
-                _ => true,
+                Keep(i, _) | Target(i, _) | Refine(i) | Recut(i) | Upgrade(i) | Remove(i) | Gamble(i) => i < g.grid.len(),
+                Skip | Luck | Cast(_) => true,
             };
             if !valid { return Err(err); }
         }
