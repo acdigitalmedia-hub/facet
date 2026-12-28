@@ -438,3 +438,5 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
 ## 33. Second night (2026-12-27, on main, not pushed; start point `2afd7c4`)
 - [x] Maze planner (`src/plan.rs`): sketch a maze, see its path length, build along the outlines. One
       plan per map, in the save. The results screen can keep the finished maze as the plan
+- [x] Longest Mazes on the Trophies page: the longest path built on each map, with its picture, usable
+      as a plan. Counts from now on; a maze has to hold for a whole wave

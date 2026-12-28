@@ -1044,6 +1044,12 @@ fn main() {
     if std::env::var("FACET3D_EDITOR").is_ok() {
         sim.open_editor();
     }
+    // Debug: FACET3D_MAZES=n opens the page of longest mazes, with a bot's maze on the first n maps.
+    if let Some(n) = std::env::var("FACET3D_MAZES").ok().and_then(|v| v.parse::<usize>().ok()) {
+        for m in sim.maps.iter().take(n) {
+            sim.save.note_maze(&plan::bot_board(&sim.bal, m, 9), &today());
+        }
+    }
     // Debug: FACET3D_PLAY=difficulty skips the title; FACET3D_WAVE=n fast-forwards there with the bot.
     if let Some(d) = std::env::var("FACET3D_PLAY").ok().and_then(|v| v.parse().ok()) {
         let length = std::env::var("FACET3D_LEN").ok().and_then(|v| v.parse().ok()).unwrap_or(sim.bal.wave_count());
@@ -1091,13 +1097,7 @@ fn main() {
             // FACET3D_PLACE=n: the bot also places n of this round's gems (5 = choosing).
             // FACET3D_PLAN=1: this map's plan is a maze a bot built.
             if std::env::var_os("FACET3D_PLAN").is_some() {
-                let mut far = Game::new(g.bal.clone(), g.map.clone(), 0);
-                for _ in 0..400_000 {
-                    if far.wave >= 14 || matches!(far.phase, Phase::GameOver | Phase::Victory) { break; }
-                    if !bot::act_as(&mut far, bot::Skill::Mazer, 0) { far.step(); }
-                    far.events.clear();
-                }
-                sim.save.plans.insert(g.map.name.clone(), plan::maze(&far));
+                sim.save.plans.insert(g.map.name.clone(), plan::maze(&plan::bot_board(&g.bal, &g.map, 14)));
             }
             if let Some(n) = std::env::var("FACET3D_PLACE").ok().and_then(|v| v.parse::<usize>().ok()) {
                 for _ in 0..n {
@@ -1736,6 +1736,11 @@ fn events(mut sim: ResMut<Sim>, mut st: ResMut<UiState>, mut audio: ResMut<Audio
     }
     if !sim_debug && !g.exhibition() {
         trophy::meet(save, g);
+    }
+    // The longest maze on each map: one that has held for a whole wave.
+    if !sim_debug && !g.exhibition() && g.events.iter().any(|e| matches!(e, Event::WaveClear | Event::Victory)) && save.note_maze(g, &today()) {
+        st.new_maze = true;
+        save.store();
     }
     if !debug {
         // Lifetime counts, saved once a wave (a lost run is saved just below).

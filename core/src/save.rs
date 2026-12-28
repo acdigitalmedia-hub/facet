@@ -218,6 +218,9 @@ pub struct Save {
     /// The maze planned for each map (cells), by map name.
     #[serde(default)]
     pub plans: std::collections::BTreeMap<String, Vec<usize>>,
+    /// The longest maze built on each map, by map name.
+    #[serde(default)]
+    pub mazes: std::collections::BTreeMap<String, crate::game::album::Maze>,
     /// Written to the player's file by [`Save::store`]. Only [`Save::load`] turns this on, so a
     /// save made any other way (every test) can never replace the real one.
     #[serde(skip)]
@@ -226,7 +229,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Save {
-        Save { music: true, sfx: true, records: HashMap::new(), puzzles: HashMap::new(), settings: Settings::default(), trophies: Default::default(), plans: Default::default(), live: false }
+        Save { music: true, sfx: true, records: HashMap::new(), puzzles: HashMap::new(), settings: Settings::default(), trophies: Default::default(), plans: Default::default(), mazes: Default::default(), live: false }
     }
 }
 
@@ -308,6 +311,7 @@ impl Save {
             settings: field(&mut m, "settings"),
             trophies: field(&mut m, "trophies"),
             plans: field(&mut m, "plans"),
+            mazes: field(&mut m, "mazes"),
             live: false,
         };
         if let Some(old) = old {
@@ -340,6 +344,16 @@ impl Save {
                 r.expedition_points = r.expedition_points.max(old.expedition_points);
             }).or_insert(old);
         }
+    }
+
+    /// Keeps the maze on the board if it's the longest yet on its map. True if it is.
+    pub fn note_maze(&mut self, g: &crate::game::Game, date: &str) -> bool {
+        let best = self.mazes.get(&g.map.name).filter(|m| (m.w, m.h) == (g.map.w, g.map.h) && m.bare as usize == g.bare_route_len());
+        if best.is_some_and(|m| m.path as usize >= g.route.len()) || g.route.len() <= g.bare_route_len() {
+            return false;
+        }
+        self.mazes.insert(g.map.name.clone(), g.maze(date));
+        true
     }
 
     pub fn store(&self) {
@@ -474,6 +488,7 @@ mod tests {
         a.puzzles.insert("P".into(), 4);
         a.settings.fullscreen = !a.settings.fullscreen;
         a.trophies.met.insert("Grunts".into());
+        a.mazes.insert("Crossroads".into(), Default::default());
         a.plans.insert("Crossroads".into(), vec![3, 40, 41]);
         let json = serde_json::to_value(&a).unwrap();
         assert!(json.as_object().unwrap().values().all(|v| !v.is_null()));

@@ -178,6 +178,8 @@ pub struct UiState {
     pub paused: bool,
     pub book: bool,
     pub new_best: bool,
+    /// This run's maze is the longest yet on its map.
+    pub new_maze: bool,
     /// The Race just finished was the fastest yet on this record.
     pub new_best_race: bool,
     pub banner: Option<(String, Color32, f32)>,
@@ -271,6 +273,7 @@ impl Default for UiState {
             paused: false,
             book: false,
             new_best: false,
+            new_maze: false,
             new_best_race: false,
             banner: None,
             shake: 0.0,
@@ -689,10 +692,51 @@ pub(crate) fn minimap(p: &egui::Painter, m: &MapDef, route: &[Cell], r: Rect, ti
     }
 }
 
+/// A maze on its map, at the left of `pic`: rocks, gems and specials in their colours, and the
+/// way through. What isn't in `was` drops in, that far along. Returns where it is, and how many
+/// towers and rocks there are.
+pub(crate) fn maze_picture(p: &egui::Painter, bal: &facet_core::data::Balance, map: &MapDef, s: &facet_core::game::album::Scene, was: Option<(&[facet_core::game::album::Thing], f32)>, pic: Rect, t: f32) -> (Rect, u32, u32) {
+    use facet_core::game::album::Thing;
+    let cs = (pic.width() / map.w as f32).min(pic.height() / map.h as f32);
+    let size = V2::new(cs * map.w as f32, cs * map.h as f32);
+    let o = pic.min + V2::new(0.0, (pic.height() - size.y) / 2.0);
+    let board = Rect::from_min_size(o, size);
+    minimap(p, map, &[], board, t, false);
+    let mid = |c: Cell| o + V2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5) * cs;
+    let ground = map_ground(&map.theme);
+    let road = lerp32(ground, Color32::from_rgb(255, 214, 120), 0.75);
+    p.add(Shape::line(s.route.iter().map(|&c| mid(c)).collect(), Stroke::new((cs * 0.34).max(1.0), road)));
+    let (mut towers, mut rocks) = (0, 0);
+    for (i, &thing) in s.board.iter().enumerate() {
+        let col = match thing {
+            Thing::Nothing => continue,
+            Thing::Rock => { rocks += 1; lerp32(ground, Color32::from_rgb(196, 186, 172), 0.8) }
+            Thing::Tower(kind) => {
+                towers += 1;
+                let [r, g, b] = match kind { Kind::Gem(k) => bal.gems[k].color, Kind::Special(k) => bal.specials[k].color };
+                Color32::from_rgb(r, g, b)
+            }
+        };
+        // New ones drop in a little too big and settle.
+        let grow = match was { Some((w, fresh)) if w[i] != thing => fresh * (1.0 + 0.9 * (1.0 - fresh)), _ => 1.0 };
+        let c = mid((i as i32 % map.w, i as i32 / map.w));
+        if thing == Thing::Rock {
+            p.rect_filled(Rect::from_center_size(c, V2::splat(cs * 0.86 * grow)), CornerRadius::same((cs * 0.25) as u8), col);
+        } else {
+            let h = cs * 0.78 * grow;
+            let special = matches!(thing, Thing::Tower(Kind::Special(_)));
+            let rim = if special { GOLD } else { lerp32(col, Color32::WHITE, 0.6) };
+            p.add(Shape::convex_polygon(vec![c + V2::new(0.0, -h), c + V2::new(h, 0.0), c + V2::new(0.0, h), c + V2::new(-h, 0.0)], col, Stroke::new(if special { 1.6 } else { 0.8 }, rim)));
+        }
+    }
+    p.rect_stroke(board, CornerRadius::same(3), Stroke::new(1.0, alpha(GOLD, 0.35)), egui::StrokeKind::Outside);
+    (board, towers, rocks)
+}
+
 /// The run's maze growing round by round, over and over: the board on the left, and what it
 /// came to on the right. `t` is a running clock.
-pub(crate) fn timelapse(ui: &mut egui::Ui, g: &Game, t: f32) {
-    use facet_core::game::album::{Scene, Thing};
+pub(crate) fn timelapse(ui: &mut egui::Ui, g: &Game, record: bool, t: f32) {
+    use facet_core::game::album::Scene;
     let ctx = ui.ctx().clone();
     // Finding the way through every one of them takes a moment, so it's done once.
     let id = egui::Id::new(("timelapse", g.run_seed, g.wave, g.history.len()));
@@ -718,37 +762,8 @@ pub(crate) fn timelapse(ui: &mut egui::Ui, g: &Game, t: f32) {
     let (r, _) = ui.allocate_exact_size(V2::new(ui.available_width().min(456.0), 206.0), Sense::hover());
     let p = ui.painter();
     let pic = Rect::from_min_size(r.min, V2::new(232.0, r.height()));
-    let cs = (pic.width() / g.map.w as f32).min(pic.height() / g.map.h as f32);
-    let size = V2::new(cs * g.map.w as f32, cs * g.map.h as f32);
-    let o = pic.min + V2::new(0.0, (pic.height() - size.y) / 2.0);
-    let board = Rect::from_min_size(o, size);
-    minimap(p, &g.map, &[], board, t, false);
-    let mid = |c: Cell| o + V2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5) * cs;
-    let ground = map_ground(&g.map.theme);
-    let road = lerp32(ground, Color32::from_rgb(255, 214, 120), 0.75);
-    p.add(Shape::line(s.route.iter().map(|&c| mid(c)).collect(), Stroke::new((cs * 0.34).max(1.0), road)));
-    let was = k.checked_sub(1).map(|j| &scenes[j].board);
-    let (mut towers, mut rocks) = (0, 0);
-    for (i, &thing) in s.board.iter().enumerate() {
-        let col = match thing {
-            Thing::Nothing => continue,
-            Thing::Rock => { rocks += 1; lerp32(ground, Color32::from_rgb(196, 186, 172), 0.8) }
-            Thing::Tower(kind) => { towers += 1; c32(g.color(kind)) }
-        };
-        let new = was.is_none_or(|w| w[i] != thing);
-        // New ones drop in a little too big and settle.
-        let grow = if new { fresh * (1.0 + 0.9 * (1.0 - fresh)) } else { 1.0 };
-        let c = mid(g.cell_of(i));
-        if thing == Thing::Rock {
-            p.rect_filled(Rect::from_center_size(c, V2::splat(cs * 0.86 * grow)), CornerRadius::same((cs * 0.25) as u8), col);
-        } else {
-            let h = cs * 0.78 * grow;
-            let special = matches!(thing, Thing::Tower(Kind::Special(_)));
-            let rim = if special { GOLD } else { lerp32(col, Color32::WHITE, 0.6) };
-            p.add(Shape::convex_polygon(vec![c + V2::new(0.0, -h), c + V2::new(h, 0.0), c + V2::new(0.0, h), c + V2::new(-h, 0.0)], col, Stroke::new(if special { 1.6 } else { 0.8 }, rim)));
-        }
-    }
-    p.rect_stroke(board, CornerRadius::same(3), Stroke::new(1.0, alpha(GOLD, 0.35)), egui::StrokeKind::Outside);
+    let was = k.checked_sub(1).map(|j| (&scenes[j].board[..], fresh));
+    let (board, towers, rocks) = maze_picture(p, &g.bal, &g.map, s, was, pic, t);
 
     let x = board.max.x + 18.0;
     let mut y = r.min.y + 2.0;
@@ -761,7 +776,10 @@ pub(crate) fn timelapse(ui: &mut egui::Ui, g: &Game, t: f32) {
     line("Your Maze".into(), FontId::new(20.0, heading()), GOLD, 6.0);
     line(format!("{what} {}", s.wave + 1), FontId::new(16.0, bold()), TEXT, 4.0);
     line(format!("Path {:.1}× as long", s.route.len() as f32 / bare), FontId::proportional(14.0), TEXT, 3.0);
-    line(format!("{towers} tower{} · {rocks} rocks", if towers == 1 { "" } else { "s" }), FontId::proportional(14.0), DIM, 10.0);
+    line(format!("{towers} tower{} · {rocks} rocks", if towers == 1 { "" } else { "s" }), FontId::proportional(14.0), DIM, if record { 3.0 } else { 10.0 });
+    if record {
+        line("Your longest here yet!".into(), FontId::new(14.0, bold()), GOOD, 8.0);
+    }
     // The path's length round by round.
     let chart = Rect::from_min_max(Pos2::new(x, y), Pos2::new(r.max.x - 6.0, r.max.y - 4.0));
     let most = scenes.iter().map(|s| s.route.len()).max().unwrap_or(1).max(1) as f32;
@@ -957,6 +975,10 @@ pub fn interface(
             if st.page.is_none() && !st.start_run && t < 3.0 && std::env::var_os("FACET3D_TROPHIES").is_some() {
                 st.page = Some(Page::Trophies);
             }
+            // Debug: FACET3D_MAZES=1 opens the page of longest mazes.
+            if st.page.is_none() && !st.start_run && t < 3.0 && std::env::var_os("FACET3D_MAZES").is_some() {
+                st.page = Some(Page::Mazes);
+            }
             // Debug: FACET3D_BESTIARY=n opens the Bestiary on enemy n.
             if st.page.is_none() && !st.start_run && t < 3.0 && let Some(k) = std::env::var("FACET3D_BESTIARY").ok().and_then(|v| v.parse().ok()) {
                 (st.page, st.beast) = (Some(Page::Bestiary), Some(k));
@@ -975,12 +997,19 @@ pub fn interface(
                 Some(Page::Trophies) => match menus::trophies(ctx, screen, &sim.save, &sim.bal, &sim.maps, &mut clicked) {
                     Some(menus::TrophiesOut::Close) => st.page = None,
                     Some(menus::TrophiesOut::Bestiary) => st.page = Some(Page::Bestiary),
+                    Some(menus::TrophiesOut::Mazes) => st.page = Some(Page::Mazes),
                     Some(menus::TrophiesOut::Replays) => {
                         st.page = None;
                         st.arcade.show(crate::arcade::Section::Replays);
                     }
                     None => {}
                 },
+                Some(Page::Mazes) => {
+                    let Sim { save, maps, bal, debug, .. } = &mut *sim;
+                    if crate::plan::mazes(ctx, screen, bal, maps, save, !*debug, t, &mut clicked) {
+                        st.page = Some(Page::Trophies);
+                    }
+                }
                 Some(Page::Help) => {
                     if menus::help(ctx, screen, &mut clicked) {
                         st.page = None;
@@ -1084,7 +1113,7 @@ pub fn interface(
                         sim.best.get(&sim.best_key()).and_then(|r| r.splits.last())
                             .map(|s| format!("Best · {}", crate::arcade::score(s, sim.game.contest == Contest::Race)))
                     } else { None };
-                    req = menus::summary(ctx, view, &sim.game, &standings, share, code.as_deref(), best.as_deref(), st.new_best, race_best, sim.test_map.is_none().then(|| (sim.save.plans.get(&sim.game.map.name).map(|p| p.as_slice()), st.plan.before.is_some())), t, &mut watch, &mut st.report_tab, &mut clicked);
+                    req = menus::summary(ctx, view, &sim.game, &standings, share, code.as_deref(), best.as_deref(), st.new_best, race_best, sim.test_map.is_none().then(|| (sim.save.plans.get(&sim.game.map.name).map(|p| p.as_slice()), st.plan.before.is_some())), st.new_maze, t, &mut watch, &mut st.report_tab, &mut clicked);
                     if let Some(name) = watch {
                         st.watch_req = Some(sim.rivals.iter().position(|r| r.name == name));
                     }
@@ -1164,7 +1193,7 @@ pub fn interface(
                     }
                 }
                 // Only opened from the title screen.
-                Some(Page::Trophies) => st.page = Some(Page::Pause),
+                Some(Page::Trophies | Page::Mazes) => st.page = Some(Page::Pause),
                 None => {}
             }
             if let Some(r) = req {

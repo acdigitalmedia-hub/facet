@@ -19,6 +19,7 @@ pub enum Page {
     Help,
     Trophies,
     Bestiary,
+    Mazes,
 }
 
 /// Something the menus ask the game to do.
@@ -440,6 +441,7 @@ pub enum TrophiesOut {
     Close,
     Replays,
     Bestiary,
+    Mazes,
 }
 
 /// The Trophies page: medals per map, difficulty and length, then the achievements.
@@ -524,17 +526,11 @@ pub fn trophies(ctx: &egui::Context, area: Rect, save: &facet_core::save::Save, 
             });
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.add_space(44.0);
-                if big_button(ui, "Back", 200.0, clicked) {
-                    out = Some(TrophiesOut::Close);
-                }
-                ui.add_space(12.0);
-                if big_button(ui, "Replays", 200.0, clicked) {
-                    out = Some(TrophiesOut::Replays);
-                }
-                ui.add_space(12.0);
-                if big_button(ui, "Bestiary", 200.0, clicked) {
-                    out = Some(TrophiesOut::Bestiary);
+                for (label, page) in [("Back", TrophiesOut::Close), ("Replays", TrophiesOut::Replays), ("Bestiary", TrophiesOut::Bestiary), ("Mazes", TrophiesOut::Mazes)] {
+                    if big_button(ui, label, 168.0, clicked) {
+                        out = Some(page);
+                    }
+                    ui.add_space(4.0);
                 }
             });
         });
@@ -1084,7 +1080,7 @@ pub(crate) fn wave_chart(ui: &mut egui::Ui, waves: &[facet_core::game::Split], p
 /// The victory / defeat summary with the run's best towers. Returns a request from its buttons.
 /// `watch` is set to a rival's name when its "Watch" button is pressed.
 #[allow(clippy::too_many_arguments)]
-pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], share: bool, code: Option<&str>, best: Option<&str>, new_best: bool, race_best: Option<(f32, bool)>, plan: Option<(Option<&[usize]>, bool)>, t: f32, watch: &mut Option<String>, report_tab: &mut usize, clicked: &mut bool) -> Option<Request> {
+pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], share: bool, code: Option<&str>, best: Option<&str>, new_best: bool, race_best: Option<(f32, bool)>, plan: Option<(Option<&[usize]>, bool)>, new_maze: bool, t: f32, watch: &mut Option<String>, report_tab: &mut usize, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "summary_dim");
     let mut req = None;
@@ -1208,7 +1204,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                         if *report_tab != j.battles.len() || *report_tab == 0 { return; }
                     } else {
                         if g.expedition.is_none() && g.puzzle.is_none() {
-                            crate::ui::timelapse(ui, g, t);
+                            crate::ui::timelapse(ui, g, new_maze, t);
                             ui.add_space(6.0);
                         }
                         if let Some(e) = &g.expedition {

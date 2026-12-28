@@ -5,8 +5,11 @@ use std::collections::BTreeSet;
 
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Align2, Color32, Pos2, Rect, Stroke};
+use facet_core::data::{Balance, MapDef};
+use facet_core::game::album::{Maze, Scene};
 use facet_core::game::{Game, Occ, Phase};
 use facet_core::path::Cell;
+use facet_core::save::Save;
 
 use crate::ui::{alpha, heading, GOLD};
 use crate::{glyph, pad, Sim};
@@ -50,6 +53,22 @@ fn buildable(g: &Game, i: usize) -> bool {
 /// The maze as it stands, for keeping as the map's plan.
 pub fn maze(g: &Game) -> Vec<usize> {
     (0..g.grid.len()).filter(|&i| matches!(g.grid[i], Occ::Rock | Occ::Tower(_))).collect()
+}
+
+/// Debug: the board of a bot that has cleared `waves` waves.
+pub fn bot_board(bal: &Balance, map: &MapDef, waves: u32) -> Game {
+    use facet_core::bot;
+    let mut g = Game::new(bal.clone(), map.clone(), 0);
+    for _ in 0..400_000 {
+        if g.wave >= waves || matches!(g.phase, Phase::GameOver | Phase::Victory) {
+            break;
+        }
+        if !bot::act_as(&mut g, bot::Skill::Mazer, 0) {
+            g.step();
+        }
+        g.events.clear();
+    }
+    g
 }
 
 impl Planner {
@@ -267,10 +286,101 @@ impl Planner {
     }
 }
 
+/// The page with the longest maze on every map. Returns true when closed.
+#[allow(clippy::too_many_arguments)]
+pub fn mazes(ctx: &egui::Context, area: Rect, bal: &Balance, maps: &[MapDef], save: &mut Save, store: bool, t: f32, clicked: &mut bool) -> bool {
+    use crate::nav::{self, Group, NavExt};
+    use crate::ui::{small, DIM, INFO, TEXT};
+    use egui::{RichText, Vec2 as V2};
+    nav::group(ctx, Group::Modal);
+    crate::menus::dim_behind(ctx, area, "mazes_dim");
+    let card = V2::new(216.0, 266.0);
+    let per_row = (((area.width() - 90.0) / (card.x + 10.0)).floor() as usize).clamp(2, 5);
+    let h = (area.height() - 200.0).clamp(240.0, 2.0 * card.y + 14.0);
+    let mut close = false;
+    let mut pick = None;
+    egui::Area::new("mazes".into()).order(egui::Order::Foreground).pivot(Align2::CENTER_CENTER).fixed_pos(area.center()).show(ctx, |ui| {
+        crate::menus::frame().show(ui, |ui| {
+            ui.set_width(per_row as f32 * (card.x + 10.0) + 10.0);
+            ui.label(RichText::new("Longest Mazes").family(heading()).size(30.0).color(GOLD));
+            small(ui, "The longest path you've built on each map, once it has held for a wave.", TEXT);
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height(h).min_scrolled_height(h).show(ui, |ui| {
+                nav::scroll(ui);
+                ui.spacing_mut().item_spacing = V2::splat(10.0);
+                for row in maps.chunks(per_row) {
+                    ui.horizontal(|ui| {
+                        for m in row {
+                            ui.allocate_ui_with_layout(card, egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.set_min_size(card);
+                                let best = save.mazes.get(&m.name);
+                                let (r, _) = ui.allocate_exact_size(V2::new(card.x, 160.0), egui::Sense::hover());
+                                let scene = best.and_then(|b| drawn(ui.ctx(), b, m, bal));
+                                let wide = m.w as f32 * (r.width() / m.w as f32).min(r.height() / m.h as f32);
+                                let at = Rect::from_center_size(r.center(), V2::new(wide, r.height()));
+                                match &scene {
+                                    Some(s) => { crate::ui::maze_picture(ui.painter(), bal, m, s, None, at, t); }
+                                    None => crate::ui::minimap(ui.painter(), m, &[], at, t, true),
+                                }
+                                ui.label(RichText::new(&m.name).family(heading()).size(16.0).color(if scene.is_some() { GOLD } else { DIM }));
+                                let Some((b, _)) = best.zip(scene) else {
+                                    small(ui, "No maze yet", DIM);
+                                    return;
+                                };
+                                small(ui, format!("Path {:.1}×  ·  {} cells", b.times(), b.path), TEXT);
+                                small(ui, format!("{} · {} waves · {}", b.diff, b.waves, b.date), DIM);
+                                let same = save.plans.get(&m.name).is_some_and(|p| *p == b.plan());
+                                // Once more brings back what it took the place of.
+                                let id = egui::Id::new(("plan_before", &m.name));
+                                let before = ui.data(|d| d.get_temp::<Option<Vec<usize>>>(id)).filter(|_| same);
+                                let on = !same || before.is_some();
+                                let label = match (&before, same) { (Some(_), _) => "Your plan now. Undo?", (_, true) => "Your plan here", _ => "Use as plan" };
+                                let button = egui::Button::new(RichText::new(label).size(13.5).color(if on { INFO } else { DIM }));
+                                ui.add_space(4.0);
+                                if ui.add_enabled_ui(on, |ui| ui.add_sized([card.x - 4.0, 26.0], button)).inner.nav_clicked() {
+                                    let next = before.unwrap_or_else(|| {
+                                        ui.data_mut(|d| d.insert_temp(id, save.plans.get(&m.name).cloned()));
+                                        Some(b.plan())
+                                    });
+                                    pick = Some((m.name.clone(), next));
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+            ui.add_space(10.0);
+            ui.vertical_centered(|ui| close = crate::menus::big_button(ui, "Back", 200.0, clicked));
+        });
+    });
+    if let Some((map, cells)) = pick {
+        match cells {
+            Some(c) => { save.plans.insert(map, c); }
+            None => { save.plans.remove(&map); }
+        }
+        *clicked = true;
+        if store {
+            save.store();
+        }
+    }
+    close
+}
+
+/// A kept maze, worked out once and remembered.
+fn drawn(ctx: &egui::Context, b: &Maze, m: &MapDef, bal: &Balance) -> Option<std::sync::Arc<Scene>> {
+    let id = egui::Id::new(("maze", &m.name));
+    if let Some((of, s)) = ctx.data(|d| d.get_temp::<(Maze, Option<std::sync::Arc<Scene>>)>(id)) && of == *b {
+        return s;
+    }
+    let s = b.scene(m, bal).map(std::sync::Arc::new);
+    ctx.data_mut(|d| d.insert_temp(id, (b.clone(), s.clone())));
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use facet_core::data::{Balance, MapDef};
 
     #[test]
     fn strokes_mark_and_erase_and_never_close_the_path() {

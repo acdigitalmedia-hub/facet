@@ -50,7 +50,66 @@ pub struct Scene {
     pub route: Vec<Cell>,
 }
 
+/// The longest maze ever built on a map.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Maze {
+    pub w: i32,
+    pub h: i32,
+    cells: Vec<(u16, u8)>,
+    /// The path's length in cells, and what it is with nothing built.
+    pub path: u32,
+    pub bare: u32,
+    /// The waves cleared when it stood, the difficulty's name and the day.
+    pub waves: u32,
+    pub diff: String,
+    pub date: String,
+}
+
+impl Maze {
+    /// How many times as long as the bare path.
+    pub fn times(&self) -> f32 {
+        self.path as f32 / self.bare.max(1) as f32
+    }
+
+    /// The cells something stands on, for a plan.
+    pub fn plan(&self) -> Vec<usize> {
+        self.cells.iter().map(|c| c.0 as usize).collect()
+    }
+
+    /// The board and the way through it. None if the map isn't what it was any more.
+    pub fn scene(&self, map: &MapDef, bal: &Balance) -> Option<Scene> {
+        if (map.w, map.h) != (self.w, self.h) {
+            return None;
+        }
+        let g = Game::new(bal.clone(), map.clone(), 0);
+        let mut board = vec![Thing::Nothing; g.grid.len()];
+        for &(i, b) in &self.cells {
+            let i = i as usize;
+            if !matches!(g.grid.get(i), Some(Occ::Empty)) {
+                return None;
+            }
+            board[i] = unpack(b, bal);
+        }
+        let route = g.plan_route(&|i| board[i] != Thing::Nothing)?;
+        Some(Scene { wave: self.waves, board, route })
+    }
+}
+
 impl Game {
+    /// The maze as it stands.
+    pub fn maze(&self, date: &str) -> Maze {
+        Maze {
+            w: self.map.w,
+            h: self.map.h,
+            cells: self.grid.iter().map(pack).enumerate().filter(|c| c.1 != NOTHING).map(|(i, b)| (i as u16, b)).collect(),
+            path: self.route.len() as u32,
+            bare: self.bare_route_len() as u32,
+            waves: self.waves_cleared(),
+            diff: self.bal.difficulties[self.diff].name.clone(),
+            date: date.into(),
+        }
+    }
+
     /// Remembers the board as it is now.
     pub(super) fn keep_page(&mut self) {
         if self.puzzle.is_some() || self.grid.len() > u16::MAX as usize {
@@ -90,6 +149,31 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_longest_maze_is_kept_and_can_be_drawn_again() {
+        let bal = Balance::load().0;
+        let map = MapDef::load_all().0[0].clone();
+        let mut g = Game::with_options(bal.clone(), map.clone(), 0, 10, vec![], Some(3));
+        while g.wave < 5 {
+            if !crate::bot::act(&mut g) { g.step(); }
+            g.events.clear();
+        }
+        let mut save = crate::save::Save::default();
+        assert!(save.note_maze(&g, "2026-12-27"));
+        assert!(!save.note_maze(&g, "2026-12-28"), "only a longer one replaces it");
+        let m = save.mazes[&map.name].clone();
+        assert_eq!((m.path as usize, m.date.as_str(), m.waves), (g.route.len(), "2026-12-27", 5));
+        assert!(m.times() > 1.0);
+        let s = m.scene(&map, &bal).unwrap();
+        assert_eq!(s.route, g.route);
+        assert_eq!(s.board.iter().filter(|t| **t != Thing::Nothing).count(), m.plan().len());
+        // A map changed in the editor makes the old maze void.
+        let mut other = map.clone();
+        other.walls.push([0, 0, map.w - 1, map.h - 1]);
+        other.w += 1;
+        assert!(m.scene(&other, &bal).is_none());
+    }
 
     /// The last picture is the board as it stood, also when the run was saved on the way.
     #[test]
