@@ -31,6 +31,10 @@ pub enum Request {
     /// Quit the game (saving the run).
     Exit,
     Endless,
+    /// Keep this maze as the map's plan.
+    KeepMaze,
+    /// Open the maze planner.
+    Plan,
 }
 
 pub(crate) fn frame() -> egui::Frame {
@@ -56,7 +60,7 @@ pub(crate) fn big_button(ui: &mut egui::Ui, label: &str, w: f32, clicked: &mut b
 
 /// The pause menu. Returns a request when a button asks for one.
 /// `saves`: leaving keeps the run to continue later (not for editor playtests).
-pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, expedition: bool, saves: bool, clicked: &mut bool) -> Option<Request> {
+pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, plan: bool, expedition: bool, saves: bool, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "pause_dim");
     let mut req = None;
@@ -69,6 +73,9 @@ pub fn pause(ctx: &egui::Context, view: Rect, page: &mut Option<Page>, expeditio
                 let w = 260.0;
                 if big_button(ui, "Resume", w, clicked) {
                     *page = None;
+                }
+                if plan && big_button(ui, "Plan Your Maze", w, clicked) {
+                    req = Some(Request::Plan);
                 }
                 if big_button(ui, if expedition { "Restart Expedition" } else { "Restart" }, w, clicked) {
                     req = Some(Request::Restart);
@@ -296,6 +303,10 @@ const HELP: &[(&str, &str)] = &[
         "Each round you place 5 gems on empty ground. Every gem is also a wall, and enemies always take the shortest open path, so use your gems to make that path as long as possible. You can never fully block the path. While building, glowing dots show the route enemies will take; hover a cell to preview it with a gem there.",
     ),
     (
+        "Planning a maze",
+        "Plan Maze {J|L3} (also in the pause menu) lets you sketch a maze: mark cells and see how long the path would be. The plan stays on the board as blue outlines to build along, and each map keeps its own. The results screen can keep the maze you just built as the plan for next time.",
+    ),
+    (
         "Keeping a gem",
         "After placing 5 gems, pick ONE to keep: click it on the board or in the tray at the bottom of the screen, then Keep {K|X}. The other four turn into rocks: still walls, but they don't attack. Rocks can be removed for gold between waves. If the board ever runs out of room, you choose from the gems you managed to place (or skip the round when none fit).",
     ),
@@ -358,7 +369,7 @@ const KEYS: &[(&str, &str)] = &[
     ("{k:T}", "Change the selected tower's targeting"),
     ("{k:U}", "Upgrade gem quality"),
     ("{k:X}  {k:L}", "Remove the selected rock / upgrade the selected special"),
-    ("{k:B}", "Recipe book"),
+    ("{k:B}  {k:J}", "Recipe book / plan your maze"),
     ("{k:1}{k:2}{k:3}{k:4}  {k:Space}", "Game speed / pause (9 for 16×, 0 for 32×)"),
     ("{k:Esc}", "Deselect, back, menu"),
     ("{k:WASD}  {k:Q}{k:E}", "Pan / rotate the camera (or middle- / right-drag)"),
@@ -377,6 +388,7 @@ const PAD: &[(&str, &str)] = &[
     ("{p:LB}  {p:RB}", "Previous / next tower (the new gems while choosing)"),
     ("{p:LT}  {p:RT}", "Game speed slower / faster"),
     ("{p:Up}  {p:Down}", "Gem quality / pause"),
+    ("{p:L3}", "Plan your maze (when racing, it is in the pause menu)"),
     ("{p:LeftRight}  {p:L3}", "Racing: watch the rivals' boards (handheld layout: only L3)"),
     ("{p:LeftRight}", "Handheld layout: the side panel's Tower / Run page"),
     ("{p:RS}  {p:R3}", "Turn and zoom the camera / switch to the top-down view and back"),
@@ -765,6 +777,11 @@ const TIPS: &[Tip] = &[
         when: |g| g.phase == Phase::Build && g.wave >= 1 && g.luck_cost().is_some_and(|c| g.gold >= c),
     },
     Tip {
+        id: "plan",
+        text: "Want a longer path? Plan Maze {J|L3} lets you sketch one and see its length, then build along the outlines.",
+        when: |g| g.phase == Phase::Build && g.wave >= 3 && !g.exhibition(),
+    },
+    Tip {
         id: "flyers",
         text: "Flyers are next. They ignore your maze and fly straight between checkpoints (the dashed line), so keep some damage near it.",
         when: |g| g.phase != Phase::Wave && g.wave_info(g.wave).air,
@@ -1067,7 +1084,7 @@ pub(crate) fn wave_chart(ui: &mut egui::Ui, waves: &[facet_core::game::Split], p
 /// The victory / defeat summary with the run's best towers. Returns a request from its buttons.
 /// `watch` is set to a rival's name when its "Watch" button is pressed.
 #[allow(clippy::too_many_arguments)]
-pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], share: bool, code: Option<&str>, best: Option<&str>, new_best: bool, race_best: Option<(f32, bool)>, t: f32, watch: &mut Option<String>, report_tab: &mut usize, clicked: &mut bool) -> Option<Request> {
+pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing], share: bool, code: Option<&str>, best: Option<&str>, new_best: bool, race_best: Option<(f32, bool)>, plan: Option<(Option<&[usize]>, bool)>, t: f32, watch: &mut Option<String>, report_tab: &mut usize, clicked: &mut bool) -> Option<Request> {
     nav::group(ctx, Group::Modal);
     dim_behind(ctx, view, "summary_dim");
     let mut req = None;
@@ -1096,6 +1113,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
         (0..g.grid.len()).filter_map(|i| g.tower(i).map(|tw| (i, tw))).filter(|(_, tw)| tw.damage_dealt > 0.0).collect();
     towers.sort_by(|a, b| b.1.damage_dealt.total_cmp(&a.1.damage_dealt));
     let total = g.stats.damage as f32;
+    let plan_kept = std::cell::Cell::new(false);
     egui::Area::new("summary".into())
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, V2::ZERO)
@@ -1184,7 +1202,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                 if let Some(j) = g.journal() {
                     crate::expedition::report_tabs(ui,j,report_tab,clicked);
                 }
-                let stats = |ui: &mut egui::Ui| {
+                let mut stats = |ui: &mut egui::Ui| {
                     if let Some(j) = g.journal() {
                         crate::expedition::report(ui,g,j,*report_tab);
                         if *report_tab != j.battles.len() || *report_tab == 0 { return; }
@@ -1227,6 +1245,25 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
                             if let Some(code) = code {
                                 ui.label(RichText::new(code).size(13.0).color(DIM));
                             }
+                        }
+                        // (Below the seed, so a controller doesn't start on it.)
+                        if let Some((old, before)) = plan.filter(|_| g.expedition.is_none() && g.puzzle.is_none()) {
+                            let same = old.is_some_and(|p| *p == crate::plan::maze(g));
+                            let label = match (same, before) {
+                                (true, true) => "Kept as your plan. Bring the old one back?",
+                                (true, false) => "This is your plan for this map",
+                                _ if old.is_some() => "Replace my plan with this maze",
+                                _ => "Keep this maze as my plan",
+                            };
+                            let on = !same || before;
+                            ui.add_enabled_ui(on, |ui| {
+                                let b = egui::Button::new(RichText::new(label).size(14.5).color(if on { INFO } else { DIM }));
+                                if ui.add_sized([440.0, 30.0], b).on_hover_text("Next time you play this map, its outline shows where to build.").nav_clicked() {
+                                    plan_kept.set(true);
+                                    *clicked = true;
+                                }
+                            });
+                            ui.add_space(4.0);
                         }
                         let reached = if let Some(p) = g.puzzle {
                             format!("Wave {} · {}", p.wave, if won { "No leaks" } else { "Enemy escaped" })
@@ -1327,7 +1364,7 @@ pub fn summary(ctx: &egui::Context, view: Rect, g: &Game, standings: &[Standing]
             });
         });
     let _ = (GOOD, FontId::default());
-    req
+    if plan_kept.get() { Some(Request::KeepMaze) } else { req }
 }
 
 // ---------------------------------------------------------------------------------------------

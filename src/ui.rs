@@ -200,6 +200,8 @@ pub struct UiState {
     pub preview: Option<(Cell, u64, Option<Vec<Cell>>)>,
     pub run_won: bool,
     pub run_ended: bool,
+    /// The maze planner.
+    pub plan: crate::plan::Planner,
     /// A camera preset requested from the panel (false: angled, true: top-down).
     pub cam_request: Option<bool>,
     /// Open menu page, if any.
@@ -284,6 +286,7 @@ impl Default for UiState {
             preview: None,
             run_won: false,
             run_ended: false,
+            plan: default(),
             cam_request: None,
             page: None,
             menu: Menu::Main,
@@ -549,7 +552,7 @@ fn special_icon(p: &egui::Painter, rect: Rect, name: &str, col: Color32) {
 }
 
 /// A panel button with a hover explanation (shown even when it's disabled).
-fn button_tip(ui: &mut egui::Ui, label: &str, enabled: bool, tint: Color32, clicked: &mut bool, tip: &str) -> bool {
+pub(crate) fn button_tip(ui: &mut egui::Ui, label: &str, enabled: bool, tint: Color32, clicked: &mut bool, tip: &str) -> bool {
     let stroke = Stroke::new(1.2, alpha(tint, if enabled { 0.85 } else { 0.25 }));
     let mut resp = glyph::button(ui, label, 15.0, V2::new(ui.available_width(), 30.0), enabled, Some(stroke), None, None);
     if !tip.is_empty() {
@@ -825,6 +828,13 @@ pub fn handle_request(sim: &mut Sim, st: &mut UiState, r: Request) {
         }
     }
     match r {
+        Request::KeepMaze => {
+            st.plan.keep(sim);
+        }
+        Request::Plan => {
+            st.page = None;
+            st.plan.open = crate::plan::allowed(sim);
+        }
         Request::Exit => {
             // Already saved above; just quit.
             sim.screen = Screen::Title;
@@ -1000,13 +1010,24 @@ pub fn interface(
             }
             if !ended && !watching && sim.game.playback.is_none() && st.page.is_none() && !st.book {
                 let hh = handheld(&sim.save.settings);
+                if st.plan.open {
+                    st.tray_hover = None;
+                    let bare = st.bare_len.as_ref().map_or(1, |b| b.1);
+                    st.tray_top = Some(st.plan.bar(ctx, &sim.game, view, bare, &mut clicked));
+                } else {
                 tray(ctx, &mut sim.game, &mut st, view, t, hh, &mut clicked);
                 power_bar(ctx, &mut sim.game, view, &mut clicked);
+                }
             } else {
                 st.tray_hover = None;
                 st.tray_top = None;
             }
-            if !watching && st.page.is_none() && !st.book {
+            if !sim.debug && sim.test_map.is_none() && st.plan.complete(&sim.game) && !sim.save.trophies.unlocked.contains_key("to_the_letter") {
+                let new = facet_core::trophy::grant(&mut sim.save, &["to_the_letter"], &crate::today());
+                st.toasts.extend(new.into_iter().map(|a| (a, None)));
+                sim.save.store();
+            }
+            if !watching && st.page.is_none() && !st.book && !st.plan.open {
                 crate::bestiary::card(ctx, &sim, &mut st, view, t);
             }
             if st.book {
@@ -1063,7 +1084,7 @@ pub fn interface(
                         sim.best.get(&sim.best_key()).and_then(|r| r.splits.last())
                             .map(|s| format!("Best · {}", crate::arcade::score(s, sim.game.contest == Contest::Race)))
                     } else { None };
-                    req = menus::summary(ctx, view, &sim.game, &standings, share, code.as_deref(), best.as_deref(), st.new_best, race_best, t, &mut watch, &mut st.report_tab, &mut clicked);
+                    req = menus::summary(ctx, view, &sim.game, &standings, share, code.as_deref(), best.as_deref(), st.new_best, race_best, sim.test_map.is_none().then(|| (sim.save.plans.get(&sim.game.map.name).map(|p| p.as_slice()), st.plan.before.is_some())), t, &mut watch, &mut st.report_tab, &mut clicked);
                     if let Some(name) = watch {
                         st.watch_req = Some(sim.rivals.iter().position(|r| r.name == name));
                     }
@@ -1123,7 +1144,7 @@ pub fn interface(
             }
             match st.page {
                 Some(Page::Pause) => {
-                    if let Some(r) = menus::pause(ctx, view, &mut st.page, sim.game.expedition.is_some(), crate::run::enabled(sim.debug) && sim.test_map.is_none() && !sim.game.exhibition(), &mut clicked) {
+                    if let Some(r) = menus::pause(ctx, view, &mut st.page, crate::plan::allowed(&sim), sim.game.expedition.is_some(), crate::run::enabled(sim.debug) && sim.test_map.is_none() && !sim.game.exhibition(), &mut clicked) {
                         req = Some(r);
                     }
                 }
@@ -1714,7 +1735,7 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
                     small(ui, &note.text, note.color);
                     return;
                 }
-                let line = if pad::active() { "{p:R3} View   {p:Select} Recipes   {p:Start} Menu" } else { "{k:B} Recipes   {k:V} Top-down   {k:Esc} Menu" };
+                let line = if pad::active() { "{p:R3} View  {p:L3} Plan  {p:Select} Book  {p:Start} Menu" } else { "{k:B} Recipes   {k:V} Top-down   {k:Esc} Menu" };
                 let (r, _) = ui.allocate_exact_size(V2::new(inner, 30.0), Sense::hover());
                 glyph::line(ui.painter(), r.left_center(), Align2::LEFT_CENTER, line, FontId::proportional(13.5), DIM);
             });
@@ -1726,10 +1747,22 @@ fn panel(ctx: &egui::Context, sim: &mut Sim, st: &mut UiState, screen: Rect, dis
         .show(ctx, |ui| {
             let inner = pw - 36.0;
             ui.set_width(inner);
-            let book_label = format!("{}  {{B|Select}}", if st.book { "Close Recipe Book" } else { "Recipe Book" });
-            if button_tip(ui, &book_label, true, RECIPE, clicked, "Every special tower and its ingredients.") {
-                st.book = !st.book;
-            }
+            ui.horizontal(|ui| {
+                let half = V2::new((inner - 6.0) / 2.0, 30.0);
+                let line = |tint: Color32, on: bool| Some(Stroke::new(1.2, alpha(tint, if on { 0.85 } else { 0.25 })));
+                let book = if st.book { "Close Book  {B|Select}" } else { "Recipes  {B|Select}" };
+                if glyph::button(ui, book, 14.5, half, true, line(RECIPE, true), None, None).on_hover_text("Every special tower and its ingredients.").nav_clicked() {
+                    st.book = !st.book;
+                    *clicked = true;
+                }
+                let ok = crate::plan::allowed(sim) && !st.book;
+                let tip = "Sketch a maze on the board and see how long its path would be. The plan stays as outlines to build along.";
+                let resp = glyph::button(ui, if st.plan.open { "Planning…  {J|L3}" } else { "Plan Maze  {J|L3}" }, 14.5, half, ok, line(INFO, ok), None, None);
+                if resp.on_hover_text(tip).nav_clicked() && ok {
+                    st.plan.open = !st.plan.open;
+                    *clicked = true;
+                }
+            });
             ui.horizontal(|ui| {
                 let bw = (inner - 6.0) / 2.0;
                 for (label, top, tip) in [

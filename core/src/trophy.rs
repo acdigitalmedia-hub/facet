@@ -131,6 +131,7 @@ pub const ALL: &[Achievement] = &[
     // The maze
     e("winding", "Winding Road", "Stretch the enemies' path to 3× its shortest length."),
     m("labyrinth", "Labyrinth", "Stretch the enemies' path to 4× its shortest length."),
+    m("to_the_letter", "To the Letter", "Plan a maze of 40 cells or more, then build every one of them."),
     e("clutch", "Clutch", "Defeat an enemy a single step from your gate."),
     // Waves
     m("dragon", "Dragonslayer", "Clear the Elder Dragon's wave without losing a life."),

@@ -215,6 +215,9 @@ pub struct Save {
     /// Achievements (medals come from the records).
     #[serde(default)]
     pub trophies: crate::trophy::Trophies,
+    /// The maze planned for each map (cells), by map name.
+    #[serde(default)]
+    pub plans: std::collections::BTreeMap<String, Vec<usize>>,
     /// Written to the player's file by [`Save::store`]. Only [`Save::load`] turns this on, so a
     /// save made any other way (every test) can never replace the real one.
     #[serde(skip)]
@@ -223,7 +226,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Save {
-        Save { music: true, sfx: true, records: HashMap::new(), puzzles: HashMap::new(), settings: Settings::default(), trophies: Default::default(), live: false }
+        Save { music: true, sfx: true, records: HashMap::new(), puzzles: HashMap::new(), settings: Settings::default(), trophies: Default::default(), plans: Default::default(), live: false }
     }
 }
 
@@ -304,6 +307,7 @@ impl Save {
             puzzles: field(&mut m, "puzzles"),
             settings: field(&mut m, "settings"),
             trophies: field(&mut m, "trophies"),
+            plans: field(&mut m, "plans"),
             live: false,
         };
         if let Some(old) = old {
@@ -460,6 +464,22 @@ impl Save {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every part of the save comes back, new ones too (each is read by name).
+    #[test]
+    fn nothing_is_lost_between_store_and_load() {
+        let mut a = Save::default();
+        a.music = false;
+        a.records.insert("Crossroads / Normal".into(), Record { runs: 3, ..Default::default() });
+        a.puzzles.insert("P".into(), 4);
+        a.settings.fullscreen = !a.settings.fullscreen;
+        a.trophies.met.insert("Grunts".into());
+        a.plans.insert("Crossroads".into(), vec![3, 40, 41]);
+        let json = serde_json::to_value(&a).unwrap();
+        assert!(json.as_object().unwrap().values().all(|v| !v.is_null()));
+        let b = Save::parse(&json.to_string()).unwrap();
+        assert_eq!(serde_json::to_value(&b).unwrap(), json);
+    }
 
     #[test]
     fn global_records_survive_restarts_and_recover_misplaced_bests() {

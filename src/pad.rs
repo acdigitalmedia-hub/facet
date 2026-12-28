@@ -228,11 +228,32 @@ pub fn gamepad(
         }
     }
 
+    // Planning: A draws (held, with the stick), X clears, B or L3 closes. Only the camera,
+    // pause and menus work beside it.
+    let planning = st.plan.open;
+    if planning {
+        if pressed(B::South) {
+            st.plan.press(g, cur, false);
+        } else if pads.iter().any(|p| p.pressed(B::South)) {
+            st.plan.drag(g, cur);
+        } else {
+            st.plan.release();
+        }
+        if pressed(B::West) {
+            st.plan.clear_or_undo();
+        }
+        if pressed(B::East) || pressed(B::LeftThumb) {
+            st.plan.open = false;
+            audio.click();
+        }
+    }
+    let act = |b: B| !planning && pressed(b);
+
     // D-pad: gem quality, pause, rivals' boards.
     let mut watch_req = None;
     if let Some(v) = pad.dpad.step(dpad, dt, 0.35) {
         match (v.x, v.y) {
-            (0, 1) => {
+            (0, 1) if !planning => {
                 g.buy_luck();
             }
             (0, -1) => st.paused = !st.paused,
@@ -252,7 +273,7 @@ pub fn gamepad(
     }
 
     // LB / RB: jump between towers (this round's new gems while choosing).
-    let cycle = if pressed(B::RightTrigger) { 1 } else if pressed(B::LeftTrigger) { -1 } else { 0 };
+    let cycle = if act(B::RightTrigger) { 1 } else if act(B::LeftTrigger) { -1 } else { 0 };
     if cycle != 0 && g.cycle_draft(cycle) {
         audio.click();
     } else if cycle != 0
@@ -262,10 +283,10 @@ pub fn gamepad(
         audio.click();
     }
 
-    if pressed(B::South) {
+    if act(B::South) {
         crate::click_cell(g, cur, &mut audio);
     }
-    if pressed(B::East) {
+    if act(B::East) {
         if g.selected.is_some() {
             g.selected = None;
         } else {
@@ -277,7 +298,7 @@ pub fn gamepad(
     // X: everything you can do with the tower or rock under the cursor (else the selected
     // one), in a menu, likeliest first. Nothing that spends gold or ends the round happens on
     // a single press.
-    if pressed(B::West) {
+    if act(B::West) {
         let _ = cursor_fresh;
         let target = if g.is_rock(ci) || g.tower(ci).is_some() { Some(ci) } else { g.selected };
         match target {
@@ -292,7 +313,7 @@ pub fn gamepad(
     }
     // Y: during a wave the emergency powers; otherwise go to the next thing worth a look (a
     // ready recipe, a useful recut, an upgrade you can afford). It only moves the cursor.
-    if pressed(B::North) {
+    if act(B::North) {
         if g.phase == Phase::Wave {
             st.powers_menu = true;
         } else {
@@ -322,8 +343,11 @@ pub fn gamepad(
         rig.manual = false;
     }
     // L3 (or the D-pad's left / right): racing, watch the rivals' boards in turn.
-    if pressed(B::LeftThumb) && rivals > 0 {
+    if act(B::LeftThumb) && rivals > 0 {
         sim.cycle_watch(1);
+    } else if act(B::LeftThumb) && crate::plan::allowed(&sim) {
+        st.plan.open = true;
+        audio.click();
     } else if let Some(d) = watch_req {
         sim.cycle_watch(d);
     }

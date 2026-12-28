@@ -308,7 +308,7 @@ pub struct SceneState {
     /// When enemies were last drawn.
     clock: f32,
     /// Smoothed live path, cached by (board rev, previewed cell).
-    path_cache: Option<((u64, Option<(i32, i32)>), Vec<Vec2>)>,
+    path_cache: Option<((u64, Option<(i32, i32)>, u64), Vec<Vec2>)>,
     /// Whose board the pieces belong to (`Sim::watch`): the terrain is shared, since every
     /// racer plays the same map, but towers, enemies and effects are swapped on a change.
     showing: Option<usize>,
@@ -1446,12 +1446,14 @@ pub fn overlays(sim: &Sim, st: &crate::ui::UiState, gizmos: &mut Gizmos) {
         }
     }
 
+    st.plan.draw(g, gizmos, &ground, t);
+
     // Hovered cell and path preview.
     if let Some(c) = st.hover {
         let y = at(c, 0.1).y;
         let (x, z) = (c.0 as f32, c.1 as f32);
         let mut col = Color::srgba(1.0, 0.95, 0.7, 0.9);
-        if g.phase == Phase::Build && matches!(g.grid[g.idx(c)], Occ::Empty) {
+        if g.phase == Phase::Build && matches!(g.grid[g.idx(c)], Occ::Empty) && !st.plan.open {
             match &st.preview {
                 Some((pc, rev, Some(_))) if *pc == c && *rev == g.rev => {}
                 _ => col = Color::srgba(1.0, 0.25, 0.2, 1.0),
@@ -1525,16 +1527,18 @@ pub fn path_dots(
         },
         None => &sim.game,
     };
-    let show = sim.screen == crate::Screen::Playing && matches!(g.phase, Phase::Build | Phase::Choose);
+    let planned = if sim.watch.is_none() { st.plan.route() } else { None };
+    let show = sim.screen == crate::Screen::Playing && (planned.is_some() || matches!(g.phase, Phase::Build | Phase::Choose));
     let (route, extra): (&[(i32, i32)], Option<(i32, i32)>) = if !show {
         (&[], None)
     } else {
         match &st.preview {
+            _ if planned.is_some() => (planned.unwrap().0, None),
             Some((c, rev, Some(r))) if *rev == g.rev && g.phase == Phase::Build => (r, Some(*c)),
             _ => (&g.route, None),
         }
     };
-    let key = (g.rev, extra);
+    let key = (g.rev, extra, planned.map_or(0, |p| p.1));
     let pts: Vec<Vec2> = if route.is_empty() {
         Vec::new()
     } else {
@@ -1544,7 +1548,7 @@ pub fn path_dots(
                 // Smooth like the road, but never across towers or rocks (or the previewed gem).
                 let solid = |x: i32, y: i32| {
                     let c = (x, y);
-                    Some(c) == extra || (g.in_bounds(c) && !matches!(g.grid[g.idx(c)], Occ::Empty))
+                    Some(c) == extra || (planned.is_some() && g.in_bounds(c) && st.plan.has(g.idx(c))) || (g.in_bounds(c) && !matches!(g.grid[g.idx(c)], Occ::Empty))
                 };
                 let p = crate::terrain::smooth_path(&g.map, route, &solid);
                 sim.scene.path_cache = Some((key, p.clone()));

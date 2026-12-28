@@ -32,6 +32,7 @@ mod forecast;
 mod rivals;
 mod glyph;
 mod pad;
+mod plan;
 mod portraits;
 mod run;
 mod terrain;
@@ -1088,6 +1089,16 @@ fn main() {
             }
             let g = &mut sim.game;
             // FACET3D_PLACE=n: the bot also places n of this round's gems (5 = choosing).
+            // FACET3D_PLAN=1: this map's plan is a maze a bot built.
+            if std::env::var_os("FACET3D_PLAN").is_some() {
+                let mut far = Game::new(g.bal.clone(), g.map.clone(), 0);
+                for _ in 0..400_000 {
+                    if far.wave >= 14 || matches!(far.phase, Phase::GameOver | Phase::Victory) { break; }
+                    if !bot::act_as(&mut far, bot::Skill::Mazer, 0) { far.step(); }
+                    far.events.clear();
+                }
+                sim.save.plans.insert(g.map.name.clone(), plan::maze(&far));
+            }
             if let Some(n) = std::env::var("FACET3D_PLACE").ok().and_then(|v| v.parse::<usize>().ok()) {
                 for _ in 0..n {
                     if g.phase == Phase::Build {
@@ -1165,6 +1176,8 @@ fn main() {
         .insert_resource({
             let mut st = UiState::default();
             st.book = std::env::var("FACET3D_BOOK").is_ok();
+            // (FACET3D_PLAN=2 also opens the planner.)
+            st.plan.open = std::env::var("FACET3D_PLAN").is_ok_and(|v| v == "2");
             st.page = match std::env::var("FACET3D_PAGE").as_deref() {
                 Ok("pause") => Some(menus::Page::Pause),
                 Ok("settings") => Some(menus::Page::Settings),
@@ -1272,6 +1285,10 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
         return;
     }
     // Escape backs out of whatever is open, innermost first; otherwise opens the menu.
+    if esc && st.plan.open && st.page.is_none() && !st.book {
+        st.plan.open = false;
+        return;
+    }
     if esc {
         if st.confirm_rock.is_some() {
             st.confirm_rock = None;
@@ -1323,6 +1340,12 @@ fn keys(input: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>, mut st: ResMut<U
     }
     // While watching a rival, your own board's controls rest (you can't see it).
     if sim.watch.is_some() {
+        return;
+    }
+    if input.just_pressed(KeyCode::KeyJ) && plan::allowed(&sim) {
+        st.plan.open = !st.plan.open;
+    }
+    if st.plan.open {
         return;
     }
     let g = &mut sim.game;
@@ -1956,6 +1979,7 @@ fn hover(
     mut audio: ResMut<Audio>,
 ) {
     st.hover = None;
+    st.plan.update(&mut sim);
     if sim.screen != Screen::Playing || sim.game.playback.is_some() || sim.game.in_camp() {
         return;
     }
@@ -1990,6 +2014,29 @@ fn hover(
     // With a controller, the hovered cell is its cursor.
     if pad::active() && pad::board_mode(&sim, &st) {
         st.hover = pad.cursor.filter(|&c| sim.game.in_bounds(c));
+    }
+
+    // Planning: strokes over the board instead of clicks.
+    if st.plan.open {
+        let (at, g) = (st.hover, &mut sim.game);
+        st.marked = None;
+        st.preview = None;
+        if !pad::active() {
+            let (left, right) = (MouseButton::Left, MouseButton::Right);
+            if let Some(c) = at {
+                if mouse.just_pressed(left) {
+                    st.plan.press(g, c, false);
+                } else if mouse.pressed(left) {
+                    st.plan.drag(g, c);
+                } else if mouse.just_released(right) && rig.right_drag < 6.0 {
+                    st.plan.press(g, c, true);
+                }
+            }
+            if !mouse.pressed(left) {
+                st.plan.release();
+            }
+        }
+        return;
     }
 
     let confirm = sim.save.settings.confirm_place && !pad::active();

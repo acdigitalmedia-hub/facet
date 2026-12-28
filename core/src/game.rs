@@ -959,6 +959,16 @@ impl Game {
         full_route(w, self.h(), &self.map.waypoints, &blocked)
     }
 
+    /// The enemies' route with everything on the board and the planned cells built, if there is one.
+    pub fn plan_route(&self, planned: &dyn Fn(usize) -> bool) -> Option<Vec<Cell>> {
+        let w = self.w();
+        let blocked = |x: i32, y: i32| {
+            let i = (y * w + x) as usize;
+            planned(i) || !matches!(self.grid[i], Occ::Empty)
+        };
+        full_route(w, self.h(), &self.map.waypoints, &blocked)
+    }
+
     /// The enemies' route on the bare map (only fixed walls), in cells: the shortest the
     /// path can be. How much longer your maze makes it is the maze's worth.
     pub fn bare_route_len(&self) -> usize {

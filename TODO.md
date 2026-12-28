@@ -434,3 +434,7 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
 - [x] Fixed: challenge codes and replays didn't know the two new maps
 - [ ] Playtest on the PC and the Deck: the new music and sounds by ear, speed of the new maps on the Deck
 - v0.4.0: Boss Rush, two maps, Bestiary, maze time-lapse, High Stakes.
+
+## 33. Second night (2026-12-27, on main, not pushed; start point `2afd7c4`)
+- [x] Maze planner (`src/plan.rs`): sketch a maze, see its path length, build along the outlines. One
+      plan per map, in the save. The results screen can keep the finished maze as the plan
