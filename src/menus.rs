@@ -1533,3 +1533,90 @@ pub fn update_banner(ctx: &egui::Context, screen: Rect, clicked: &mut bool) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nav::Dir::*;
+    use crate::nav::NavInput;
+
+    /// Every page over a run, on a Deck at its sizes: from the first highlight the stick
+    /// reaches every button, and the page fits on the screen.
+    #[test]
+    fn a_controller_reaches_everything_in_a_run() {
+        let mut sim = crate::arcade::tests::fixture();
+        let map = sim.maps[0].clone();
+        let mut done = crate::plan::bot_board(&sim.bal, &map, 40);
+        done.tape = Some(Default::default());
+        assert!(matches!(done.phase, Phase::Victory | Phase::GameOver));
+        for m in sim.maps.clone().iter().take(6) {
+            sim.save.note_maze(&crate::plan::bot_board(&sim.bal, m, 2), "2026-12-27");
+        }
+        let mut wave = crate::plan::bot_board(&sim.bal, &map, 3);
+        while wave.phase != Phase::Wave {
+            facet_core::bot::act(&mut wave);
+        }
+        let tower = (0..wave.grid.len()).find(|&i| wave.tower(i).is_some()).unwrap();
+        // (In a run the side panel takes its part of the width.)
+        let whole = Rect::from_min_size(Pos2::ZERO, V2::new(1280.0 / 1.3, 800.0 / 1.3));
+        let board = Rect::from_min_size(Pos2::ZERO, V2::new(1280.0 / 1.45 - 253.0, 800.0 / 1.45));
+        let old = [1usize, 2];
+        for (name, screen) in [("pause", board), ("settings", whole), ("help", whole), ("trophies", whole), ("bestiary", whole), ("mazes", whole), ("results", board), ("tower", board), ("powers", board), ("rock", board)] {
+            let ctx = egui::Context::default();
+            crate::ui::install_fonts(&ctx);
+            let mut beast = None;
+            let mut t = 0.0;
+            let mut frame = |input: NavInput| {
+                t += 0.05;
+                let mut bounds = Rect::NOTHING;
+                let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                    let ctx = ui.ctx().clone();
+                    let no = &mut false;
+                    nav::begin(&ctx, input, true);
+                    match name {
+                        "pause" => { pause(&ctx, screen, &mut Some(Page::Pause), true, false, true, no); }
+                        "settings" => { settings(&ctx, screen, &mut sim.save.settings.clone(), &mut true, &mut true, no); }
+                        "help" => { help(&ctx, screen, no); }
+                        "trophies" => { trophies(&ctx, screen, &sim.save, &sim.bal, &sim.maps, no); }
+                        "bestiary" => { crate::bestiary::page(&ctx, screen, &sim.bal, &sim.save, &mut beast, no); }
+                        "mazes" => { crate::plan::mazes(&ctx, screen, &sim.bal, &sim.maps, &mut sim.save, false, t, no); }
+                        "results" => { summary(&ctx, screen, &done, &[], true, Some("F1-1-0-0-20-0-0-0-0"), None, false, None, Some((Some(&old[..]), false)), true, t, &mut None, &mut 0, no); }
+                        "tower" => {
+                            let opts = crate::ui::all_options(&wave, tower);
+                            forge_menu(&ctx, screen, &wave, tower, &opts, &Default::default(), no);
+                        }
+                        "powers" => { powers_menu(&ctx, screen, &wave, no); }
+                        _ => { confirm_rock(&ctx, screen, 15, true, no); }
+                    }
+                    bounds = ctx.memory(|m| {
+                        ["pause", "settings", "help", "trophies", "bestiary", "mazes", "summary", "forge_menu", "powers_menu", "confirm_rock"].iter()
+                            .filter_map(|n| m.area_rect(egui::Id::new(*n))).fold(Rect::NOTHING, |a, r| a.union(r))
+                    });
+                });
+                bounds
+            };
+            let mut bounds = Rect::NOTHING;
+            for _ in 0..5 {
+                bounds = frame(Default::default());
+            }
+            assert!(screen.expand(1.0).contains_rect(bounds), "{name}: {bounds:?} doesn't fit into {screen:?}");
+            let mut seen = vec![nav::current(&ctx).expect(name)];
+            let mut k = 0;
+            while k < seen.len() {
+                for dir in [Up, Down, Left, Right] {
+                    nav::focus(&ctx, seen[k]);
+                    frame(Default::default());
+                    frame(NavInput { dir: Some(dir), ..Default::default() });
+                    let at = nav::current(&ctx).unwrap();
+                    if !seen.contains(&at) {
+                        seen.push(at);
+                    }
+                }
+                k += 1;
+            }
+            for (id, r) in nav::places(&ctx) {
+                assert!(seen.contains(&id), "{name}: can't reach the button at {r:?}");
+            }
+        }
+    }
+}
