@@ -1710,6 +1710,7 @@ impl Game {
         let w = if self.length == crate::data::BLITZ || self.expedition.is_some() { w + w.min(crate::data::BLITZ) / 2 } else { w };
         let hp = wd.base_hp * self.bal.hp_scale(self.diff, w) * k.hp_mult * (1.0 + pressure * 0.06) * if horde { 0.75 } else { 1.0 };
         let hp = hp * self.expedition.as_ref().map_or(1.0, |e| e.hp_scale(k.boss));
+        let hp = hp * self.bal.rush(self.length).and_then(|r| r.health.get(self.diff)).copied().unwrap_or(1.0);
         WaveInfo {
             name: k.name.clone(),
             count,
@@ -2868,6 +2869,9 @@ mod tests {
         // The first boss is as strong as on that wave of a normal run.
         let classic = Game::with_options(bal.clone(), g.map.clone(), 0, 20, vec![], Some(9));
         assert_eq!(g.wave_info(0).hp, classic.kind_info(g.kind_for_wave(0), rush.strength[0] - 1).hp);
+        // Nightmare is eased a little, and still harder than Hard.
+        let hp = |diff| Game::with_options(bal.clone(), g.map.clone(), diff, RUSH, vec![], Some(5)).wave_info(6).hp;
+        assert!(hp(0) < hp(1) && hp(1) < hp(2));
         let (mut rounds, mut waves) = (0, 0);
         let mut was = g.phase;
         while !matches!(g.phase, Phase::GameOver | Phase::Victory) && waves < 2 {

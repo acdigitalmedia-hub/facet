@@ -1325,7 +1325,8 @@
       "prelude": 7,
       "between": 1,
       "gold": 350,
-      "purse": 100
+      "purse": 100,
+      "health": [1.0, 1.0, 0.8]
     },
     "blitz_sequence": [
       "Grunts", "Runners", "Swarm", "Flyers", "Juggernaut",

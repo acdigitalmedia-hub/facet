@@ -47,7 +47,7 @@ Showdown and Race, with its own records and medals.
 **Ways to play:** choose one under **Play**. A new player gets a **Start Here** card on top.
 
 - **Solo:** clear every wave on your own.
-- **Boss Rush:** eight rounds to build with 350 extra gold, then the seven bosses one after another, with two rounds to build before each. It has its own records and medals.
+- **Boss Rush:** eight rounds to build with 350 extra gold, then the seven bosses one after another, with two rounds to build before each. On Nightmare the enemies have 20% less health than that difficulty usually gives them. It has its own records and medals.
 - **Versus:** up to five bots on the same map and gems. Pick how to win: Showdown, Last One Standing or Race.
 - **Expedition:** four maps in a row, carrying lives, gold and relics over.
 - **Daily Challenge:** one set run a day, the same for everyone.

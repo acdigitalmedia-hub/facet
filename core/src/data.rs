@@ -434,6 +434,9 @@ pub struct Rush {
     /// Extra gold at the start, and for every boss.
     pub gold: u32,
     pub purse: u32,
+    /// Enemy health on each difficulty, as a share of the normal rules' (1 where missing).
+    #[serde(default)]
+    pub health: Vec<f32>,
     #[serde(skip)]
     pub kinds: Vec<usize>,
 }
@@ -521,6 +524,9 @@ impl Balance {
             r.kinds = rush_kinds;
             if r.kinds.len() != RUSH as usize || r.strength.len() != r.kinds.len() || r.strength.contains(&0) || !r.strength.is_sorted() {
                 return Err(format!("rush needs {RUSH} bosses and the strength of each, from 1 up, in order"));
+            }
+            if r.health.iter().any(|h| !(0.1..=10.0).contains(h)) {
+                return Err("rush health must be between 0.1 and 10".into());
             }
         }
         if b.difficulties.is_empty() || b.wave_kinds.is_empty() || b.endless_kinds.is_empty() {

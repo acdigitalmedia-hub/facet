@@ -435,7 +435,7 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
 - [ ] Playtest on the PC and the Deck: the new music and sounds by ear, speed of the new maps on the Deck
 - v0.4.0: Boss Rush, two maps, Bestiary, maze time-lapse, High Stakes.
 
-## 33. Second night (2026-12-27, on main, not pushed; start point `2afd7c4`)
+## 33. Second night (2026-12-27, released as v0.5.0 on 2026-12-28)
 - [x] Maze planner (`src/plan.rs`): sketch a maze, see its path length, build along the outlines. One
       plan per map, in the save. The results screen can keep the finished maze as the plan
 - [x] Longest Mazes on the Trophies page: the longest path built on each map, with its picture, usable
@@ -445,3 +445,5 @@ Things tried while the user slept. Each is its own commit, so any can be dropped
 - [x] A test that a controller reaches every button on every page over a run
 - [x] Maze Trials (`core/src/game/trial.rs`, `src/trials.rs`): build the longest path from a few rocks.
       One a day and twelve standing ones, medals, three achievements (61 now)
+- [x] Boss Rush on Nightmare: 20% less enemy health (`rush.health`). Bots on the same 24 games: Expert
+      3 to 7 wins, Mazer 0 but mostly out on bosses 5 to 7 instead of 5 (Hard: Expert 23, Mazer 16)
